@@ -22,8 +22,13 @@ class GigaAMOnnxSTTEngine(BaseSTTEngine):
 
     engine_id = "gigaam_v3"
 
-    def __init__(self, model_name: str = "gigaam-v3-e2e-rnnt") -> None:
+    def __init__(
+        self,
+        model_name: str = "gigaam-v3-e2e-rnnt",
+        quantization: str | None = "int8",
+    ) -> None:
         self.model_name = model_name
+        self.quantization = quantization
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -47,7 +52,7 @@ class GigaAMOnnxSTTEngine(BaseSTTEngine):
             return self._model
         import onnx_asr
 
-        self._model = onnx_asr.load_model(self.model_name)
+        self._model = onnx_asr.load_model(self.model_name, quantization=self.quantization)
         return self._model
 
     def transcribe_file(self, audio_path: Path, *, language: str = "ru") -> TranscriptionResult:
