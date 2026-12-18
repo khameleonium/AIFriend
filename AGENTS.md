@@ -27,9 +27,10 @@ Primary testing is performed on **Windows** first, while **all code must remain 
 
 ---
 
-## Cross-Platform Rules (Windows + Linux)
+## Cross-Platform & Portability Rules (Windows + Linux)
 
-- Always use `pathlib.Path` and `platformdirs` — never hardcode Windows backslashes, drive letters, or `.exe` paths in core logic.
+- **Portable single-folder layout:** When `app.portable_mode: true` (default), all runtime state, OpenJarvis config/memory (`OPENJARVIS_HOME`), model weights (`HF_HOME`, `TORCH_HOME`, `OLLAMA_MODELS`), browser profiles, and voice clips MUST live inside the project folder (`data/`, `models/`, `voices/`) — never scatter state across user home directories.
+- Always use `pathlib.Path` — never hardcode Windows backslashes, drive letters, or `.exe` paths in core logic.
 - Isolate OS-specific behavior under `src/aifriend/platform/` (`windows.py`, `linux.py`, `base.py`) behind typed interfaces.
 - Keep core services (`speech_server`, `vram`, `voice_lab`, `jarvis_bridge`, `audio`) 100% OS-agnostic.
 - Provide `uv run aifriend ...` CLI entry points that work identically on Windows and Linux; shell launchers in `scripts/` must be thin wrappers only.

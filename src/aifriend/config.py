@@ -17,8 +17,10 @@ def get_project_root() -> Path:
 class AppConfig(BaseModel):
     name: str = "AIFriend"
     language: str = "ru"
+    portable_mode: bool = True
     persona_path: str = "prompts/persona_ru.md"
     data_dir: str = "data"
+    models_dir: str = "models"
 
 
 class OllamaConfig(BaseModel):

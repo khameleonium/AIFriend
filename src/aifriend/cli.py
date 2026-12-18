@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import platform
+import shutil
+import subprocess
 import sys
 
 import httpx
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 
 from aifriend import __version__
 from aifriend.config import load_settings
+from aifriend.jarvis_bridge import JarvisBridge, sync_openjarvis_config
 from aifriend.platform import detect_nvidia_gpu, get_platform_adapter
+from aifriend.portable import configure_portable_env
 from aifriend.vram import OllamaVRAMManager
 
 app = typer.Typer(
@@ -34,6 +39,19 @@ async def _check_http(url: str) -> bool:
         return False
 
 
+def _find_ollama_binary() -> str | None:
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if sys.platform.startswith("win"):
+        from pathlib import Path
+
+        candidate = Path.home() / "AppData" / "Local" / "Programs" / "Ollama" / "ollama.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 @app.command()
 def version() -> None:
     """Print AIFriend v2 version."""
@@ -42,8 +60,9 @@ def version() -> None:
 
 @app.command()
 def doctor() -> None:
-    """Inspect OS, GPU/VRAM precision, Ollama, OpenJarvis, Node/MCP, and config."""
+    """Inspect OS, GPU/VRAM precision, portability paths, Ollama, OpenJarvis, and Node/MCP."""
     settings = load_settings()
+    paths = configure_portable_env(settings)
     plat = get_platform_adapter()
     gpu = detect_nvidia_gpu()
     vram_mgr = OllamaVRAMManager(base_url=settings.ollama.base_url)
@@ -56,7 +75,7 @@ def doctor() -> None:
 
     ollama_ok, ollama_models, jarvis_running = asyncio.run(_probe())
     openjarvis_installed = importlib.util.find_spec("openjarvis") is not None
-    ollama_bin = plat.find_executable("ollama")
+    ollama_bin = _find_ollama_binary()
     node_bin = plat.find_executable("node")
     npx_bin = plat.find_executable(plat.npx_executable)
 
@@ -70,6 +89,11 @@ def doctor() -> None:
         "Python",
         "[green]OK[/green]",
         f"{sys.version.split()[0]} ({sys.executable})",
+    )
+    table.add_row(
+        "Portable Mode",
+        "[green]ON[/green]" if settings.app.portable_mode else "[yellow]OFF[/yellow]",
+        f"openjarvis={paths['openjarvis_home']}\nmodels={paths['hf_home'].parent}",
     )
 
     if gpu:
@@ -90,22 +114,32 @@ def doctor() -> None:
             f"{settings.ollama.base_url} ({model_list})",
         )
     elif ollama_bin:
-        table.add_row("Ollama Server", "[yellow]STOPPED[/yellow]", f"Binary found at {ollama_bin}")
+        table.add_row(
+            "Ollama Server",
+            "[yellow]STOPPED[/yellow]",
+            f"Binary found at {ollama_bin}",
+        )
     else:
-        table.add_row("Ollama Server", "[red]MISSING[/red]", "Install Ollama: https://ollama.com/download")
+        table.add_row(
+            "Ollama Server",
+            "[red]MISSING[/red]",
+            "Install Ollama: https://ollama.com/download",
+        )
 
     if openjarvis_installed:
         j_state = "RUNNING" if jarvis_running else "INSTALLED (server stopped)"
+        cfg_exists = (paths["openjarvis_home"] / "config.toml").exists()
+        cfg_note = "config synced" if cfg_exists else "run `aifriend jarvis-init`"
         table.add_row(
             "OpenJarvis",
             "[green]OK[/green]",
-            f"{j_state} ({settings.openjarvis.base_url})",
+            f"{j_state} | {cfg_note} ({settings.openjarvis.base_url})",
         )
     else:
         table.add_row(
             "OpenJarvis",
-            "[yellow]PENDING (Phase 1)[/yellow]",
-            "Not installed in .venv yet",
+            "[yellow]MISSING[/yellow]",
+            "Run `uv sync` to install openjarvis",
         )
 
     if node_bin and npx_bin:
@@ -130,6 +164,77 @@ def doctor() -> None:
     )
 
     console.print(table)
+
+
+@app.command("jarvis-init")
+def jarvis_init() -> None:
+    """Generate/sync portable OpenJarvis config.toml inside data/openjarvis/."""
+    settings = load_settings()
+    cfg_path = sync_openjarvis_config(settings)
+    tools = JarvisBridge.list_tools()
+    console.print(f"[green]Synced portable OpenJarvis config:[/green] {cfg_path}")
+    console.print(f"[cyan]Registered built-in tools ({len(tools)}):[/cyan] {', '.join(tools[:12])}")
+
+
+@app.command("web-search")
+def web_search(
+    query: str = typer.Argument(..., help="Search query to run via OpenJarvis web_search tool."),
+    max_results: int = typer.Option(5, "--max-results", "-n", help="Maximum search results."),
+) -> None:
+    """Run a quick web search using OpenJarvis built-in web_search tool."""
+    settings = load_settings()
+    configure_portable_env(settings)
+    res = JarvisBridge.run_web_search(query, max_results=max_results)
+    style = "green" if res["success"] else "red"
+    console.print(Panel(res["content"], title=f"web_search: {query}", border_style=style))
+
+
+@app.command()
+def ask(
+    prompt: str = typer.Argument(..., help="Question or task for the assistant."),
+    agent: str = typer.Option("orchestrator", "--agent", "-a", help="OpenJarvis agent key."),
+    model: str | None = typer.Option(None, "--model", "-m", help="Override Ollama model name."),
+    web: bool = typer.Option(False, "--web", help="Explicitly allow web_search tool."),
+) -> None:
+    """Ask AIFriend (via OpenJarvis + Ollama) a single question."""
+    settings = load_settings()
+    tools = ["web_search", "http_request", "calculator"] if web else None
+    with JarvisBridge(settings) as bridge:
+        result = bridge.ask(prompt, model=model, agent=agent, tools=tools)
+    answer = result.get("content") or str(result)
+    console.print(Panel(answer, title=f"AIFriend ({agent})", border_style="cyan"))
+
+
+@app.command()
+def chat(
+    agent: str = typer.Option("orchestrator", "--agent", "-a", help="OpenJarvis agent key."),
+    model: str | None = typer.Option(None, "--model", "-m", help="Override Ollama model name."),
+) -> None:
+    """Start an interactive console chat session via OpenJarvis + Ollama."""
+    settings = load_settings()
+    console.print(
+        "[bold cyan]AIFriend v2 Chat[/bold cyan] — введите [bold]exit[/bold] для выхода."
+    )
+    with JarvisBridge(settings) as bridge:
+        while True:
+            try:
+                user_input = console.input("\n[bold green]Вы:[/bold green] ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if not user_input or user_input.lower() in {"exit", "quit", "выход"}:
+                break
+            result = bridge.ask(user_input, model=model, agent=agent)
+            answer = result.get("content") or str(result)
+            console.print(f"\n[bold cyan]AIFriend:[/bold cyan] {answer}")
+
+
+@app.command("jarvis-serve")
+def jarvis_serve() -> None:
+    """Launch OpenJarvis HTTP API server using the portable config."""
+    settings = load_settings()
+    cfg_path = sync_openjarvis_config(settings)
+    console.print(f"[cyan]Starting OpenJarvis server with portable config:[/cyan] {cfg_path}")
+    subprocess.run([sys.executable, "-m", "openjarvis.cli", "serve"], check=True)
 
 
 @app.command("vram-unload")

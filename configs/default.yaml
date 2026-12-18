@@ -6,8 +6,10 @@
 app:
   name: "AIFriend"
   language: "ru"
+  portable_mode: true
   persona_path: "prompts/persona_ru.md"
   data_dir: "data"
+  models_dir: "models"
 
 ollama:
   base_url: "http://127.0.0.1:11434"
