@@ -2,4 +2,4 @@
 # Thin Linux/macOS launcher for AIFriend v2 Speech Server & Voice Lab
 set -euo pipefail
 cd "$(dirname "$0")/.."
-uv run aifriend speech-server
+uv run --no-sync aifriend speech-server

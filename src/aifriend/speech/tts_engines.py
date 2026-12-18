@@ -45,13 +45,15 @@ def _resolve_torch_dtype(device: str, configured: str) -> Any:
 
 
 class Qwen3TTSEngine(BaseTTSEngine):
-    """Alibaba Qwen3-TTS (0.6B live / 1.7B studio) with 3–10s zero-shot Russian voice cloning."""
+    """Alibaba Qwen3-TTS (0.6B, FP16) supporting both zero-shot cloning and CustomVoice."""
 
     engine_id = "qwen3_tts"
+    CLONE_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+    CUSTOM_VOICE_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 
     def __init__(
         self,
-        model_id: str = "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+        model_id: str | None = None,
         device: str = "auto",
         dtype: str = "float16",
     ) -> None:
@@ -59,6 +61,7 @@ class Qwen3TTSEngine(BaseTTSEngine):
         self.device = device
         self.dtype = dtype
         self._model: Any = None
+        self._loaded_model_id: str | None = None
         self._lock = threading.Lock()
 
     def info(self) -> EngineInfo:
@@ -76,18 +79,23 @@ class Qwen3TTSEngine(BaseTTSEngine):
             notes="Родной русский, быстрое клонирование по 3–10 сек, работает в FP16 на 2080 Ti.",
         )
 
-    def _ensure_loaded(self) -> Any:
-        if self._model is not None:
+    def _ensure_loaded(self, target_model_id: str) -> Any:
+        if self._model is not None and self._loaded_model_id == target_model_id:
             return self._model
+        if self._model is not None:
+            self._model = None
+            release_torch_cuda_cache()
+
         from qwen_tts import Qwen3TTSModel
 
         dev = _resolve_torch_device(self.device)
         dt = _resolve_torch_dtype(dev, self.dtype)
         self._model = Qwen3TTSModel.from_pretrained(
-            self.model_id,
+            target_model_id,
             device_map=dev,
             dtype=dt,
         )
+        self._loaded_model_id = target_model_id
         return self._model
 
     def synthesize(self, request: TTSRequest) -> SynthesisResult:
@@ -98,9 +106,13 @@ class Qwen3TTSEngine(BaseTTSEngine):
 
         with self._lock:
             start = time.perf_counter()
-            model = self._ensure_loaded()
             lang = "Russian" if request.language.startswith("ru") else "Auto"
-            if request.reference_audio and request.reference_audio.exists():
+            has_ref = bool(request.reference_audio and request.reference_audio.exists())
+            target_id = self.model_id or (
+                self.CLONE_MODEL_ID if has_ref else self.CUSTOM_VOICE_MODEL_ID
+            )
+            model = self._ensure_loaded(target_id)
+            if has_ref:
                 wavs, sr = model.generate_voice_clone(
                     text=text,
                     language=lang,
@@ -109,10 +121,20 @@ class Qwen3TTSEngine(BaseTTSEngine):
                     x_vector_only_mode=not bool(request.reference_text),
                 )
             else:
+                custom_speakers = {
+                    "Ryan",
+                    "Aiden",
+                    "Vivian",
+                    "Serena",
+                    "Uncle_Fu",
+                    "Ono_Anna",
+                    "Sohee",
+                }
+                speaker = request.voice if request.voice in custom_speakers else "Ryan"
                 wavs, sr = model.generate_custom_voice(
                     text=text,
                     language=lang,
-                    speaker=request.voice if request.voice != "default" else "Ryan",
+                    speaker=speaker,
                     instruct=request.instructions or "",
                 )
             audio = wavs[0] if isinstance(wavs, (list, tuple)) else wavs
@@ -129,6 +151,7 @@ class Qwen3TTSEngine(BaseTTSEngine):
     def unload(self) -> None:
         with self._lock:
             self._model = None
+            self._loaded_model_id = None
             release_torch_cuda_cache()
 
 
@@ -355,6 +378,7 @@ class SileroV5TTSEngine(BaseTTSEngine):
             model="silero_tts",
             language="ru",
             speaker="v5_ru",
+            trust_repo=True,
         )
         model.to(dev)
         self._model = model
