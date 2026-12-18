@@ -82,3 +82,45 @@ def test_music_gallery_and_api_endpoints(tmp_path: Path, monkeypatch) -> None:
     assert audio_resp.content == b"ID3fake-mp3"
 
     assert client.delete(f"/api/music/tracks/{saved.id}").status_code == 200
+
+
+def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+
+    app = create_speech_app(settings)
+    client = TestClient(app)
+
+    # Persistent UI state round-trip
+    put_resp = client.put(
+        "/api/studio/state",
+        json={"activeTab": "music", "musicLang": "ru", "ttsEngine": "silero_v5"},
+    )
+    assert put_resp.status_code == 200
+    got = client.get("/api/studio/state").json()["state"]
+    assert got["activeTab"] == "music"
+    assert got["musicLang"] == "ru"
+
+    # Named presets CRUD
+    created = client.post(
+        "/api/studio/presets",
+        json={
+            "name": "Русский рок",
+            "kind": "music",
+            "config": {"musicLang": "ru", "musicPrompt": "Russian post-punk"},
+        },
+    )
+    assert created.status_code == 200
+    preset_id = created.json()["preset"]["id"]
+    listed = client.get("/api/studio/presets?kind=music").json()["presets"]
+    assert any(p["id"] == preset_id for p in listed)
+    assert client.delete(f"/api/studio/presets/{preset_id}").status_code == 200
+
+    # Global activity endpoint
+    act = client.get("/api/activity")
+    assert act.status_code == 200
+    assert "active" in act.json() and "recent" in act.json()

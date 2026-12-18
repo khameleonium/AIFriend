@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from aifriend.config import Settings
+from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
 
 SUPPORTED_MUSIC_LANGUAGES: tuple[tuple[str, str], ...] = (
@@ -177,8 +178,11 @@ class AceStepClient:
         env["ACESTEP_CHECKPOINT_DIR"] = str(self.checkpoints_dir)
         env["ACESTEP_LM_BACKEND"] = "pt"
         env["ACESTEP_INIT_LLM"] = "auto"
-        # Turing (RTX 2080 Ti, sm_75, 11 GB) requires flash_attention=false + CPU offload
-        env["ACESTEP_USE_FLASH_ATTENTION"] = "false"
+        # Turing (RTX 2080 Ti, sm_75, 11 GB) requires float32 (no FP16 NaN), no flash-attn, offload
+        gpu = detect_nvidia_gpu()
+        is_pre_ampere = gpu is not None and not gpu.supports_bf16
+        env["ACESTEP_DTYPE"] = "float32" if is_pre_ampere else "bfloat16"
+        env["ACESTEP_USE_FLASH_ATTENTION"] = "false" if is_pre_ampere else "true"
         env["ACESTEP_OFFLOAD_TO_CPU"] = "true"
         env["ACESTEP_CONFIG_PATH"] = "acestep-v15-turbo"
 

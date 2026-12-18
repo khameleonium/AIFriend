@@ -28,6 +28,7 @@ from aifriend.speech.stt_engines import STTManager
 from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
 from aifriend.ui.hud_hub import HUDHub
+from aifriend.ui.state_store import ActivityTracker, StudioStateStore
 from aifriend.vram import OllamaVRAMManager, VRAMProfile
 
 _VOICE_LAB_HTML = Path(__file__).resolve().parents[1] / "voice_lab" / "static" / "index.html"
@@ -80,6 +81,12 @@ class MusicGeneratePayload(BaseModel):
     auto_unload_vram: bool = True
 
 
+class StudioPresetPayload(BaseModel):
+    name: str = Field(..., min_length=1)
+    kind: Literal["voice", "music"]
+    config: dict[str, Any]
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     cfg = settings or load_settings()
@@ -90,9 +97,13 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     voices = VoiceRegistry(paths["voices_dir"])
     vram_mgr = OllamaVRAMManager(base_url=cfg.ollama.base_url)
     hud_hub = HUDHub()
-    music_dir = cfg.resolve_path(cfg.app.data_dir) / "music"
+    data_dir = cfg.resolve_path(cfg.app.data_dir)
+    music_dir = data_dir / "music"
     music_gallery = MusicTrackGallery(music_dir)
     music_client = AceStepClient(cfg)
+    activity = ActivityTracker()
+    studio_store = StudioStateStore(data_dir)
+    bg_tasks: set[asyncio.Task[Any]] = set()
 
     app = FastAPI(title="AIFriend v2 Audio Studio & Speech Server", version=__version__)
     app.state.settings = cfg
@@ -103,6 +114,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     app.state.hud_hub = hud_hub
     app.state.music_gallery = music_gallery
     app.state.music_client = music_client
+    app.state.activity = activity
+    app.state.studio_store = studio_store
 
     @app.get("/", response_class=HTMLResponse)
     async def voice_lab_ui() -> HTMLResponse:
@@ -249,10 +262,20 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             reference_text=ref_text,
             instructions=eff_instructions,
         )
+        act = activity.start(
+            kind="tts",
+            title=f"Озвучка ({info.id} / {voice_id})",
+            detail=f"Синтез речи: «{text[:45]}...»",
+        )
         try:
             result = await asyncio.to_thread(eng.synthesize, req)
+            activity.succeed(
+                act.id,
+                detail=f"Готово: {result.duration_sec}с аудио за {result.elapsed_sec}с",
+            )
         except Exception as exc:
             msg = f"Ошибка синтеза ({info.id}): {exc}"
+            activity.fail(act.id, error=msg)
             raise HTTPException(status_code=500, detail=msg) from exc
 
         return Response(
@@ -320,9 +343,16 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             tmp.write(raw)
             tmp_path = Path(tmp.name)
 
+        act = activity.start(
+            kind="stt",
+            title=f"Распознавание речи ({info.id})",
+            detail=f"Обработка {file.filename or 'audio.wav'}...",
+        )
         try:
             res = await asyncio.to_thread(eng.transcribe_file, tmp_path, language=language)
+            activity.succeed(act.id, detail=f"Распознано за {res.elapsed_sec}с: {res.text[:50]}")
         except Exception as exc:
+            activity.fail(act.id, error=f"Ошибка STT ({info.id}): {exc}")
             raise HTTPException(status_code=500, detail=f"Ошибка STT ({info.id}): {exc}") from exc
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -353,8 +383,82 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         return await _run_stt(file, engine_id, language)
 
     # ------------------------------------------------------------------
+    # Global Activity, Persistent UI State, and Named Presets
+    # ------------------------------------------------------------------
+    @app.get("/api/activity")
+    async def get_activity() -> dict[str, Any]:
+        gpu = detect_nvidia_gpu()
+        ollama_ok = await vram_mgr.is_running()
+        loaded = await vram_mgr.list_loaded_models() if ollama_ok else []
+        ace_running = await music_client.is_running()
+        return {
+            "active": activity.active_items(),
+            "recent": activity.list_items()[:10],
+            "gpu": asdict(gpu) if gpu else None,
+            "ollama_running": ollama_ok,
+            "ollama_loaded_models": loaded,
+            "acestep_running": ace_running,
+            "vram_profile": vram_mgr.active_profile,
+        }
+
+    @app.get("/api/studio/state")
+    async def get_studio_state() -> dict[str, Any]:
+        return {"state": studio_store.get_state()}
+
+    @app.put("/api/studio/state")
+    async def put_studio_state(patch: dict[str, Any]) -> dict[str, Any]:
+        saved = studio_store.save_state(patch)
+        return {"state": saved}
+
+    @app.get("/api/studio/presets")
+    async def list_studio_presets(kind: str | None = None) -> dict[str, Any]:
+        return {"presets": studio_store.list_presets(kind=kind)}
+
+    @app.post("/api/studio/presets")
+    async def save_studio_preset(payload: StudioPresetPayload) -> dict[str, Any]:
+        preset = studio_store.save_preset(
+            name=payload.name,
+            kind=payload.kind,
+            config=payload.config,
+        )
+        return {"preset": preset}
+
+    @app.delete("/api/studio/presets/{preset_id}")
+    async def delete_studio_preset(preset_id: str) -> dict[str, str]:
+        if not studio_store.delete_preset(preset_id):
+            raise HTTPException(status_code=404, detail="Пресет не найден.")
+        return {"deleted": preset_id}
+
+    # ------------------------------------------------------------------
     # Music Lab (ACE-Step 1.5 + Ollama AI Lyricist + Track Gallery)
     # ------------------------------------------------------------------
+    async def _watch_music_task(task_id: str, title: str) -> None:
+        try:
+            while True:
+                await asyncio.sleep(2.0)
+                res = await music_client.poll_task(task_id, music_gallery)
+                st = res.get("status")
+                if st == "running":
+                    activity.update(
+                        task_id,
+                        detail=f"ACE-Step 1.5 рендерит трек «{title}»...",
+                    )
+                    continue
+                if st == "succeeded":
+                    track = res.get("track") or {}
+                    activity.succeed(
+                        task_id,
+                        detail=f"Трек «{track.get('title', title)}» готов и сохранён в галерее!",
+                        result_ref=str(track.get("id") or ""),
+                    )
+                    return
+                activity.fail(
+                    task_id,
+                    error=str(res.get("error") or "Ошибка генерации музыки"),
+                )
+                return
+        except Exception as exc:
+            activity.fail(task_id, error=str(exc))
     @app.get("/api/music/status")
     async def music_status() -> dict[str, Any]:
         running = await music_client.is_running()
@@ -416,7 +520,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             tts_mgr.unload_all()
             await vram_mgr.switch_profile("voice_lab")
         try:
-            return await music_client.submit_task(
+            submitted = await music_client.submit_task(
                 title=payload.title,
                 prompt=payload.prompt,
                 lyrics=payload.lyrics,
@@ -430,8 +534,34 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Ошибка запуска ACE-Step: {exc}") from exc
 
+        task_id = submitted["task_id"]
+        label = payload.title.strip() or payload.prompt[:40].strip()
+        activity.start(
+            kind="music",
+            title=f"Музыка: «{label}» ({payload.language}, {int(payload.duration_sec)}с)",
+            detail="Задача отправлена в ACE-Step 1.5 (работает в фоне даже при смене вкладки)...",
+            task_id=task_id,
+        )
+        watcher = asyncio.create_task(_watch_music_task(task_id, label))
+        bg_tasks.add(watcher)
+        watcher.add_done_callback(bg_tasks.discard)
+        return submitted
+
     @app.get("/api/music/task/{task_id}")
     async def music_poll_task(task_id: str) -> dict[str, Any]:
+        for item in activity.list_items():
+            if item["id"] == task_id:
+                st = item["status"]
+                if st == "succeeded" and item.get("result_ref"):
+                    tr = music_gallery.get_track(item["result_ref"])
+                    return {
+                        "task_id": task_id,
+                        "status": "succeeded",
+                        "track": tr.to_dict() if tr else None,
+                    }
+                if st == "failed":
+                    return {"task_id": task_id, "status": "failed", "error": item.get("error")}
+                return {"task_id": task_id, "status": "running", "detail": item.get("detail")}
         try:
             return await music_client.poll_task(task_id, music_gallery)
         except Exception as exc:
