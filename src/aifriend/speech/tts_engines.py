@@ -89,11 +89,22 @@ class Qwen3TTSEngine(BaseTTSEngine):
         from qwen_tts import Qwen3TTSModel
 
         dev = _resolve_torch_device(self.device)
-        dt = _resolve_torch_dtype(dev, self.dtype)
+        # Qwen3-TTS weights were trained in BF16 exponent range; FP16 overflows into
+        # NaN logits on Turing (sm_75, e.g. RTX 2080 Ti). Use BF16 on Ampere+ (sm>=8.0)
+        # and safe FP32 on Turing/CPU.
+        import torch
+
+        if dev == "cuda":
+            major, _ = torch.cuda.get_device_capability(0)
+            dt = torch.bfloat16 if major >= 8 else torch.float32
+        else:
+            dt = torch.float32
+
         self._model = Qwen3TTSModel.from_pretrained(
             target_model_id,
             device_map=dev,
             dtype=dt,
+            attn_implementation="sdpa",
         )
         self._loaded_model_id = target_model_id
         return self._model
