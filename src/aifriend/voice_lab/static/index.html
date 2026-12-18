@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIFriend v2 — Voice Lab</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192232;
+      --border: #26334a;
+      --text: #e6edf7;
+      --muted: #93a4be;
+      --accent: #3b82f6;
+      --accent-2: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      background: radial-gradient(circle at top right, #14213d, var(--bg) 55%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.45;
+    }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 16px;
+      align-items: center; justify-content: space-between;
+      margin-bottom: 20px; padding: 16px 20px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .subtitle { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
+    .status-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .pill.ok { border-color: rgba(34,197,94,.45); color: #86efac; }
+    .pill.warn { border-color: rgba(245,158,11,.45); color: #fcd34d; }
+    .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    label { display: block; font-size: 0.84rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select, textarea {
+      width: 100%; padding: 10px 12px; border-radius: 9px;
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); font-size: 0.93rem;
+    }
+    textarea { resize: vertical; min-height: 92px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .row > * { flex: 1; min-width: 140px; }
+    button {
+      cursor: pointer; border: none; border-radius: 9px;
+      padding: 10px 15px; font-weight: 600; font-size: 0.9rem;
+      background: var(--accent); color: #fff; transition: opacity .15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button.success { background: #16a34a; }
+    button.danger { background: #b91c1c; }
+    .metrics {
+      margin-top: 12px; padding: 10px 12px; border-radius: 9px;
+      background: var(--panel-2); font-size: 0.85rem; color: var(--muted);
+    }
+    audio { width: 100%; margin-top: 12px; }
+    .engine-item, .voice-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 12px; margin-top: 8px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .badge {
+      font-size: 0.74rem; padding: 3px 8px; border-radius: 6px;
+      background: rgba(59,130,246,.2); color: #93c5fd;
+    }
+    .badge.ok { background: rgba(34,197,94,.2); color: #86efac; }
+    .badge.off { background: rgba(239,68,68,.18); color: #fca5a5; }
+    .small { font-size: 0.8rem; color: var(--muted); }
+    .err { color: #fca5a5; font-size: 0.86rem; margin-top: 8px; white-space: pre-wrap; }
+    .ok-msg { color: #86efac; font-size: 0.86rem; margin-top: 8px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>🎙️ AIFriend v2 — Voice Lab</h1>
+      <div class="subtitle">Локальная студия озвучки, клонирования голоса и тестирования STT (Windows + Linux)</div>
+    </div>
+    <div class="status-bar">
+      <span id="gpuPill" class="pill">GPU: загрузка...</span>
+      <span id="ollamaPill" class="pill">Ollama: ...</span>
+      <button id="vramBtn" class="secondary" onclick="toggleVramProfile()">Освободить VRAM (Voice Lab)</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>🗣️ Синтез речи и клонирование (TTS)</h2>
+        <div class="row">
+          <div>
+            <label for="ttsEngine">Движок TTS</label>
+            <select id="ttsEngine"></select>
+          </div>
+          <div>
+            <label for="voiceSelect">Голос / Референс для клонирования</label>
+            <select id="voiceSelect"></select>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="speedRange">Скорость речи: <span id="speedVal">1.0</span>x</label>
+            <input id="speedRange" type="range" min="0.7" max="1.4" step="0.05" value="1.0"
+                   oninput="document.getElementById('speedVal').textContent = this.value" />
+          </div>
+          <div>
+            <label for="instructionsInput">Инструкция стиля (для Qwen3-TTS, опционально)</label>
+            <input id="instructionsInput" placeholder="например: спокойный уверенный голос" />
+          </div>
+        </div>
+
+        <label for="ttsText">Текст для озвучки</label>
+        <textarea id="ttsText">Привет! Это тест нового голосового движка AIFriend версии два. Теперь я могу говорить естественно и клонировать нужный голос локально.</textarea>
+
+        <div class="row" style="margin-top: 12px;">
+          <button id="synthBtn" onclick="synthesize()">▶ Синтезировать</button>
+          <button class="success" onclick="setActiveVoice()">★ Назначить голосом ассистента</button>
+        </div>
+
+        <div id="ttsStatus"></div>
+        <audio id="audioPlayer" controls style="display:none;"></audio>
+        <div id="ttsMetrics" class="metrics" style="display:none;"></div>
+      </div>
+
+      <div class="card">
+        <h2>🎧 Тест распознавания речи (STT — GigaAM v3 / Faster-Whisper)</h2>
+        <div class="row">
+          <div>
+            <label for="sttEngine">Движок STT</label>
+            <select id="sttEngine"></select>
+          </div>
+          <div>
+            <label for="sttFile">Загрузить аудиофайл (WAV/FLAC/OGG)</label>
+            <input id="sttFile" type="file" accept="audio/*" />
+          </div>
+        </div>
+        <div class="row" style="margin-top: 12px;">
+          <button id="recBtn" onclick="toggleMicRecording()">● Записать с микрофона</button>
+          <button class="secondary" onclick="transcribeUploadedFile()">Распознать файл</button>
+        </div>
+        <div id="sttStatus"></div>
+        <div id="sttResult" class="metrics" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>🧬 Добавить образец голоса (5–15 сек)</h2>
+        <label for="newVoiceName">Название голоса</label>
+        <input id="newVoiceName" placeholder="Мой голос / Диктор 1" />
+        <label for="newVoiceFile">Аудиофайл (WAV / MP3 / FLAC)</label>
+        <input id="newVoiceFile" type="file" accept=".wav,.mp3,.flac,.ogg,audio/*" />
+        <label for="newVoiceTranscript">Текст из записи (нужно для F5-TTS и лучшего качества Qwen3-TTS)</label>
+        <textarea id="newVoiceTranscript" style="min-height: 60px;" placeholder="Точная расшифровка того, что сказано в образце..."></textarea>
+        <button style="margin-top: 10px; width: 100%;" onclick="uploadVoice()">Загрузить образец в voices/</button>
+        <div id="uploadStatus"></div>
+
+        <h3 style="margin: 16px 0 6px; font-size: 0.95rem;">Сохранённые образцы</h3>
+        <div id="voicesList" class="small">Загрузка...</div>
+      </div>
+
+      <div class="card">
+        <h2>⚙️ Статус движков Speech Server</h2>
+        <div id="enginesList" class="small">Загрузка...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let currentVramProfile = "live_dialogue";
+  let audioCtx = null, micStream = null, micProcessor = null, recordedBuffers = [], isRecording = false;
+
+  async function refreshAll() {
+    const [st, eng, v] = await Promise.all([
+      fetch("/api/status").then(r => r.json()),
+      fetch("/api/engines").then(r => r.json()),
+      fetch("/api/voices").then(r => r.json()),
+    ]);
+
+    currentVramProfile = st.vram_profile || "live_dialogue";
+    const gpuPill = document.getElementById("gpuPill");
+    if (st.gpu) {
+      gpuPill.textContent = `GPU: ${st.gpu.name} (${Math.round(st.gpu.total_vram_mb / 1024)} ГБ)`;
+      gpuPill.className = "pill ok";
+    } else {
+      gpuPill.textContent = "GPU: CPU only";
+      gpuPill.className = "pill warn";
+    }
+
+    const ollamaPill = document.getElementById("ollamaPill");
+    if (st.ollama_running) {
+      const m = st.ollama_loaded_models.length ? st.ollama_loaded_models.join(", ") : "VRAM свободна";
+      ollamaPill.textContent = `Ollama: ${m}`;
+      ollamaPill.className = "pill ok";
+    } else {
+      ollamaPill.textContent = "Ollama: не запущена";
+      ollamaPill.className = "pill warn";
+    }
+
+    document.getElementById("vramBtn").textContent =
+      currentVramProfile === "voice_lab"
+        ? "Режим: Voice Lab (вернуть Live)"
+        : "Освободить VRAM (Voice Lab)";
+
+    const ttsSel = document.getElementById("ttsEngine");
+    const prevTts = ttsSel.value || st.active_tts;
+    ttsSel.innerHTML = eng.tts.map(e =>
+      `<option value="${e.id}">${e.name} ${e.installed ? "✅" : "(не установлен)"}</option>`
+    ).join("");
+    if ([...ttsSel.options].some(o => o.value === prevTts)) ttsSel.value = prevTts;
+
+    const sttSel = document.getElementById("sttEngine");
+    const prevStt = sttSel.value || st.active_stt;
+    sttSel.innerHTML = eng.stt.map(e =>
+      `<option value="${e.id}">${e.name} ${e.installed ? "✅" : "(не установлен)"}</option>`
+    ).join("");
+    if ([...sttSel.options].some(o => o.value === prevStt)) sttSel.value = prevStt;
+
+    const voiceSel = document.getElementById("voiceSelect");
+    const builtinVoices = [
+      { id: "default", name: "По умолчанию (встроенный)" },
+      { id: "aidar", name: "Silero: aidar (мужской)" },
+      { id: "eugene", name: "Silero: eugene (мужской)" },
+      { id: "baya", name: "Silero: baya (женский)" },
+      { id: "xenia", name: "Silero: xenia (женский)" },
+      { id: "ru-RU-DmitryNeural", name: "Edge-TTS: Дмитрий" },
+      { id: "ru-RU-SvetlanaNeural", name: "Edge-TTS: Светлана" },
+    ];
+    const allVoices = [
+      ...v.voices.map(x => ({ id: x.id, name: `🧬 Клон: ${x.name}` })),
+      ...builtinVoices,
+    ];
+    const prevVoice = voiceSel.value || st.active_voice;
+    voiceSel.innerHTML = allVoices.map(x => `<option value="${x.id}">${x.name}</option>`).join("");
+    if ([...voiceSel.options].some(o => o.value === prevVoice)) voiceSel.value = prevVoice;
+
+    document.getElementById("voicesList").innerHTML = v.voices.length
+      ? v.voices.map(x => `
+        <div class="voice-item">
+          <div>
+            <strong>${x.name}</strong> <span class="small">(${x.id})</span>
+            <div class="small">${x.transcript ? x.transcript.slice(0, 70) : "без расшифровки"}</div>
+          </div>
+          <button class="danger" style="padding:5px 10px;font-size:0.78rem;" onclick="deleteVoice('${x.id}')">Удалить</button>
+        </div>`).join("")
+      : "Пока нет загруженных образцов. Добавь WAV 5–15 сек выше.";
+
+    const allEng = [...eng.stt, ...eng.tts];
+    document.getElementById("enginesList").innerHTML = allEng.map(e => `
+      <div class="engine-item">
+        <div>
+          <strong>${e.name}</strong> <span class="badge">${e.kind.toUpperCase()}</span>
+          <div class="small">${e.notes} (~${e.vram_gb} ГБ VRAM)</div>
+          ${e.installed ? "" : `<div class="small">Установка: <code>${e.install_hint}</code></div>`}
+        </div>
+        <span class="badge ${e.installed ? "ok" : "off"}">${e.installed ? "ГОТОВ" : "НЕТ"}</span>
+      </div>`).join("");
+  }
+
+  async function toggleVramProfile() {
+    const next = currentVramProfile === "voice_lab" ? "live_dialogue" : "voice_lab";
+    await fetch("/api/vram/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile: next }),
+    });
+    await refreshAll();
+  }
+
+  async function synthesize() {
+    const btn = document.getElementById("synthBtn");
+    const statusEl = document.getElementById("ttsStatus");
+    const metricsEl = document.getElementById("ttsMetrics");
+    const player = document.getElementById("audioPlayer");
+    btn.disabled = true;
+    statusEl.innerHTML = '<div class="small">Генерация аудио...</div>';
+    try {
+      const resp = await fetch("/api/synthesize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: document.getElementById("ttsText").value,
+          engine: document.getElementById("ttsEngine").value,
+          voice_id: document.getElementById("voiceSelect").value,
+          speed: parseFloat(document.getElementById("speedRange").value),
+          instructions: document.getElementById("instructionsInput").value,
+          auto_unload_llm: true,
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+        statusEl.innerHTML = `<div class="err">${err.detail}</div>`;
+        return;
+      }
+      const blob = await resp.blob();
+      player.src = URL.createObjectURL(blob);
+      player.style.display = "block";
+      player.play();
+      metricsEl.style.display = "block";
+      metricsEl.innerHTML =
+        `Движок: <strong>${resp.headers.get("X-Engine")}</strong> · ` +
+        `Голос: <strong>${decodeURIComponent(resp.headers.get("X-Voice") || "")}</strong> · ` +
+        `Время генерации: <strong>${resp.headers.get("X-Elapsed-Sec")}с</strong> · ` +
+        `Длительность: <strong>${resp.headers.get("X-Duration-Sec")}с</strong> · ` +
+        `RTF: <strong>${resp.headers.get("X-RTF")}</strong>`;
+      statusEl.innerHTML = "";
+    } catch (e) {
+      statusEl.innerHTML = `<div class="err">${e}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function setActiveVoice() {
+    const resp = await fetch("/api/config/active-voice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        engine: document.getElementById("ttsEngine").value,
+        voice_id: document.getElementById("voiceSelect").value,
+      }),
+    });
+    const data = await resp.json();
+    document.getElementById("ttsStatus").innerHTML = resp.ok
+      ? `<div class="ok-msg">Сохранено как голос ассистента: ${data.active_tts} / ${data.active_voice}</div>`
+      : `<div class="err">${data.detail}</div>`;
+  }
+
+  async function uploadVoice() {
+    const fileInput = document.getElementById("newVoiceFile");
+    const statusEl = document.getElementById("uploadStatus");
+    if (!fileInput.files.length) {
+      statusEl.innerHTML = '<div class="err">Выберите аудиофайл.</div>';
+      return;
+    }
+    const fd = new FormData();
+    fd.append("name", document.getElementById("newVoiceName").value || fileInput.files[0].name);
+    fd.append("transcript", document.getElementById("newVoiceTranscript").value);
+    fd.append("file", fileInput.files[0]);
+    const resp = await fetch("/api/voices", { method: "POST", body: fd });
+    const data = await resp.json();
+    if (resp.ok) {
+      statusEl.innerHTML = `<div class="ok-msg">Образец «${data.voice.name}» сохранён!</div>`;
+      fileInput.value = "";
+      await refreshAll();
+    } else {
+      statusEl.innerHTML = `<div class="err">${data.detail}</div>`;
+    }
+  }
+
+  async function deleteVoice(voiceId) {
+    await fetch(`/api/voices/${encodeURIComponent(voiceId)}`, { method: "DELETE" });
+    await refreshAll();
+  }
+
+  async function sendAudioForSTT(blob, filename) {
+    const statusEl = document.getElementById("sttStatus");
+    const resEl = document.getElementById("sttResult");
+    statusEl.innerHTML = '<div class="small">Распознаю речь...</div>';
+    const fd = new FormData();
+    fd.append("file", blob, filename);
+    fd.append("engine", document.getElementById("sttEngine").value);
+    fd.append("language", "ru");
+    const resp = await fetch("/api/transcribe", { method: "POST", body: fd });
+    const data = await resp.json();
+    if (!resp.ok) {
+      statusEl.innerHTML = `<div class="err">${data.detail}</div>`;
+      return;
+    }
+    statusEl.innerHTML = "";
+    resEl.style.display = "block";
+    resEl.innerHTML =
+      `<strong>${data.engine}</strong> (${data.elapsed_sec}с):<br/>` +
+      `<div style="color:#fff;margin-top:6px;font-size:1rem;">${data.text || "(пусто)"}</div>`;
+  }
+
+  async function transcribeUploadedFile() {
+    const f = document.getElementById("sttFile").files[0];
+    if (!f) return;
+    await sendAudioForSTT(f, f.name);
+  }
+
+  function encodeWav16kMono(chunks, inputSampleRate) {
+    const total = chunks.reduce((a, b) => a + b.length, 0);
+    const merged = new Float32Array(total);
+    let offset = 0;
+    for (const c of chunks) { merged.set(c, offset); offset += c.length; }
+    const ratio = inputSampleRate / 16000;
+    const outLen = Math.floor(merged.length / ratio);
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)]));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    const buf = new ArrayBuffer(44 + pcm.byteLength);
+    const view = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); view.setUint32(4, 36 + pcm.byteLength, true); str(8, "WAVE");
+    str(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true); view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    str(36, "data"); view.setUint32(40, pcm.byteLength, true);
+    new Int16Array(buf, 44).set(pcm);
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  async function toggleMicRecording() {
+    const btn = document.getElementById("recBtn");
+    if (!isRecording) {
+      recordedBuffers = [];
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioCtx = new AudioContext();
+      const src = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      micProcessor.onaudioprocess = (e) => recordedBuffers.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      src.connect(micProcessor);
+      micProcessor.connect(audioCtx.destination);
+      isRecording = true;
+      btn.textContent = "■ Остановить и распознать";
+      btn.className = "danger";
+    } else {
+      isRecording = false;
+      const sr = audioCtx.sampleRate;
+      micProcessor.disconnect();
+      micStream.getTracks().forEach(t => t.stop());
+      await audioCtx.close();
+      btn.textContent = "● Записать с микрофона";
+      btn.className = "";
+      const wavBlob = encodeWav16kMono(recordedBuffers, sr);
+      await sendAudioForSTT(wavBlob, "mic.wav");
+    }
+  }
+
+  refreshAll();
+</script>
+</body>
+</html>

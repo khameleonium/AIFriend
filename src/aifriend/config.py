@@ -50,7 +50,14 @@ class STTConfig(BaseModel):
 
 
 class TTSConfig(BaseModel):
-    engine: Literal["qwen3_tts", "chatterbox", "fish_speech", "f5_tts", "silero_v5"] = "qwen3_tts"
+    engine: Literal[
+        "qwen3_tts",
+        "chatterbox",
+        "fish_speech",
+        "f5_tts",
+        "silero_v5",
+        "edge_tts",
+    ] = "qwen3_tts"
     device: Literal["auto", "cuda", "cpu"] = "auto"
     dtype: Literal["float16", "float32"] = "float16"
     default_voice_preset: str = "default"

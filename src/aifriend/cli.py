@@ -237,6 +237,26 @@ def jarvis_serve() -> None:
     subprocess.run([sys.executable, "-m", "openjarvis.cli", "serve"], check=True)
 
 
+@app.command("speech-server")
+def speech_server(
+    host: str | None = typer.Option(None, "--host", help="Bind host (default from config)."),
+    port: int | None = typer.Option(None, "--port", help="Bind port (default from config)."),
+) -> None:
+    """Run local OpenAI-compatible STT/TTS Speech Server and Voice Lab Web UI."""
+    import uvicorn
+
+    from aifriend.speech import create_speech_app
+
+    settings = load_settings()
+    bind_host = host or settings.speech_server.host
+    bind_port = port or settings.speech_server.port
+    console.print(
+        f"[bold green]AIFriend Speech Server & Voice Lab[/bold green] "
+        f"-> http://{bind_host}:{bind_port}"
+    )
+    uvicorn.run(create_speech_app(settings), host=bind_host, port=bind_port)
+
+
 @app.command("vram-unload")
 def vram_unload() -> None:
     """Unload all active Ollama models from VRAM (prepares GPU for heavy Voice Lab TTS)."""

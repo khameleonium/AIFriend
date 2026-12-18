@@ -33,6 +33,17 @@ audio = [
     "sounddevice>=0.5.1",
     "soundfile>=0.13.0",
 ]
+speech-lite = [
+    "edge-tts>=7.0.0",
+    "sounddevice>=0.5.1",
+    "soundfile>=0.13.0",
+]
+speech-stt = [
+    "onnx-asr[cpu,hub]>=0.13.0",
+    "faster-whisper>=1.2.0",
+    "av>=11,<19",
+    "soundfile>=0.13.0",
+]
 
 [project.scripts]
 aifriend = "aifriend.cli:app"
