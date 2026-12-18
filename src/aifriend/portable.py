@@ -40,6 +40,7 @@ def configure_portable_env(settings: Settings) -> dict[str, Path]:
     env_map = {
         "OPENJARVIS_HOME": str(paths["openjarvis_home"]),
         "HF_HOME": str(paths["hf_home"]),
+        "HF_HUB_DISABLE_XET": "1",
         "TORCH_HOME": str(paths["torch_home"]),
         "PLAYWRIGHT_BROWSERS_PATH": str(paths["playwright_browsers"]),
         "OLLAMA_MODELS": str(paths["ollama_models"]),

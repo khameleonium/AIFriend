@@ -293,15 +293,24 @@
     const statusEl = document.getElementById("ttsStatus");
     const metricsEl = document.getElementById("ttsMetrics");
     const player = document.getElementById("audioPlayer");
+    const engineId = document.getElementById("ttsEngine").value;
     btn.disabled = true;
-    statusEl.innerHTML = '<div class="small">Генерация аудио...</div>';
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      const sec = ((Date.now() - t0) / 1000).toFixed(1);
+      const hint = engineId === "qwen3_tts"
+        ? " (если веса ещё не скачаны — первый запуск загрузит ~1.8 ГБ в D:\\AI Models\\AIFriend\\hf)"
+        : "";
+      statusEl.innerHTML = `<div class="small">⏳ Синтез (${engineId}): ${sec}с...${hint}</div>`;
+    }, 300);
+    statusEl.innerHTML = `<div class="small">⏳ Запуск синтеза (${engineId})...</div>`;
     try {
       const resp = await fetch("/api/synthesize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: document.getElementById("ttsText").value,
-          engine: document.getElementById("ttsEngine").value,
+          engine: engineId,
           voice_id: document.getElementById("voiceSelect").value,
           speed: parseFloat(document.getElementById("speedRange").value),
           instructions: document.getElementById("instructionsInput").value,
@@ -328,6 +337,7 @@
     } catch (e) {
       statusEl.innerHTML = `<div class="err">${e}</div>`;
     } finally {
+      clearInterval(timer);
       btn.disabled = false;
     }
   }
