@@ -13,6 +13,14 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+class BuiltinVoice:
+    id: str
+    name: str
+    gender: str = ""
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class EngineInfo:
     id: str
     name: str
@@ -24,6 +32,7 @@ class EngineInfo:
     requires_llm_unload: bool
     install_hint: str
     notes: str
+    builtin_voices: tuple[BuiltinVoice, ...] = ()
 
 
 @dataclass(frozen=True)

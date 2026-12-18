@@ -109,7 +109,7 @@
         <div class="row">
           <div>
             <label for="ttsEngine">Движок TTS</label>
-            <select id="ttsEngine"></select>
+            <select id="ttsEngine" onchange="populateVoicesForEngine()"></select>
           </div>
           <div>
             <label for="voiceSelect">Голос / Референс для клонирования</label>
@@ -127,6 +127,13 @@
             <label for="instructionsInput">Инструкция стиля (для Qwen3-TTS, опционально)</label>
             <input id="instructionsInput" placeholder="например: спокойный уверенный голос" />
           </div>
+        </div>
+        <div class="row" style="margin-top: 6px; gap: 6px;">
+          <button class="secondary" style="padding:5px 8px;font-size:0.78rem;flex:0 1 auto;min-width:auto;" onclick="setStyle('Speak in a calm, confident Russian announcer tone')">🎙️ Диктор</button>
+          <button class="secondary" style="padding:5px 8px;font-size:0.78rem;flex:0 1 auto;min-width:auto;" onclick="setStyle('Speak warmly, cheerfully, and naturally like a close friend')">😊 Дружелюбный</button>
+          <button class="secondary" style="padding:5px 8px;font-size:0.78rem;flex:0 1 auto;min-width:auto;" onclick="setStyle('Speak in a deep, serious, dramatic voice')">🎬 Серьёзный</button>
+          <button class="secondary" style="padding:5px 8px;font-size:0.78rem;flex:0 1 auto;min-width:auto;" onclick="setStyle('Speak softly in a gentle whisper')">🤫 Шёпот</button>
+          <button class="secondary" style="padding:5px 8px;font-size:0.78rem;flex:0 1 auto;min-width:auto;" onclick="setStyle('')">✕ Сброс</button>
         </div>
 
         <label for="ttsText">Текст для озвучки</label>
@@ -170,9 +177,12 @@
         <input id="newVoiceName" placeholder="Мой голос / Диктор 1" />
         <label for="newVoiceFile">Аудиофайл (WAV / MP3 / FLAC)</label>
         <input id="newVoiceFile" type="file" accept=".wav,.mp3,.flac,.ogg,audio/*" />
-        <label for="newVoiceTranscript">Текст из записи (нужно для F5-TTS и лучшего качества Qwen3-TTS)</label>
+        <label for="newVoiceTranscript">Текст из записи (можно оставить пустым — GigaAM расшифрует сам при записи с микрофона)</label>
         <textarea id="newVoiceTranscript" style="min-height: 60px;" placeholder="Точная расшифровка того, что сказано в образце..."></textarea>
-        <button style="margin-top: 10px; width: 100%;" onclick="uploadVoice()">Загрузить образец в voices/</button>
+        <div class="row" style="margin-top: 10px;">
+          <button id="recVoiceBtn" class="secondary" onclick="toggleVoiceSampleRecording()">🎙️ Записать с микрофона (5–15с)</button>
+          <button onclick="uploadVoice()">Загрузить файл в voices/</button>
+        </div>
         <div id="uploadStatus"></div>
 
         <h3 style="margin: 16px 0 6px; font-size: 0.95rem;">Сохранённые образцы</h3>
@@ -189,7 +199,41 @@
 
 <script>
   let currentVramProfile = "live_dialogue";
+  let cachedTtsEngines = [];
+  let cachedUserVoices = [];
+  let activeVoiceFromServer = "default";
   let audioCtx = null, micStream = null, micProcessor = null, recordedBuffers = [], isRecording = false;
+  let sampleCtx = null, sampleStream = null, sampleProc = null, sampleBuffers = [], isRecordingSample = false;
+
+  function setStyle(text) {
+    document.getElementById("instructionsInput").value = text;
+  }
+
+  function populateVoicesForEngine() {
+    const engineId = document.getElementById("ttsEngine").value;
+    const engineObj = cachedTtsEngines.find(e => e.id === engineId);
+    const voiceSel = document.getElementById("voiceSelect");
+    const prevVoice = voiceSel.value || activeVoiceFromServer;
+    const parts = [];
+
+    if (engineObj && engineObj.supports_cloning && cachedUserVoices.length) {
+      parts.push(`<optgroup label="🧬 Клонированные голоса (voices/)">${
+        cachedUserVoices.map(x => `<option value="${x.id}">🧬 ${x.name}</option>`).join("")
+      }</optgroup>`);
+    }
+
+    const builtins = (engineObj && engineObj.builtin_voices && engineObj.builtin_voices.length)
+      ? engineObj.builtin_voices
+      : [{ id: "default", name: "По умолчанию (требуется образец голоса)" }];
+    parts.push(`<optgroup label="🎙️ Готовые голоса (${engineObj ? engineObj.name : engineId})">${
+      builtins.map(b => `<option value="${b.id}">${b.name}</option>`).join("")
+    }</optgroup>`);
+
+    voiceSel.innerHTML = parts.join("");
+    if ([...voiceSel.options].some(o => o.value === prevVoice)) {
+      voiceSel.value = prevVoice;
+    }
+  }
 
   async function refreshAll() {
     const [st, eng, v] = await Promise.all([
@@ -199,6 +243,10 @@
     ]);
 
     currentVramProfile = st.vram_profile || "live_dialogue";
+    cachedTtsEngines = eng.tts || [];
+    cachedUserVoices = v.voices || [];
+    activeVoiceFromServer = st.active_voice || "default";
+
     const gpuPill = document.getElementById("gpuPill");
     if (st.gpu) {
       gpuPill.textContent = `GPU: ${st.gpu.name} (${Math.round(st.gpu.total_vram_mb / 1024)} ГБ)`;
@@ -237,23 +285,7 @@
     ).join("");
     if ([...sttSel.options].some(o => o.value === prevStt)) sttSel.value = prevStt;
 
-    const voiceSel = document.getElementById("voiceSelect");
-    const builtinVoices = [
-      { id: "default", name: "По умолчанию (встроенный)" },
-      { id: "aidar", name: "Silero: aidar (мужской)" },
-      { id: "eugene", name: "Silero: eugene (мужской)" },
-      { id: "baya", name: "Silero: baya (женский)" },
-      { id: "xenia", name: "Silero: xenia (женский)" },
-      { id: "ru-RU-DmitryNeural", name: "Edge-TTS: Дмитрий" },
-      { id: "ru-RU-SvetlanaNeural", name: "Edge-TTS: Светлана" },
-    ];
-    const allVoices = [
-      ...v.voices.map(x => ({ id: x.id, name: `🧬 Клон: ${x.name}` })),
-      ...builtinVoices,
-    ];
-    const prevVoice = voiceSel.value || st.active_voice;
-    voiceSel.innerHTML = allVoices.map(x => `<option value="${x.id}">${x.name}</option>`).join("");
-    if ([...voiceSel.options].some(o => o.value === prevVoice)) voiceSel.value = prevVoice;
+    populateVoicesForEngine();
 
     document.getElementById("voicesList").innerHTML = v.voices.length
       ? v.voices.map(x => `
@@ -459,6 +491,62 @@
       btn.className = "";
       const wavBlob = encodeWav16kMono(recordedBuffers, sr);
       await sendAudioForSTT(wavBlob, "mic.wav");
+    }
+  }
+
+  async function toggleVoiceSampleRecording() {
+    const btn = document.getElementById("recVoiceBtn");
+    const statusEl = document.getElementById("uploadStatus");
+    if (!isRecordingSample) {
+      sampleBuffers = [];
+      sampleStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      sampleCtx = new AudioContext();
+      const src = sampleCtx.createMediaStreamSource(sampleStream);
+      sampleProc = sampleCtx.createScriptProcessor(4096, 1, 1);
+      sampleProc.onaudioprocess = (e) => sampleBuffers.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      src.connect(sampleProc);
+      sampleProc.connect(sampleCtx.destination);
+      isRecordingSample = true;
+      btn.textContent = "■ Остановить и сохранить голос";
+      btn.className = "danger";
+      statusEl.innerHTML = '<div class="small">🎙️ Говорите 5–12 секунд спокойным голосом...</div>';
+    } else {
+      isRecordingSample = false;
+      const sr = sampleCtx.sampleRate;
+      sampleProc.disconnect();
+      sampleStream.getTracks().forEach(t => t.stop());
+      await sampleCtx.close();
+      btn.textContent = "🎙️ Записать с микрофона (5–15с)";
+      btn.className = "secondary";
+
+      const wavBlob = encodeWav16kMono(sampleBuffers, sr);
+      let transcript = document.getElementById("newVoiceTranscript").value.trim();
+      if (!transcript) {
+        statusEl.innerHTML = '<div class="small">⏳ Расшифровываю образец через GigaAM v3...</div>';
+        const sttFd = new FormData();
+        sttFd.append("file", wavBlob, "sample.wav");
+        sttFd.append("engine", "gigaam_v3");
+        sttFd.append("language", "ru");
+        const sttResp = await fetch("/api/transcribe", { method: "POST", body: sttFd });
+        if (sttResp.ok) {
+          const sttData = await sttResp.json();
+          transcript = sttData.text || "";
+          document.getElementById("newVoiceTranscript").value = transcript;
+        }
+      }
+      const name = document.getElementById("newVoiceName").value.trim() || `Мой голос ${new Date().toLocaleTimeString()}`;
+      const fd = new FormData();
+      fd.append("name", name);
+      fd.append("transcript", transcript);
+      fd.append("file", wavBlob, "sample.wav");
+      const upResp = await fetch("/api/voices", { method: "POST", body: fd });
+      const upData = await upResp.json();
+      if (upResp.ok) {
+        statusEl.innerHTML = `<div class="ok-msg">Образец «${upData.voice.name}» записан и сохранён! Выбирай его в Qwen3-TTS.</div>`;
+        await refreshAll();
+      } else {
+        statusEl.innerHTML = `<div class="err">${upData.detail}</div>`;
+      }
     }
   }
 

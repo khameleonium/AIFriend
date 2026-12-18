@@ -18,6 +18,7 @@ import numpy as np
 from aifriend.config import Settings
 from aifriend.speech.base import (
     BaseTTSEngine,
+    BuiltinVoice,
     EngineInfo,
     SynthesisResult,
     TTSRequest,
@@ -50,6 +51,17 @@ class Qwen3TTSEngine(BaseTTSEngine):
     engine_id = "qwen3_tts"
     CLONE_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
     CUSTOM_VOICE_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+    BUILTIN_VOICES: tuple[BuiltinVoice, ...] = (
+        BuiltinVoice("Ryan", "Ryan — мужской, динамичный", "male", "Чёткий ритм, универсальный"),
+        BuiltinVoice("Aiden", "Aiden — мужской, мягкий", "male", "Спокойный молодой тембр"),
+        BuiltinVoice("Eric", "Eric — мужской, энергичный", "male", "Живая интонация"),
+        BuiltinVoice("Dylan", "Dylan — мужской, ровный", "male", "Сдержанный и чистый"),
+        BuiltinVoice("Uncle_Fu", "Uncle Fu — мужской, глубокий", "male", "Низкий взрослый бас"),
+        BuiltinVoice("Serena", "Serena — женский, тёплый", "female", "Мягкий и дружелюбный"),
+        BuiltinVoice("Vivian", "Vivian — женский, выразительный", "female", "Яркий и чёткий"),
+        BuiltinVoice("Ono_Anna", "Ono Anna — женский, лёгкий", "female", "Живой и игривый"),
+        BuiltinVoice("Sohee", "Sohee — женский, эмоциональный", "female", "Тёплая экспрессия"),
+    )
 
     def __init__(
         self,
@@ -76,7 +88,8 @@ class Qwen3TTSEngine(BaseTTSEngine):
             vram_gb=2.8,
             requires_llm_unload=False,
             install_hint="uv pip install qwen-tts",
-            notes="Родной русский, быстрое клонирование по 3–10 сек, работает в FP16 на 2080 Ti.",
+            notes="Родной русский, 9 встроенных голосов + клонирование по 3–10 сек образца.",
+            builtin_voices=self.BUILTIN_VOICES,
         )
 
     def _ensure_loaded(self, target_model_id: str) -> Any:
@@ -132,15 +145,7 @@ class Qwen3TTSEngine(BaseTTSEngine):
                     x_vector_only_mode=not bool(request.reference_text),
                 )
             else:
-                custom_speakers = {
-                    "Ryan",
-                    "Aiden",
-                    "Vivian",
-                    "Serena",
-                    "Uncle_Fu",
-                    "Ono_Anna",
-                    "Sohee",
-                }
+                custom_speakers = {v.id for v in self.BUILTIN_VOICES}
                 speaker = request.voice if request.voice in custom_speakers else "Ryan"
                 wavs, sr = model.generate_custom_voice(
                     text=text,
@@ -356,7 +361,14 @@ class SileroV5TTSEngine(BaseTTSEngine):
     """Ultra-fast CPU/GPU Russian TTS (0 GB VRAM on CPU) with solid Russian stress."""
 
     engine_id = "silero_v5"
-    SPEAKERS = ("aidar", "baya", "kseniya", "xenia", "eugene")
+    SPEAKERS = ("aidar", "eugene", "baya", "kseniya", "xenia")
+    BUILTIN_VOICES: tuple[BuiltinVoice, ...] = (
+        BuiltinVoice("aidar", "Айдар — мужской, уверенный", "male", "Чёткая русская дикция"),
+        BuiltinVoice("eugene", "Евгений — мужской, спокойный", "male", "Мягкий дикторский тембр"),
+        BuiltinVoice("baya", "Бая — женский, мягкий", "female", "Приятный разговорный"),
+        BuiltinVoice("kseniya", "Ксения — женский, чёткий", "female", "Строгий дикторский"),
+        BuiltinVoice("xenia", "Ксения 2 (xenia) — женский, живой", "female", "Естественная речь"),
+    )
 
     def __init__(self, device: str = "cpu") -> None:
         self.device = device
@@ -375,7 +387,8 @@ class SileroV5TTSEngine(BaseTTSEngine):
             vram_gb=0.0,
             requires_llm_unload=False,
             install_hint="uv sync --extra speech-torch",
-            notes="Мгновенный русский TTS на CPU (aidar, baya, kseniya, xenia, eugene).",
+            notes="Мгновенный русский TTS на CPU (5 готовых голосов, RTF ~0.06).",
+            builtin_voices=self.BUILTIN_VOICES,
         )
 
     def _ensure_loaded(self) -> Any:
@@ -434,6 +447,10 @@ class EdgeTTSEngine(BaseTTSEngine):
 
     engine_id = "edge_tts"
     DEFAULT_VOICE = "ru-RU-DmitryNeural"
+    BUILTIN_VOICES: tuple[BuiltinVoice, ...] = (
+        BuiltinVoice("ru-RU-DmitryNeural", "Дмитрий Neural (мужской)", "male", "Облачный MS"),
+        BuiltinVoice("ru-RU-SvetlanaNeural", "Светлана Neural (женский)", "female", "Облачный MS"),
+    )
 
     def info(self) -> EngineInfo:
         installed = importlib.util.find_spec("edge_tts") is not None
@@ -447,7 +464,8 @@ class EdgeTTSEngine(BaseTTSEngine):
             vram_gb=0.0,
             requires_llm_unload=False,
             install_hint="uv sync --extra speech-lite",
-            notes="Лёгкий резерв без GPU (ru-RU-DmitryNeural / ru-RU-SvetlanaNeural).",
+            notes="Лёгкий облачный резерв без GPU (зависит от доступа к MS).",
+            builtin_voices=self.BUILTIN_VOICES,
         )
 
     def synthesize(self, request: TTSRequest) -> SynthesisResult:
