@@ -27,9 +27,19 @@ def test_acestep_payload_supports_optional_languages(tmp_path: Path, monkeypatch
     settings.app.models_dir = str(tmp_path / "models")
     client = AceStepClient(settings)
 
-    auto_p = client.build_release_payload(prompt="synthwave", lyrics="hello", language="auto")
-    assert auto_p["use_cot_language"] is True
-    assert "vocal_language" not in auto_p
+    auto_en = client.build_release_payload(
+        prompt="synthwave", lyrics="hello world", language="auto"
+    )
+    assert auto_en["vocal_language"] == "en"
+    assert auto_en["use_cot_caption"] is False
+    assert auto_en["use_cot_language"] is False
+
+    auto_ru = client.build_release_payload(
+        prompt="synthwave", lyrics="Огни витрин в стекле машин", language="auto", thinking=True
+    )
+    assert auto_ru["vocal_language"] == "ru"
+    assert auto_ru["use_cot_caption"] is True
+    assert auto_ru["use_cot_language"] is True
 
     ru_p = client.build_release_payload(prompt="rock", lyrics="привет", language="ru")
     assert ru_p["vocal_language"] == "ru"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -31,6 +32,43 @@ SUPPORTED_MUSIC_LANGUAGES: tuple[tuple[str, str], ...] = (
     ("it", "Italiano / Italian (it)"),
     ("instrumental", "Инструментал (без вокала)"),
 )
+
+_RE_CYRILLIC = re.compile(r"[а-яА-ЯёЁ]")
+_RE_KANA = re.compile(r"[\u3040-\u30ff]")
+_RE_HANGUL = re.compile(r"[\uac00-\ud7af]")
+_RE_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def detect_vocal_language(lyrics: str, prompt: str = "") -> str:
+    """Fast heuristic script detection when user selects ``language='auto'``."""
+    sample = (lyrics or "").strip() or (prompt or "").strip()
+    if not sample:
+        return "en"
+    if _RE_CYRILLIC.search(sample):
+        return "ru"
+    if _RE_KANA.search(sample):
+        return "ja"
+    if _RE_HANGUL.search(sample):
+        return "ko"
+    if _RE_CJK.search(sample):
+        return "zh"
+    return "en"
+
+
+def _parse_acestep_result_item(raw_res: Any) -> dict[str, Any]:
+    """Safely parse ACE-Step's ``result`` field (JSON array string or list)."""
+    if isinstance(raw_res, str):
+        try:
+            parsed = json.loads(raw_res)
+        except json.JSONDecodeError:
+            return {"error": raw_res} if raw_res.strip() else {}
+    else:
+        parsed = raw_res
+    if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+        return parsed[0]
+    if isinstance(parsed, dict):
+        return parsed
+    return {}
 
 
 @dataclass
@@ -163,6 +201,15 @@ class AceStepClient:
         except httpx.HTTPError:
             return False
 
+    def _venv_python(self) -> Path | None:
+        for candidate in (
+            self.install_dir / ".venv" / "Scripts" / "python.exe",
+            self.install_dir / ".venv" / "bin" / "python",
+        ):
+            if candidate.is_file():
+                return candidate
+        return None
+
     def start_sidecar(self) -> bool:
         """Start the isolated ACE-Step 1.5 API server (cross-platform Windows + Linux)."""
         if not self.is_installed():
@@ -170,7 +217,6 @@ class AceStepClient:
         if self._proc is not None and self._proc.poll() is None:
             return True
 
-        uv_bin = shutil.which("uv") or "uv"
         env = os.environ.copy()
         env["HF_HOME"] = str(self.paths["hf_home"])
         env["HF_HUB_DISABLE_XET"] = "1"
@@ -178,27 +224,35 @@ class AceStepClient:
         env["ACESTEP_CHECKPOINT_DIR"] = str(self.checkpoints_dir)
         env["ACESTEP_LM_BACKEND"] = "pt"
         env["ACESTEP_INIT_LLM"] = "auto"
-        # Turing (RTX 2080 Ti, sm_75, 11 GB) requires float32 (no FP16 NaN), no flash-attn, offload
+        # Turing (RTX 2080 Ti, sm_75, 11 GB): PyTorch 2.7+ CUDA bfloat16 avoids FP16 NaN
+        # overflow while keeping DiT at ~4.5 GB VRAM (vs ~9 GB in float32).
         gpu = detect_nvidia_gpu()
         is_pre_ampere = gpu is not None and not gpu.supports_bf16
-        env["ACESTEP_DTYPE"] = "float32" if is_pre_ampere else "bfloat16"
+        env["ACESTEP_DTYPE"] = "bfloat16"
         env["ACESTEP_USE_FLASH_ATTENTION"] = "false" if is_pre_ampere else "true"
         env["ACESTEP_OFFLOAD_TO_CPU"] = "true"
         env["ACESTEP_CONFIG_PATH"] = "acestep-v15-turbo"
 
-        self._proc = subprocess.Popen(
-            [
+        runner_script = str(Path(__file__).with_name("acestep_runner.py"))
+        venv_py = self._venv_python()
+        if venv_py is not None:
+            cmd = [str(venv_py), runner_script, "--host", "127.0.0.1", "--port", "8001"]
+        else:
+            uv_bin = shutil.which("uv") or "uv"
+            cmd = [
                 uv_bin,
                 "run",
                 "--no-sync",
                 "python",
-                "-m",
-                "acestep.api_server",
+                runner_script,
                 "--host",
                 "127.0.0.1",
                 "--port",
                 "8001",
-            ],
+            ]
+
+        self._proc = subprocess.Popen(
+            cmd,
             cwd=str(self.install_dir),
             env=env,
         )
@@ -235,6 +289,8 @@ class AceStepClient:
             "batch_size": 1,
             "audio_format": audio_format,
             "thinking": bool(thinking),
+            "use_cot_caption": bool(thinking),
+            "use_cot_metas": bool(thinking),
             "lm_backend": "pt",
         }
         if bpm is not None and 30 <= bpm <= 300:
@@ -245,7 +301,8 @@ class AceStepClient:
             payload["vocal_language"] = "unknown"
             payload["use_cot_language"] = False
         elif lang == "auto":
-            payload["use_cot_language"] = True
+            payload["vocal_language"] = detect_vocal_language(lyrics, prompt)
+            payload["use_cot_language"] = bool(thinking)
         else:
             payload["vocal_language"] = lang
             payload["use_cot_language"] = False
@@ -315,19 +372,35 @@ class AceStepClient:
 
         item = items[0]
         status_code = int(item.get("status", 0))
+        first = _parse_acestep_result_item(item.get("result"))
+        progress_text = str(item.get("progress_text") or "").strip()
+
         if status_code == 0:
-            return {"task_id": task_id, "status": "running"}
+            raw_prog = first.get("progress")
+            progress_pct: float | None = None
+            if isinstance(raw_prog, (int, float)):
+                progress_pct = round(max(0.0, min(1.0, float(raw_prog))) * 100.0, 1)
+            return {
+                "task_id": task_id,
+                "status": "running",
+                "progress_pct": progress_pct,
+                "stage": str(first.get("stage") or "running"),
+                "progress_text": progress_text,
+            }
         if status_code == 2:
+            err_msg = (
+                first.get("error")
+                or body.get("error")
+                or progress_text
+                or f"Генерация завершилась с ошибкой (stage={first.get('stage', 'failed')})"
+            )
             return {
                 "task_id": task_id,
                 "status": "failed",
-                "error": str(item.get("result") or body.get("error") or "Generation failed"),
+                "error": str(err_msg).strip(),
             }
 
         # status == 1 -> succeeded! Parse result JSON string and download audio to gallery
-        raw_res = item.get("result")
-        parsed = json.loads(raw_res) if isinstance(raw_res, str) else (raw_res or [])
-        first = parsed[0] if isinstance(parsed, list) and parsed else {}
         file_url = str(first.get("file") or "")
         if not file_url:
             return {"task_id": task_id, "status": "failed", "error": "Empty audio path in result"}

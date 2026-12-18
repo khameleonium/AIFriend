@@ -439,9 +439,25 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 res = await music_client.poll_task(task_id, music_gallery)
                 st = res.get("status")
                 if st == "running":
+                    stage = str(res.get("stage") or "").strip()
+                    progress_text = str(res.get("progress_text") or "").strip()
+                    progress_pct = res.get("progress_pct")
+                    detail_parts = [f"ACE-Step 1.5: «{title}»"]
+                    if stage and stage not in {"running", "queued"}:
+                        detail_parts.append(stage)
+                    elif progress_text:
+                        detail_parts.append(progress_text[:100])
+                    else:
+                        detail_parts.append("рендеринг аудио на GPU...")
+                    pct_val = (
+                        float(progress_pct)
+                        if isinstance(progress_pct, (int, float))
+                        else None
+                    )
                     activity.update(
                         task_id,
-                        detail=f"ACE-Step 1.5 рендерит трек «{title}»...",
+                        detail=" · ".join(detail_parts),
+                        progress_pct=pct_val,
                     )
                     continue
                 if st == "succeeded":

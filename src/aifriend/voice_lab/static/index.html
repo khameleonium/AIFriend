@@ -74,6 +74,23 @@
       display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted);
     }
     .act-row { display: flex; justify-content: space-between; gap: 10px; }
+    .act-progress-wrap {
+      margin-top: 8px; height: 7px; width: 100%; border-radius: 999px;
+      background: rgba(38,51,74,.85); overflow: hidden; display: none;
+    }
+    .act-progress-bar {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--purple));
+      transition: width .35s ease;
+    }
+    .act-progress-bar.indeterminate {
+      width: 35%;
+      animation: slidebar 1.3s ease-in-out infinite;
+    }
+    @keyframes slidebar {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(310%); }
+    }
 
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; align-items: center; }
     .tab-btn {
@@ -174,6 +191,9 @@
         <span id="actHeadline">🟢 Система свободна — активных процессов нет</span>
       </div>
       <div class="small" id="actSub">Все настройки автоматически сохраняются</div>
+    </div>
+    <div id="actProgressWrap" class="act-progress-wrap">
+      <div id="actProgressBar" class="act-progress-bar"></div>
     </div>
     <div id="actHistory" class="act-history" style="display:none;"></div>
   </div>
@@ -640,27 +660,44 @@
 
       const active = data.active || [];
       const recent = data.recent || [];
+      const progWrap = document.getElementById("actProgressWrap");
+      const progBar = document.getElementById("actProgressBar");
+
       if (active.length > 0) {
         const cur = active[0];
         banner.className = "activity-banner running";
         dot.className = "pulse-dot running";
-        headline.textContent = `⏳ ${cur.title} (${cur.elapsed_sec}с)`;
+        const pct = (typeof cur.progress_pct === "number" && cur.progress_pct > 0)
+          ? ` — ${Math.round(cur.progress_pct)}%`
+          : "";
+        headline.textContent = `⏳ ${cur.title}${pct} (${cur.elapsed_sec}с)`;
         sub.textContent = cur.detail || "Выполняется в фоне на сервере...";
+        progWrap.style.display = "block";
+        if (typeof cur.progress_pct === "number" && cur.progress_pct > 0) {
+          progBar.className = "act-progress-bar";
+          progBar.style.width = `${Math.min(100, Math.max(4, cur.progress_pct))}%`;
+        } else {
+          progBar.className = "act-progress-bar indeterminate";
+          progBar.style.width = "35%";
+        }
       } else if (recent.length > 0 && recent[0].status === "failed") {
         banner.className = "activity-banner error";
         dot.className = "pulse-dot failed";
         headline.textContent = `❌ ${recent[0].title}`;
         sub.textContent = recent[0].error || recent[0].detail || "";
+        progWrap.style.display = "none";
       } else if (recent.length > 0 && recent[0].status === "succeeded") {
         banner.className = "activity-banner";
         dot.className = "pulse-dot";
         headline.textContent = `✅ ${recent[0].title} — ${recent[0].detail}`;
         sub.textContent = `Выполнено за ${recent[0].elapsed_sec}с · Система свободна`;
+        progWrap.style.display = "none";
       } else {
         banner.className = "activity-banner";
         dot.className = "pulse-dot";
         headline.textContent = "🟢 Система свободна — активных процессов нет";
         sub.textContent = "Все настройки и задачи сохраняются на сервере";
+        progWrap.style.display = "none";
       }
 
       if (recent.length > 0) {
