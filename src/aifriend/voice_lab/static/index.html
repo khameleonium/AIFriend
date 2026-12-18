@@ -166,6 +166,36 @@
     .hud-msg { padding: 9px 12px; border-radius: 10px; max-width: 85%; font-size: 0.92rem; }
     .hud-msg.user { align-self: flex-end; background: #1e3a5f; }
     .hud-msg.assistant { align-self: flex-start; background: #192232; border: 1px solid var(--border); }
+
+    /* Music Style Library */
+    .style-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .cat-chip {
+      padding: 5px 10px; border-radius: 999px; font-size: 0.77rem; font-weight: 600;
+      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); cursor: pointer;
+    }
+    .cat-chip.active { background: var(--purple); color: #fff; border-color: var(--purple); }
+    .style-list {
+      max-height: 440px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+      padding-right: 4px;
+    }
+    .style-card {
+      padding: 10px 12px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      transition: border-color .15s;
+    }
+    .style-card:hover { border-color: rgba(139,92,246,.65); }
+    .style-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(59,130,246,.45); }
+    .style-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .style-title { font-weight: 600; font-size: 0.9rem; }
+    .style-desc { font-size: 0.79rem; color: var(--muted); margin: 4px 0 7px; line-height: 1.35; }
+    .style-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .style-tag {
+      font-size: 0.71rem; padding: 2px 7px; border-radius: 6px;
+      background: rgba(59,130,246,.14); color: #bfdbfe; border: 1px solid rgba(59,130,246,.22);
+    }
+    .style-tag.purple { background: rgba(139,92,246,.18); color: #ddd6fe; border-color: rgba(139,92,246,.32); }
+    .style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .style-actions button { padding: 5px 10px; font-size: 0.77rem; }
   </style>
 </head>
 <body>
@@ -345,14 +375,7 @@
 
           <label for="musicPrompt">Стиль, жанр, инструменты, тип вокала</label>
           <input id="musicPrompt" value="atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood" oninput="scheduleSaveState()" />
-          <div class="chips">
-            <button class="chip" onclick="setMusicPreset('Russian post-punk rock, emotional male vocals, melodic bass, driving guitars, atmospheric reverb')">🎸 Русский рок</button>
-            <button class="chip" onclick="setMusicPreset('cyberpunk synthwave, powerful bassline, analog synths, emotional female vocals, 118 bpm')">🌆 Синтвейв</button>
-            <button class="chip" onclick="setMusicPreset('chill lo-fi hip hop beat, warm Rhodes piano, vinyl crackle, soft mellow drums, relaxing', 'instrumental')">🎧 Lo-Fi чилл</button>
-            <button class="chip" onclick="setMusicPreset('modern pop ballad, soulful female vocal, acoustic piano, cinematic strings, emotional chorus')">🎹 Поп-баллада</button>
-            <button class="chip" onclick="setMusicPreset('epic cinematic orchestral trailer, dramatic choir, heavy taiko drums, soaring brass')">🎬 Эпик</button>
-            <button class="chip" onclick="setMusicPreset('energetic indie pop, upbeat catchy chorus, bright synth hooks, groovy bass', 'en')">⚡ Indie Pop</button>
-          </div>
+          <div class="small" style="margin-top:6px;">💡 Выбирай готовые стили или смешивай их в <strong>Библиотеке стилей</strong> справа — BPM, шаги, длительность и язык подставятся автоматически!</div>
 
           <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — или пусто для инструментала)</label>
           <textarea id="musicLyrics" style="min-height: 140px;" oninput="scheduleSaveState()">[verse]
@@ -397,6 +420,19 @@
       </div>
 
       <div>
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+            <h2 style="margin:0;">📚 Библиотека стилей <span id="styleCountBadge" class="badge">...</span></h2>
+            <button class="secondary" style="padding:5px 10px;font-size:0.78rem;" onclick="mixRandomStyles()">🎲 Случайный микс</button>
+          </div>
+          <div class="small" style="margin-bottom:8px;">
+            Готовые промпты и оптимальные настройки под ACE-Step 1.5 Turbo. Жми <strong>«Применить»</strong> или <strong>«➕ Смешать»</strong> для комбинации жанров.
+          </div>
+          <input id="styleSearch" placeholder="🔍 Поиск: синтвейв, пост-панк, саксофон, метал, оркестр, фонк..." oninput="renderStyleLibrary()" />
+          <div id="styleCategories" class="style-cats"></div>
+          <div id="styleLibraryList" class="style-list">Загрузка стилей...</div>
+        </div>
+
         <div class="card">
           <h2>📀 Галерея треков (data/music/)</h2>
           <div id="tracksList" class="small">Пока нет сгенерированных треков.</div>
@@ -448,6 +484,10 @@
   let cachedTtsEngines = [];
   let cachedUserVoices = [];
   let cachedPresets = [];
+  let cachedStyles = [];
+  let cachedStyleCategories = [];
+  let activeStyleCategory = "all";
+  let selectedStyleId = "";
   let savedState = {};
   let saveStateTimer = null;
   let lastSucceededMusicRef = null;
@@ -790,8 +830,128 @@
       </div>`).join("");
 
     await refreshPresets();
+    await loadMusicStyles();
     await refreshMusic();
     await pollActivity();
+  }
+
+  async function loadMusicStyles() {
+    try {
+      const resp = await fetch("/api/music/styles").then(r => r.json());
+      cachedStyleCategories = resp.categories || [];
+      cachedStyles = resp.styles || [];
+      document.getElementById("styleCountBadge").textContent = `${cachedStyles.length} стилей`;
+      renderStyleCategories();
+      renderStyleLibrary();
+    } catch (e) {}
+  }
+
+  function renderStyleCategories() {
+    const el = document.getElementById("styleCategories");
+    el.innerHTML = cachedStyleCategories.map(c =>
+      `<button class="cat-chip ${c.id === activeStyleCategory ? "active" : ""}" onclick="selectStyleCategory('${c.id}')">${c.label}</button>`
+    ).join("");
+  }
+
+  function selectStyleCategory(catId) {
+    activeStyleCategory = catId;
+    renderStyleCategories();
+    renderStyleLibrary();
+  }
+
+  function renderStyleLibrary() {
+    const q = (document.getElementById("styleSearch").value || "").trim().toLowerCase();
+    const list = cachedStyles.filter(s => {
+      if (activeStyleCategory !== "all" && s.category !== activeStyleCategory) return false;
+      if (!q) return true;
+      const hay = [s.name, s.description, s.prompt, ...(s.tags || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    const el = document.getElementById("styleLibraryList");
+    if (!list.length) {
+      el.innerHTML = '<div class="small" style="padding:10px;">Ничего не найдено — попробуй другой запрос.</div>';
+      return;
+    }
+    el.innerHTML = list.map(s => {
+      const langLabel = s.recommended_language === "instrumental" ? "Инструментал" : `Язык: ${s.recommended_language}`;
+      return `
+        <div class="style-card ${s.id === selectedStyleId ? "selected" : ""}">
+          <div class="style-card-top">
+            <div class="style-title">${s.name}</div>
+          </div>
+          <div class="style-desc">${s.description}</div>
+          <div class="style-meta">
+            <span class="style-tag">${s.bpm} BPM</span>
+            <span class="style-tag">${s.duration_sec}с</span>
+            <span class="style-tag">${s.inference_steps} шагов</span>
+            <span class="style-tag">${langLabel}</span>
+            ${s.thinking ? '<span class="style-tag purple">🧠 Thinking</span>' : ""}
+          </div>
+          <div class="style-actions">
+            <button onclick="applyMusicStyle('${s.id}')">Применить</button>
+            <button class="secondary" onclick="mixMusicStyle('${s.id}')">➕ Смешать</button>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  function applyMusicStyle(styleId) {
+    const s = cachedStyles.find(x => x.id === styleId);
+    if (!s) return;
+    selectedStyleId = styleId;
+    document.getElementById("musicPrompt").value = s.prompt;
+    document.getElementById("musicBpm").value = s.bpm;
+    document.getElementById("musicDur").value = s.duration_sec;
+    document.getElementById("musicDurVal").textContent = String(s.duration_sec);
+    document.getElementById("musicSteps").value = s.inference_steps;
+    document.getElementById("musicThinking").checked = Boolean(s.thinking);
+    const langSel = document.getElementById("musicLang");
+    if ([...langSel.options].some(o => o.value === s.recommended_language)) {
+      langSel.value = s.recommended_language;
+    }
+    if (s.sample_idea) {
+      document.getElementById("musicIdea").value = s.sample_idea;
+    }
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">🎨 Применён стиль «${s.name}» (${s.bpm} BPM, ${s.inference_steps} шагов, ${s.duration_sec}с). Можешь нажать «✨ Сочинить текст (Ollama)» или сразу «🎵 Сгенерировать трек».</div>`;
+    renderStyleLibrary();
+    scheduleSaveState();
+  }
+
+  function mixMusicStyle(styleId) {
+    const s = cachedStyles.find(x => x.id === styleId);
+    if (!s) return;
+    const promptEl = document.getElementById("musicPrompt");
+    const curParts = promptEl.value.split(",").map(p => p.trim()).filter(Boolean);
+    const addParts = s.prompt.split(",").map(p => p.trim()).filter(Boolean).slice(0, 4);
+    const merged = [...curParts];
+    for (const p of addParts) {
+      if (!merged.some(m => m.toLowerCase() === p.toLowerCase())) merged.push(p);
+    }
+    promptEl.value = merged.slice(0, 10).join(", ");
+
+    const bpmEl = document.getElementById("musicBpm");
+    const curBpm = parseInt(bpmEl.value, 10);
+    bpmEl.value = Number.isFinite(curBpm) ? Math.round((curBpm + s.bpm) / 2) : s.bpm;
+
+    const stepsEl = document.getElementById("musicSteps");
+    const curSteps = parseInt(stepsEl.value, 10) || 8;
+    stepsEl.value = Math.max(curSteps, s.inference_steps);
+
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">🎛️ Смешан стиль + «${s.name}» (итоговый темп: ${bpmEl.value} BPM). Понравится — сохрани в «💾 Предустановки музыки»!</div>`;
+    scheduleSaveState();
+  }
+
+  function mixRandomStyles() {
+    if (cachedStyles.length < 2) return;
+    const i = Math.floor(Math.random() * cachedStyles.length);
+    let j = Math.floor(Math.random() * (cachedStyles.length - 1));
+    if (j >= i) j += 1;
+    applyMusicStyle(cachedStyles[i].id);
+    mixMusicStyle(cachedStyles[j].id);
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">🎲 Случайный кроссовер: <strong>${cachedStyles[i].name}</strong> + <strong>${cachedStyles[j].name}</strong>!</div>`;
   }
 
   async function refreshMusic() {
@@ -872,7 +1032,9 @@
       const data = await resp.json();
       if (!resp.ok) { status.innerHTML = `<div class="err">${data.detail}</div>`; return; }
       if (data.title) document.getElementById("musicTitle").value = data.title;
-      if (data.style) document.getElementById("musicPrompt").value = data.style;
+      if (data.style && !document.getElementById("musicPrompt").value.trim()) {
+        document.getElementById("musicPrompt").value = data.style;
+      }
       if (data.lyrics) document.getElementById("musicLyrics").value = data.lyrics;
       scheduleSaveState();
       status.innerHTML = '<div class="ok-msg">Текст и стиль готовы!</div>';

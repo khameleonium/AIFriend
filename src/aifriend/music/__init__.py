@@ -7,11 +7,23 @@ from aifriend.music.client import (
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
 )
+from aifriend.music.styles import (
+    MUSIC_STYLE_LIBRARY,
+    STYLE_CATEGORIES,
+    MusicStylePreset,
+    list_music_styles,
+    list_style_categories,
+)
 
 __all__ = [
     "AceStepClient",
+    "MUSIC_STYLE_LIBRARY",
+    "MusicStylePreset",
     "MusicTrack",
     "MusicTrackGallery",
+    "STYLE_CATEGORIES",
     "SUPPORTED_MUSIC_LANGUAGES",
     "generate_song_lyrics_with_ollama",
+    "list_music_styles",
+    "list_style_categories",
 ]

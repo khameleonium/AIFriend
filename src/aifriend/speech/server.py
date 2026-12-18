@@ -20,6 +20,8 @@ from aifriend.music import (
     AceStepClient,
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
+    list_music_styles,
+    list_style_categories,
 )
 from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
@@ -475,6 +477,16 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 return
         except Exception as exc:
             activity.fail(task_id, error=str(exc))
+    @app.get("/api/music/styles")
+    async def music_styles(
+        category: str | None = None,
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "categories": list_style_categories(),
+            "styles": list_music_styles(category=category, query=q),
+        }
+
     @app.get("/api/music/status")
     async def music_status() -> dict[str, Any]:
         running = await music_client.is_running()

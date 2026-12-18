@@ -134,3 +134,17 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     act = client.get("/api/activity")
     assert act.status_code == 200
     assert "active" in act.json() and "recent" in act.json()
+
+    # Curated Music Style Library endpoint + filtering
+    styles_all = client.get("/api/music/styles")
+    assert styles_all.status_code == 200
+    body = styles_all.json()
+    assert len(body["categories"]) >= 6
+    assert len(body["styles"]) >= 30
+    assert all(30 <= s["bpm"] <= 300 and s["inference_steps"] >= 8 for s in body["styles"])
+
+    synth_only = client.get("/api/music/styles?category=synth").json()["styles"]
+    assert synth_only and all(s["category"] == "synth" for s in synth_only)
+
+    sax_search = client.get("/api/music/styles?q=саксофон").json()["styles"]
+    assert any(s["id"] == "jazzhop_sax" for s in sax_search)
