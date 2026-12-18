@@ -177,6 +177,10 @@ class AceStepClient:
         env["ACESTEP_CHECKPOINT_DIR"] = str(self.checkpoints_dir)
         env["ACESTEP_LM_BACKEND"] = "pt"
         env["ACESTEP_INIT_LLM"] = "auto"
+        # Turing (RTX 2080 Ti, sm_75, 11 GB) requires flash_attention=false + CPU offload
+        env["ACESTEP_USE_FLASH_ATTENTION"] = "false"
+        env["ACESTEP_OFFLOAD_TO_CPU"] = "true"
+        env["ACESTEP_CONFIG_PATH"] = "acestep-v15-turbo"
 
         self._proc = subprocess.Popen(
             [
