@@ -1,0 +1,47 @@
+# Legacy archive (do not track binaries or legacy code in active v2 repo)
+OldPrototype/
+
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Local models, voices, caches & runtime data
+models/
+data/
+logs/
+*.onnx
+*.onnx.json
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.gguf
+*.wav
+*.mp3
+*.flac
+!voices/README.md
+
+# Secrets & local overrides
+.env
+.env.local
+configs/local.yaml
+configs/*.local.yaml
+
+# Browser profiles & session tokens (Telegram, WhatsApp, Web chats)
+browser_profile/
+*.session
+*.session-journal
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

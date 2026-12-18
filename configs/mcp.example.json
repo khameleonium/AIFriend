@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--user-data-dir",
+        "./data/browser_profile"
+      ],
+      "description": "Cross-platform browser automation with persistent profile for web chats (Telegram Web, WhatsApp Web, etc.) and web browsing"
+    },
+    "windows-mcp": {
+      "command": "uvx",
+      "args": [
+        "windows-mcp"
+      ],
+      "platform": "windows",
+      "description": "Windows UI Automation MCP server (CursorTouch/Windows-MCP)"
+    }
+  }
+}
