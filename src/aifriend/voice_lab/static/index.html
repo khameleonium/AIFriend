@@ -392,24 +392,76 @@
           <input id="musicPrompt" value="atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood" oninput="scheduleSaveState()" />
           <div class="small" style="margin-top:6px;">💡 Выбирай готовые стили или смешивай их в <strong>Библиотеке стилей</strong> справа — BPM, шаги, длительность и язык подставятся автоматически!</div>
 
-          <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — или пусто для инструментала)</label>
-          <textarea id="musicLyrics" style="min-height: 140px;" oninput="scheduleSaveState()">[verse]
+          <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — на 3–4 мин, или пусто для инструментала)</label>
+          <textarea id="musicLyrics" style="min-height: 220px;" oninput="scheduleSaveState()">[intro]
+
+[verse]
 Огни витрин в стекле машин,
 И дождь стучит по мостовой.
 В наушниках шумит эфир,
 И город дышит тишиной.
+Неон стекает по домам,
+Как тёплый след ушедших дней,
+И мы с тобой на полпути
+Среди бегущих фонарей.
+
+[verse]
+Остывший кофе на торпеде,
+Вдалеке мигает мост,
+Мы снова ищем в этом ветре
+Ответ на старый свой вопрос.
+Пусть стрелки крутятся назад,
+Пусть ночь стирает имена,
+Пока горит вдали закат —
+Дорога наша не одна.
 
 [chorus]
 Летим сквозь ночь, сквозь синий свет,
 Где завтра ждёт другой рассвет!
 И ритм в груди сильнее бьёт,
-Дорога нас с тобой зовёт.</textarea>
+Дорога нас с тобой зовёт.
+Пусть дождь смывает прошлый страх,
+Весь этот город на руках,
+Мы держим курс на горизонт,
+Где небо вспыхнет, как неон!
+
+[verse]
+Мелькают тени перекрёстков,
+Асфальт блестит, как чёрный шёлк,
+И в каждом звуке тихой струнки
+Живёт забытый добрый толк.
+Ты улыбнёшься в полумраке,
+Поправишь шарф, прибавишь звук,
+И растворится вся усталость
+В тепле твоих спокойных рук.
+
+[chorus]
+Летим сквозь ночь, сквозь синий свет,
+Где завтра ждёт другой рассвет!
+И ритм в груди сильнее бьёт,
+Дорога нас с тобой зовёт.
+
+[bridge]
+А если вдруг погаснут фары
+И станет тихо до утра,
+Мы вспомним этот тёплый ветер
+И свет ночного серебра.
+
+[guitar solo]
+
+[chorus]
+Летим сквозь ночь, сквозь синий свет,
+Где завтра ждёт другой рассвет!
+И ритм в груди сильнее бьёт,
+Дорога нас с тобой зовёт!
+
+[outro]</textarea>
 
           <div class="row">
             <div>
-              <label for="musicDur">Длительность: <span id="musicDurVal">45</span> сек</label>
-              <input id="musicDur" type="range" min="15" max="240" step="5" value="45"
-                     oninput="document.getElementById('musicDurVal').textContent = this.value; scheduleSaveState();" />
+              <label for="musicDur">Длительность: <span id="musicDurVal">3:25 (205с)</span></label>
+              <input id="musicDur" type="range" min="15" max="300" step="5" value="205"
+                     oninput="updateMusicDurLabel(this.value); scheduleSaveState();" />
             </div>
             <div>
               <label for="musicBpm">BPM (30–300, опционально)</label>
@@ -642,7 +694,7 @@
     if (st.musicLyrics !== undefined) document.getElementById("musicLyrics").value = st.musicLyrics;
     if (st.musicDur) {
       setVal("musicDur", st.musicDur);
-      document.getElementById("musicDurVal").textContent = st.musicDur;
+      updateMusicDurLabel(st.musicDur);
     }
     if (st.musicBpm !== undefined) document.getElementById("musicBpm").value = st.musicBpm;
     if (st.musicSteps) setVal("musicSteps", st.musicSteps);
@@ -945,12 +997,24 @@
     renderStyleLibrary();
   }
 
+  function formatMinSec(sec) {
+    const n = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(n / 60);
+    const s = String(n % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function updateMusicDurLabel(sec) {
+    const n = Math.round(Number(sec) || 205);
+    document.getElementById("musicDurVal").textContent = `${formatMinSec(n)} (${n}с)`;
+  }
+
   function renderStyleLibrary() {
     const q = (document.getElementById("styleSearch").value || "").trim().toLowerCase();
     const list = cachedStyles.filter(s => {
       if (activeStyleCategory !== "all" && s.category !== activeStyleCategory) return false;
       if (!q) return true;
-      const hay = [s.name, s.description, s.prompt, ...(s.tags || [])].join(" ").toLowerCase();
+      const hay = [s.name, s.sample_title || "", s.description, s.prompt, ...(s.tags || [])].join(" ").toLowerCase();
       return hay.includes(q);
     });
     const el = document.getElementById("styleLibraryList");
@@ -968,27 +1032,28 @@
           <div class="style-desc">${s.description}</div>
           <div class="style-meta">
             <span class="style-tag">${s.bpm} BPM</span>
-            <span class="style-tag">${s.duration_sec}с</span>
+            <span class="style-tag">⏱ ${formatMinSec(s.duration_sec)}</span>
             <span class="style-tag">${s.inference_steps} шагов</span>
             <span class="style-tag">${langLabel}</span>
             ${s.thinking ? '<span class="style-tag purple">🧠 Thinking</span>' : ""}
           </div>
           <div class="style-actions">
-            <button onclick="applyMusicStyle('${s.id}')">Применить</button>
+            <button onclick="applyMusicStyle('${s.id}', true)">Применить (со стихами)</button>
+            <button class="secondary" onclick="applyStyleLyricsOnly('${s.id}')" title="Подставить только готовый текст песни этого стиля">📝 Текст</button>
             <button class="secondary" onclick="mixMusicStyle('${s.id}')">➕ Смешать</button>
           </div>
         </div>`;
     }).join("");
   }
 
-  function applyMusicStyle(styleId) {
+  function applyMusicStyle(styleId, withLyrics = true) {
     const s = cachedStyles.find(x => x.id === styleId);
     if (!s) return;
     selectedStyleId = styleId;
     document.getElementById("musicPrompt").value = s.prompt;
     document.getElementById("musicBpm").value = s.bpm;
     document.getElementById("musicDur").value = s.duration_sec;
-    document.getElementById("musicDurVal").textContent = String(s.duration_sec);
+    updateMusicDurLabel(s.duration_sec);
     document.getElementById("musicSteps").value = s.inference_steps;
     document.getElementById("musicThinking").checked = Boolean(s.thinking);
     const langSel = document.getElementById("musicLang");
@@ -998,9 +1063,23 @@
     if (s.sample_idea) {
       document.getElementById("musicIdea").value = s.sample_idea;
     }
+    if (withLyrics && s.sample_lyrics) {
+      document.getElementById("musicLyrics").value = s.sample_lyrics;
+      if (s.sample_title) document.getElementById("musicTitle").value = s.sample_title;
+    }
     document.getElementById("musicGenStatus").innerHTML =
-      `<div class="ok-msg">🎨 Применён стиль «${s.name}» (${s.bpm} BPM, ${s.inference_steps} шагов, ${s.duration_sec}с). Можешь нажать «✨ Сочинить текст (Ollama)» или сразу «🎵 Сгенерировать трек».</div>`;
+      `<div class="ok-msg">🎨 Применён стиль «${s.name}» (${s.bpm} BPM, ${formatMinSec(s.duration_sec)}, ${s.inference_steps} шагов) + полноценный текст песни «${s.sample_title || s.name}»!</div>`;
     renderStyleLibrary();
+    scheduleSaveState();
+  }
+
+  function applyStyleLyricsOnly(styleId) {
+    const s = cachedStyles.find(x => x.id === styleId);
+    if (!s || !s.sample_lyrics) return;
+    document.getElementById("musicLyrics").value = s.sample_lyrics;
+    if (s.sample_title) document.getElementById("musicTitle").value = s.sample_title;
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">📝 Подставлен текст песни «${s.sample_title || s.name}» (текущий стиль и настройки сохранены).</div>`;
     scheduleSaveState();
   }
 
@@ -1140,7 +1219,7 @@
     }
     if (r.duration_sec) {
       document.getElementById("musicDur").value = Math.round(r.duration_sec);
-      document.getElementById("musicDurVal").textContent = String(Math.round(r.duration_sec));
+      updateMusicDurLabel(Math.round(r.duration_sec));
     }
     document.getElementById("musicBpm").value = r.bpm ? String(r.bpm) : "";
     document.getElementById("musicSeed").value = (r.seed !== null && r.seed !== undefined) ? String(r.seed) : "";

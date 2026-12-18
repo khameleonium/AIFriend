@@ -168,13 +168,25 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     assert act.status_code == 200
     assert "active" in act.json() and "recent" in act.json()
 
-    # Curated Music Style Library endpoint + filtering
+    # Curated Music Style Library endpoint + filtering + full 3-4 min lyrics
     styles_all = client.get("/api/music/styles")
     assert styles_all.status_code == 200
     body = styles_all.json()
     assert len(body["categories"]) >= 6
-    assert len(body["styles"]) >= 30
-    assert all(30 <= s["bpm"] <= 300 and s["inference_steps"] >= 8 for s in body["styles"])
+    assert len(body["styles"]) == 32
+    assert all(
+        30 <= s["bpm"] <= 300
+        and s["inference_steps"] >= 8
+        and 180 <= s["duration_sec"] <= 240
+        and s["sample_title"]
+        and "[verse]" in s["sample_lyrics"]
+        and len(s["sample_lyrics"].splitlines()) >= 20
+        for s in body["styles"]
+    )
+    # Variety: both chorus-based songs and chorus-free continuous poetry/ballads
+    with_chorus = [s for s in body["styles"] if "[chorus]" in s["sample_lyrics"]]
+    no_chorus = [s for s in body["styles"] if "[chorus]" not in s["sample_lyrics"]]
+    assert len(with_chorus) >= 20 and len(no_chorus) >= 5
 
     synth_only = client.get("/api/music/styles?category=synth").json()["styles"]
     assert synth_only and all(s["category"] == "synth" for s in synth_only)

@@ -553,10 +553,12 @@ async def generate_song_lyrics_with_ollama(
         '"lyrics": "[verse]\\n...\\n\\n[chorus]\\n..."}'
     )
     user_msg = (
-        f"Напиши короткую песню (1 куплет, 1 припев, 2 куплет, припев) {lang_hint} "
+        f"Напиши полноценную душевную песню на 3–4 минуты "
+        f"(вступление, 2 куплета, припев, 3-й куплет, бридж и финальный припев "
+        f"— либо 4 развёрнутые строфы сплошных стихов, если лучше подходит к жанру) {lang_hint} "
         f"по идее: «{idea}». Предпочтительный стиль: {style or 'подбери сам'}."
     )
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(
             f"{settings.ollama.base_url.rstrip('/')}/api/chat",
             json={
@@ -568,7 +570,7 @@ async def generate_song_lyrics_with_ollama(
                 "think": False,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.8, "num_predict": 512},
+                "options": {"temperature": 0.85, "num_predict": 1024},
             },
         )
         resp.raise_for_status()
