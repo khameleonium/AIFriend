@@ -45,8 +45,28 @@ def test_acestep_payload_supports_optional_languages(tmp_path: Path, monkeypatch
     assert ru_p["vocal_language"] == "ru"
     assert ru_p["use_cot_language"] is False
 
-    en_p = client.build_release_payload(prompt="pop", lyrics="hello", language="en")
+    en_p = client.build_release_payload(
+        prompt="pop",
+        lyrics="hello",
+        language="en",
+        seed=777123,
+        key_scale="A minor",
+        time_signature="4",
+        shift=3.5,
+        infer_method="ode",
+    )
     assert en_p["vocal_language"] == "en"
+    assert en_p["use_random_seed"] is False
+    assert en_p["seed"] == 777123
+    assert en_p["key_scale"] == "A minor"
+    assert en_p["time_signature"] == "4"
+    assert en_p["shift"] == 3.5
+    assert en_p["infer_method"] == "ode"
+
+    # Omitting seed auto-generates a positive deterministic seed
+    auto_seed = client.build_release_payload(prompt="rock", lyrics="hi", language="en")
+    assert auto_seed["use_random_seed"] is False
+    assert isinstance(auto_seed["seed"], int) and auto_seed["seed"] > 0
 
     inst_p = client.build_release_payload(prompt="lofi", lyrics="ignored", language="instrumental")
     assert inst_p["lyrics"] == "[Instrumental]"
@@ -71,9 +91,18 @@ def test_music_gallery_and_api_endpoints(tmp_path: Path, monkeypatch) -> None:
         language="ru",
         duration_sec=30.0,
         bpm=120,
+        seed=424242,
+        key_scale="A minor",
+        time_signature="4",
+        inference_steps=10,
+        shift=3.0,
+        infer_method="ode",
+        vocal_language="ru",
     )
     assert gallery.get_track(saved.id) is not None
     assert gallery.get_audio_path(saved.id) is not None
+    recipe = saved.recipe_dict()
+    assert recipe["seed"] == 424242 and recipe["key_scale"] == "A minor"
 
     app = create_speech_app(settings)
     client = TestClient(app)
@@ -85,7 +114,11 @@ def test_music_gallery_and_api_endpoints(tmp_path: Path, monkeypatch) -> None:
     assert "auto" in lang_ids and "ru" in lang_ids and "en" in lang_ids
 
     tracks = client.get("/api/music/tracks").json()["tracks"]
-    assert any(t["id"] == saved.id for t in tracks)
+    found = next((t for t in tracks if t["id"] == saved.id), None)
+    assert found is not None
+    assert found["seed"] == 424242
+    assert found["recipe"]["seed"] == 424242
+    assert found["recipe"]["inference_steps"] == 10
 
     audio_resp = client.get(f"/api/music/tracks/{saved.id}/audio")
     assert audio_resp.status_code == 200

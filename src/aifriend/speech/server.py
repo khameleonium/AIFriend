@@ -77,6 +77,11 @@ class MusicGeneratePayload(BaseModel):
     language: str = "auto"
     duration_sec: float = Field(default=45.0, ge=10.0, le=300.0)
     bpm: int | None = Field(default=None, ge=30, le=300)
+    seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    key_scale: str = ""
+    time_signature: str = ""
+    shift: float = Field(default=3.0, ge=1.0, le=5.0)
+    infer_method: Literal["ode", "sde"] = "ode"
     thinking: bool = False
     inference_steps: int = Field(default=8, ge=4, le=64)
     audio_format: Literal["mp3", "wav", "flac"] = "mp3"
@@ -555,6 +560,11 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 language=payload.language,
                 duration_sec=payload.duration_sec,
                 bpm=payload.bpm,
+                seed=payload.seed,
+                key_scale=payload.key_scale,
+                time_signature=payload.time_signature,
+                shift=payload.shift,
+                infer_method=payload.infer_method,
                 thinking=payload.thinking,
                 inference_steps=payload.inference_steps,
                 audio_format=payload.audio_format,
@@ -563,10 +573,14 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=f"Ошибка запуска ACE-Step: {exc}") from exc
 
         task_id = submitted["task_id"]
+        used_seed = submitted.get("seed")
         label = payload.title.strip() or payload.prompt[:40].strip()
         activity.start(
             kind="music",
-            title=f"Музыка: «{label}» ({payload.language}, {int(payload.duration_sec)}с)",
+            title=(
+                f"Музыка: «{label}» "
+                f"({payload.language}, {int(payload.duration_sec)}с, seed={used_seed})"
+            ),
             detail="Задача отправлена в ACE-Step 1.5 (работает в фоне даже при смене вкладки)...",
             task_id=task_id,
         )
@@ -597,7 +611,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/music/tracks")
     async def music_list_tracks() -> dict[str, Any]:
-        return {"tracks": [t.to_dict() for t in music_gallery.list_tracks()]}
+        items = []
+        for t in music_gallery.list_tracks():
+            d = t.to_dict()
+            d["recipe"] = t.recipe_dict()
+            items.append(d)
+        return {"tracks": items}
 
     @app.get("/api/music/tracks/{track_id}/audio")
     async def music_get_track_audio(track_id: str) -> Response:

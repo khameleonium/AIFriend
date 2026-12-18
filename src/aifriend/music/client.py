@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -83,9 +84,41 @@ class MusicTrack:
     audio_filename: str
     created_at: float
     model: str = "acestep-v15-turbo"
+    seed: int | None = None
+    inference_steps: int = 8
+    thinking: bool = False
+    key_scale: str = ""
+    time_signature: str = ""
+    shift: float = 3.0
+    infer_method: str = "ode"
+    vocal_language: str = ""
+    audio_format: str = "mp3"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def recipe_dict(self) -> dict[str, Any]:
+        """Minimal reproducible generation recipe for backup or remixing."""
+        return {
+            "title": self.title,
+            "prompt": self.prompt,
+            "lyrics": self.lyrics,
+            "language": self.language,
+            "vocal_language": self.vocal_language,
+            "duration_sec": self.duration_sec,
+            "bpm": self.bpm,
+            "seed": self.seed,
+            "key_scale": self.key_scale,
+            "time_signature": self.time_signature,
+            "inference_steps": self.inference_steps,
+            "shift": self.shift,
+            "infer_method": self.infer_method,
+            "thinking": self.thinking,
+            "model": self.model,
+        }
+
+
+_TRACK_FIELD_NAMES = {f.name for f in fields(MusicTrack)}
 
 
 class MusicTrackGallery:
@@ -94,6 +127,11 @@ class MusicTrackGallery:
     def __init__(self, music_dir: Path) -> None:
         self.music_dir = music_dir
         self.music_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _from_raw(raw: dict[str, Any]) -> MusicTrack:
+        filtered = {k: v for k, v in raw.items() if k in _TRACK_FIELD_NAMES}
+        return MusicTrack(**filtered)
 
     def list_tracks(self) -> list[MusicTrack]:
         tracks: list[MusicTrack] = []
@@ -104,7 +142,7 @@ class MusicTrackGallery:
         ):
             try:
                 raw = json.loads(meta_path.read_text(encoding="utf-8"))
-                tracks.append(MusicTrack(**raw))
+                tracks.append(self._from_raw(raw))
             except Exception:
                 continue
         return tracks
@@ -114,7 +152,7 @@ class MusicTrackGallery:
         if not meta_path.exists():
             return None
         try:
-            return MusicTrack(**json.loads(meta_path.read_text(encoding="utf-8")))
+            return self._from_raw(json.loads(meta_path.read_text(encoding="utf-8")))
         except Exception:
             return None
 
@@ -137,6 +175,14 @@ class MusicTrackGallery:
         duration_sec: float,
         bpm: int | None = None,
         model: str = "acestep-v15-turbo",
+        seed: int | None = None,
+        inference_steps: int = 8,
+        thinking: bool = False,
+        key_scale: str = "",
+        time_signature: str = "",
+        shift: float = 3.0,
+        infer_method: str = "ode",
+        vocal_language: str = "",
     ) -> MusicTrack:
         track_id = f"song_{int(time.time())}_{uuid.uuid4().hex[:6]}"
         clean_ext = ext if ext.startswith(".") else f".{ext}"
@@ -154,6 +200,15 @@ class MusicTrackGallery:
             audio_filename=audio_filename,
             created_at=time.time(),
             model=model,
+            seed=seed,
+            inference_steps=inference_steps,
+            thinking=thinking,
+            key_scale=key_scale,
+            time_signature=time_signature,
+            shift=shift,
+            infer_method=infer_method,
+            vocal_language=vocal_language,
+            audio_format=clean_ext.lstrip("."),
         )
         (self.music_dir / f"{track_id}.json").write_text(
             json.dumps(track.to_dict(), ensure_ascii=False, indent=2),
@@ -275,12 +330,26 @@ class AceStepClient:
         language: str = "auto",
         duration_sec: float = 45.0,
         bpm: int | None = None,
+        seed: int | None = None,
+        key_scale: str = "",
+        time_signature: str = "",
+        shift: float = 3.0,
+        infer_method: str = "ode",
         thinking: bool = False,
         inference_steps: int = 8,
         audio_format: str = "mp3",
     ) -> dict[str, Any]:
-        """Build a clean ACE-Step 1.5 `/release_task` payload with optional language."""
+        """Build a deterministic ACE-Step 1.5 `/release_task` payload."""
         lang = (language or "auto").strip().lower()
+        resolved_seed = (
+            int(seed)
+            if seed is not None and int(seed) >= 0
+            else random.randint(1, 2_147_483_647)
+        )
+        method = infer_method.strip().lower() if infer_method else "ode"
+        if method not in {"ode", "sde"}:
+            method = "ode"
+
         payload: dict[str, Any] = {
             "prompt": prompt.strip(),
             "lyrics": lyrics.strip(),
@@ -288,6 +357,10 @@ class AceStepClient:
             "inference_steps": int(inference_steps),
             "batch_size": 1,
             "audio_format": audio_format,
+            "use_random_seed": False,
+            "seed": resolved_seed,
+            "shift": float(shift),
+            "infer_method": method,
             "thinking": bool(thinking),
             "use_cot_caption": bool(thinking),
             "use_cot_metas": bool(thinking),
@@ -295,6 +368,10 @@ class AceStepClient:
         }
         if bpm is not None and 30 <= bpm <= 300:
             payload["bpm"] = int(bpm)
+        if key_scale and key_scale.strip():
+            payload["key_scale"] = key_scale.strip()
+        if time_signature and time_signature.strip():
+            payload["time_signature"] = time_signature.strip()
 
         if lang == "instrumental":
             payload["lyrics"] = "[Instrumental]"
@@ -318,6 +395,11 @@ class AceStepClient:
         language: str = "auto",
         duration_sec: float = 45.0,
         bpm: int | None = None,
+        seed: int | None = None,
+        key_scale: str = "",
+        time_signature: str = "",
+        shift: float = 3.0,
+        infer_method: str = "ode",
         thinking: bool = False,
         inference_steps: int = 8,
         audio_format: str = "mp3",
@@ -328,6 +410,11 @@ class AceStepClient:
             language=language,
             duration_sec=duration_sec,
             bpm=bpm,
+            seed=seed,
+            key_scale=key_scale,
+            time_signature=time_signature,
+            shift=shift,
+            infer_method=infer_method,
             thinking=thinking,
             inference_steps=inference_steps,
             audio_format=audio_format,
@@ -344,14 +431,26 @@ class AceStepClient:
 
         self._pending_meta[task_id] = {
             "title": title,
-            "prompt": prompt,
+            "prompt": prompt.strip(),
             "lyrics": payload["lyrics"],
             "language": language,
-            "duration_sec": duration_sec,
+            "vocal_language": str(payload.get("vocal_language") or ""),
+            "duration_sec": float(duration_sec),
             "bpm": bpm,
+            "seed": int(payload["seed"]),
+            "key_scale": key_scale.strip(),
+            "time_signature": time_signature.strip(),
+            "shift": float(payload["shift"]),
+            "infer_method": str(payload["infer_method"]),
+            "thinking": bool(thinking),
+            "inference_steps": int(inference_steps),
             "audio_format": audio_format,
         }
-        return {"task_id": task_id, "status": data.get("status", "queued")}
+        return {
+            "task_id": task_id,
+            "status": data.get("status", "queued"),
+            "seed": int(payload["seed"]),
+        }
 
     async def poll_task(
         self,
@@ -423,6 +522,14 @@ class AceStepClient:
             duration_sec=float(metas.get("duration") or meta.get("duration_sec") or 0.0),
             bpm=int(metas["bpm"]) if metas.get("bpm") else meta.get("bpm"),
             model=str(first.get("dit_model") or "acestep-v15-turbo"),
+            seed=meta.get("seed"),
+            inference_steps=int(meta.get("inference_steps") or 8),
+            thinking=bool(meta.get("thinking", False)),
+            key_scale=str(meta.get("key_scale") or metas.get("keyscale") or ""),
+            time_signature=str(meta.get("time_signature") or metas.get("timesignature") or ""),
+            shift=float(meta.get("shift") or 3.0),
+            infer_method=str(meta.get("infer_method") or "ode"),
+            vocal_language=str(meta.get("vocal_language") or ""),
         )
         return {"task_id": task_id, "status": "succeeded", "track": track.to_dict()}
 

@@ -196,6 +196,21 @@
     .style-tag.purple { background: rgba(139,92,246,.18); color: #ddd6fe; border-color: rgba(139,92,246,.32); }
     .style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
     .style-actions button { padding: 5px 10px; font-size: 0.77rem; }
+    .recipe-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
+    .recipe-tag {
+      font-size: 0.72rem; padding: 2px 7px; border-radius: 6px;
+      background: rgba(148,163,184,.12); color: #cbd5e1; border: 1px solid rgba(148,163,184,.2);
+    }
+    .recipe-tag.seed { background: rgba(34,197,94,.14); color: #86efac; border-color: rgba(34,197,94,.3); font-family: monospace; }
+    .track-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .track-actions button { padding: 5px 9px; font-size: 0.76rem; }
+    details.recipe-details { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+    details.recipe-details summary { cursor: pointer; color: #93c5fd; }
+    details.recipe-details pre {
+      margin: 6px 0 0; padding: 8px; border-radius: 8px; background: #0b101b;
+      border: 1px solid var(--border); overflow-x: auto; white-space: pre-wrap;
+      font-size: 0.74rem; color: #cbd5e1;
+    }
   </style>
 </head>
 <body>
@@ -406,6 +421,60 @@
             </div>
           </div>
 
+          <div class="row">
+            <div style="flex:1.4;">
+              <label for="musicSeed">🌱 Seed (для точного повтора трека; пусто = новый авто-seed)</label>
+              <div style="display:flex;gap:6px;">
+                <input id="musicSeed" type="number" min="0" max="2147483647" placeholder="авто (сохранится в треке)" oninput="scheduleSaveState()" />
+                <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Сгенерировать случайный seed" onclick="randomizeMusicSeed()">🎲</button>
+                <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Сбросить на авто" onclick="clearMusicSeed()">✕</button>
+              </div>
+            </div>
+            <div>
+              <label for="musicKeyScale">🎼 Тональность</label>
+              <select id="musicKeyScale" onchange="scheduleSaveState()">
+                <option value="">Авто</option>
+                <option value="A minor">A minor (Ля минор)</option>
+                <option value="C major">C major (До мажор)</option>
+                <option value="D minor">D minor (Ре минор)</option>
+                <option value="E minor">E minor (Ми минор)</option>
+                <option value="C minor">C minor (До минор)</option>
+                <option value="F minor">F minor (Фа минор)</option>
+                <option value="G minor">G minor (Соль минор)</option>
+                <option value="B minor">B minor (Си минор)</option>
+                <option value="F# minor">F# minor (Фа♯ минор)</option>
+                <option value="G major">G major (Соль мажор)</option>
+                <option value="D major">D major (Ре мажор)</option>
+                <option value="F major">F major (Фа мажор)</option>
+                <option value="A major">A major (Ля мажор)</option>
+                <option value="E major">E major (Ми мажор)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="musicTimeSig">Размер (такт)</label>
+              <select id="musicTimeSig" onchange="scheduleSaveState()">
+                <option value="">Авто</option>
+                <option value="4">4/4 (стандарт)</option>
+                <option value="3">3/4 (вальс)</option>
+                <option value="6">6/8 (блюз/баллада)</option>
+              </select>
+            </div>
+            <div>
+              <label for="musicInferMethod">Метод диффузии</label>
+              <select id="musicInferMethod" onchange="scheduleSaveState()">
+                <option value="ode">ODE (точный повтор по seed)</option>
+                <option value="sde">SDE (больше вариативности)</option>
+              </select>
+            </div>
+            <div>
+              <label for="musicShift">Shift (1.0–5.0)</label>
+              <input id="musicShift" type="number" min="1.0" max="5.0" step="0.5" value="3.0" oninput="scheduleSaveState()" />
+            </div>
+          </div>
+
           <label class="check-row">
             <input id="musicThinking" type="checkbox" onchange="scheduleSaveState()" />
             <span>Включить 5Hz LM-планировщик (Thinking — богаче структура, дольше рендер)</span>
@@ -413,6 +482,7 @@
 
           <div class="row" style="margin-top: 14px;">
             <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
+            <button class="secondary" style="flex:0 0 auto;" onclick="importRecipePrompt()">📥 Вставить рецепт (JSON)</button>
           </div>
           <div id="musicGenStatus"></div>
           <audio id="musicPlayer" controls style="display:none;"></audio>
@@ -486,6 +556,7 @@
   let cachedPresets = [];
   let cachedStyles = [];
   let cachedStyleCategories = [];
+  let cachedTracks = [];
   let activeStyleCategory = "all";
   let selectedStyleId = "";
   let savedState = {};
@@ -524,6 +595,11 @@
       musicDur: document.getElementById("musicDur").value,
       musicBpm: document.getElementById("musicBpm").value,
       musicSteps: document.getElementById("musicSteps").value,
+      musicSeed: document.getElementById("musicSeed").value,
+      musicKeyScale: document.getElementById("musicKeyScale").value,
+      musicTimeSig: document.getElementById("musicTimeSig").value,
+      musicInferMethod: document.getElementById("musicInferMethod").value,
+      musicShift: document.getElementById("musicShift").value,
       musicThinking: document.getElementById("musicThinking").checked,
     };
   }
@@ -570,6 +646,11 @@
     }
     if (st.musicBpm !== undefined) document.getElementById("musicBpm").value = st.musicBpm;
     if (st.musicSteps) setVal("musicSteps", st.musicSteps);
+    if (st.musicSeed !== undefined) document.getElementById("musicSeed").value = st.musicSeed;
+    if (st.musicKeyScale !== undefined) document.getElementById("musicKeyScale").value = st.musicKeyScale;
+    if (st.musicTimeSig !== undefined) document.getElementById("musicTimeSig").value = st.musicTimeSig;
+    if (st.musicInferMethod) setVal("musicInferMethod", st.musicInferMethod);
+    if (st.musicShift) setVal("musicShift", st.musicShift);
     if (st.musicThinking !== undefined) document.getElementById("musicThinking").checked = Boolean(st.musicThinking);
     if (st.activeTab) switchTab(st.activeTab, false);
   }
@@ -604,6 +685,11 @@
           musicDur: st.musicDur,
           musicBpm: st.musicBpm,
           musicSteps: st.musicSteps,
+          musicSeed: st.musicSeed,
+          musicKeyScale: st.musicKeyScale,
+          musicTimeSig: st.musicTimeSig,
+          musicInferMethod: st.musicInferMethod,
+          musicShift: st.musicShift,
           musicThinking: st.musicThinking,
         };
     await fetch("/api/studio/presets", {
@@ -985,22 +1071,128 @@
     }
 
     const tracks = tr.tracks || [];
+    cachedTracks = tracks;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     document.getElementById("tracksList").innerHTML = tracks.length
-      ? tracks.map(t => `
+      ? tracks.map(t => {
+        const recipeJson = esc(JSON.stringify(t.recipe || t, null, 2));
+        const tsLabel = t.time_signature ? (t.time_signature.includes("/") ? t.time_signature : `${t.time_signature}/4`) : "";
+        const tags = [
+          t.seed !== null && t.seed !== undefined
+            ? `<span class="recipe-tag seed" title="Точный seed для повтора">🌱 seed: ${t.seed}</span>`
+            : `<span class="recipe-tag">🌱 seed: не задан</span>`,
+          `<span class="recipe-tag">⏱ ${Math.round(t.duration_sec)}с</span>`,
+          t.bpm ? `<span class="recipe-tag">🥁 ${t.bpm} BPM</span>` : "",
+          t.key_scale ? `<span class="recipe-tag">🎼 ${esc(t.key_scale)}</span>` : "",
+          tsLabel ? `<span class="recipe-tag">${esc(tsLabel)}</span>` : "",
+          `<span class="recipe-tag">⚡ ${t.inference_steps || 8} шагов</span>`,
+          `<span class="recipe-tag">${esc((t.infer_method || "ode").toUpperCase())} · shift ${t.shift ?? 3.0}</span>`,
+          `<span class="recipe-tag">🌐 ${esc(t.vocal_language || t.language || "auto")}</span>`,
+          t.thinking ? `<span class="recipe-tag">🧠 Thinking</span>` : "",
+          `<span class="recipe-tag">${esc(t.model || "acestep-v15-turbo")}</span>`,
+        ].filter(Boolean).join("");
+        return `
         <div class="track-item">
           <div class="track-head">
             <div>
-              <strong>${t.title}</strong>
-              <div class="small">${t.language} · ${Math.round(t.duration_sec)}с ${t.bpm ? `· ${t.bpm} BPM` : ""}</div>
+              <strong>${esc(t.title)}</strong>
+              <div class="recipe-tags">${tags}</div>
             </div>
-            <div style="display:flex;gap:6px;">
-              <a class="tab-btn" style="padding:5px 10px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${t.audio_filename}">⬇</a>
-              <button class="danger" style="padding:5px 10px;font-size:0.78rem;" onclick="deleteTrack('${t.id}')">✕</button>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <a class="tab-btn" style="padding:5px 10px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${esc(t.audio_filename)}" title="Скачать MP3">⬇</a>
+              <button class="danger" style="padding:5px 10px;font-size:0.78rem;" onclick="deleteTrack('${t.id}')" title="Удалить">✕</button>
             </div>
           </div>
           <audio controls src="/api/music/tracks/${t.id}/audio"></audio>
-        </div>`).join("")
+          <div class="track-actions">
+            <button onclick="loadTrackRecipe('${t.id}', true)" title="Загрузить все параметры, seed и текст для точного повтора">🔁 Повторить всё</button>
+            <button class="secondary" onclick="loadTrackRecipe('${t.id}', false)" title="Загрузить стиль, seed, BPM и настройки, но оставить свой текст">🧬 Те же параметры (другой текст)</button>
+            <button class="secondary" onclick="copyTrackRecipe('${t.id}')" title="Скопировать JSON-рецепт для резервной копии">📋 Копировать рецепт</button>
+          </div>
+          <details class="recipe-details">
+            <summary>📄 Промпт, текст и JSON-рецепт</summary>
+            <pre>Стиль: ${esc(t.prompt)}\n\nТекст:\n${esc(t.lyrics || "(инструментал)")}\n\nJSON-рецепт:\n${recipeJson}</pre>
+          </details>
+        </div>`;
+      }).join("")
       : "Пока нет сгенерированных треков.";
+  }
+
+  function randomizeMusicSeed() {
+    document.getElementById("musicSeed").value = String(Math.floor(Math.random() * 2147483646) + 1);
+    scheduleSaveState();
+  }
+
+  function clearMusicSeed() {
+    document.getElementById("musicSeed").value = "";
+    scheduleSaveState();
+  }
+
+  function applyRecipeObject(r, includeLyrics = true) {
+    if (!r || typeof r !== "object") return;
+    if (r.title !== undefined && includeLyrics) document.getElementById("musicTitle").value = r.title || "";
+    if (r.prompt !== undefined) document.getElementById("musicPrompt").value = r.prompt || "";
+    if (includeLyrics && r.lyrics !== undefined) document.getElementById("musicLyrics").value = r.lyrics || "";
+    if (r.language) {
+      const langSel = document.getElementById("musicLang");
+      if ([...langSel.options].some(o => o.value === r.language)) langSel.value = r.language;
+    }
+    if (r.duration_sec) {
+      document.getElementById("musicDur").value = Math.round(r.duration_sec);
+      document.getElementById("musicDurVal").textContent = String(Math.round(r.duration_sec));
+    }
+    document.getElementById("musicBpm").value = r.bpm ? String(r.bpm) : "";
+    document.getElementById("musicSeed").value = (r.seed !== null && r.seed !== undefined) ? String(r.seed) : "";
+    if (r.inference_steps) document.getElementById("musicSteps").value = String(r.inference_steps);
+    document.getElementById("musicKeyScale").value = r.key_scale || "";
+    const tsNorm = r.time_signature ? String(r.time_signature).split("/")[0] : "";
+    document.getElementById("musicTimeSig").value = tsNorm;
+    if (r.infer_method) document.getElementById("musicInferMethod").value = r.infer_method;
+    if (r.shift !== undefined && r.shift !== null) document.getElementById("musicShift").value = String(r.shift);
+    document.getElementById("musicThinking").checked = Boolean(r.thinking);
+    scheduleSaveState();
+  }
+
+  function loadTrackRecipe(trackId, includeLyrics) {
+    const t = cachedTracks.find(x => x.id === trackId);
+    if (!t) return;
+    applyRecipeObject(t.recipe || t, includeLyrics);
+    const status = document.getElementById("musicGenStatus");
+    if (includeLyrics) {
+      status.innerHTML = `<div class="ok-msg">🔁 Загружен полный рецепт «${t.title}» (seed=${t.seed ?? "авто"}). Нажми «🎵 Сгенерировать трек», чтобы повторить генерацию!</div>`;
+    } else {
+      status.innerHTML = `<div class="ok-msg">🧬 Загружены параметры и seed=${t.seed ?? "авто"} от «${t.title}» — введи новый текст песни и жми «🎵 Сгенерировать трек»!</div>`;
+      document.getElementById("musicLyrics").focus();
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function copyTrackRecipe(trackId) {
+    const t = cachedTracks.find(x => x.id === trackId);
+    if (!t) return;
+    const text = JSON.stringify(t.recipe || t, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      document.getElementById("musicGenStatus").innerHTML =
+        `<div class="ok-msg">📋 JSON-рецепт трека «${t.title}» (seed=${t.seed ?? "авто"}) скопирован в буфер обмена!</div>`;
+    } catch (e) {
+      window.prompt("Скопируй JSON-рецепт трека:", text);
+    }
+  }
+
+  function importRecipePrompt() {
+    const raw = window.prompt("Вставь сохранённый JSON-рецепт трека:");
+    if (!raw || !raw.trim()) return;
+    try {
+      const parsed = JSON.parse(raw);
+      applyRecipeObject(parsed, true);
+      document.getElementById("musicGenStatus").innerHTML =
+        `<div class="ok-msg">📥 Рецепт восстановлен (seed=${parsed.seed ?? "авто"})! Можно сразу нажимать «🎵 Сгенерировать трек».</div>`;
+    } catch (e) {
+      document.getElementById("musicGenStatus").innerHTML =
+        `<div class="err">Не удалось разобрать JSON-рецепт: ${e.message}</div>`;
+    }
   }
 
   async function startAceStepServer() {
@@ -1049,6 +1241,8 @@
     status.innerHTML = '<div class="small">⏳ Задача отправляется на сервер ACE-Step 1.5...</div>';
     try {
       const bpmRaw = document.getElementById("musicBpm").value.trim();
+      const seedRaw = document.getElementById("musicSeed").value.trim();
+      const shiftRaw = parseFloat(document.getElementById("musicShift").value);
       const resp = await fetch("/api/music/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1059,6 +1253,11 @@
           language: document.getElementById("musicLang").value,
           duration_sec: parseFloat(document.getElementById("musicDur").value),
           bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
+          seed: seedRaw !== "" ? parseInt(seedRaw, 10) : null,
+          key_scale: document.getElementById("musicKeyScale").value,
+          time_signature: document.getElementById("musicTimeSig").value,
+          infer_method: document.getElementById("musicInferMethod").value || "ode",
+          shift: Number.isFinite(shiftRaw) ? shiftRaw : 3.0,
           thinking: document.getElementById("musicThinking").checked,
           inference_steps: parseInt(document.getElementById("musicSteps").value, 10) || 8,
           audio_format: "mp3",
@@ -1071,7 +1270,7 @@
         btn.disabled = false;
         return;
       }
-      status.innerHTML = '<div class="ok-msg">🎵 Задача принята сервером! Следи за прогрессом в верхней панели — можешь свободно переключать вкладки.</div>';
+      status.innerHTML = `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
       await pollActivity();
     } catch (e) {
       status.innerHTML = `<div class="err">${e}</div>`;
