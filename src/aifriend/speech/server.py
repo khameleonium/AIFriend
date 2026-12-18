@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
@@ -21,9 +21,11 @@ from aifriend.speech.base import TTSRequest
 from aifriend.speech.stt_engines import STTManager
 from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
+from aifriend.ui.hud_hub import HUDHub
 from aifriend.vram import OllamaVRAMManager, VRAMProfile
 
 _VOICE_LAB_HTML = Path(__file__).resolve().parents[1] / "voice_lab" / "static" / "index.html"
+_HUD_HTML = Path(__file__).resolve().parents[1] / "ui" / "static" / "hud.html"
 
 
 class OpenAISpeechPayload(BaseModel):
@@ -62,6 +64,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     tts_mgr = TTSManager(cfg)
     voices = VoiceRegistry(paths["voices_dir"])
     vram_mgr = OllamaVRAMManager(base_url=cfg.ollama.base_url)
+    hud_hub = HUDHub()
 
     app = FastAPI(title="AIFriend v2 Speech Server & Voice Lab", version=__version__)
     app.state.settings = cfg
@@ -69,12 +72,28 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     app.state.tts_mgr = tts_mgr
     app.state.voices = voices
     app.state.vram_mgr = vram_mgr
+    app.state.hud_hub = hud_hub
 
     @app.get("/", response_class=HTMLResponse)
     async def voice_lab_ui() -> HTMLResponse:
         if not _VOICE_LAB_HTML.exists():
             return HTMLResponse("<h1>Voice Lab UI not found</h1>", status_code=404)
         return HTMLResponse(_VOICE_LAB_HTML.read_text(encoding="utf-8"))
+
+    @app.get("/hud", response_class=HTMLResponse)
+    async def live_hud_ui() -> HTMLResponse:
+        if not _HUD_HTML.exists():
+            return HTMLResponse("<h1>Live HUD UI not found</h1>", status_code=404)
+        return HTMLResponse(_HUD_HTML.read_text(encoding="utf-8"))
+
+    @app.websocket("/ws/hud")
+    async def hud_websocket(ws: WebSocket) -> None:
+        await hud_hub.connect(ws)
+        try:
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            hud_hub.disconnect(ws)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

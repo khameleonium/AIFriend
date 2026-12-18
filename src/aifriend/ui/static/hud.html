@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIFriend v2 — Live HUD</title>
+  <style>
+    :root {
+      --bg: #080c14;
+      --card: rgba(19, 26, 38, 0.92);
+      --border: #243247;
+      --text: #eaf1fb;
+      --muted: #8ea0bb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 18px;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    .shell {
+      max-width: 760px; margin: 0 auto;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px;
+    }
+    .top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      display: inline-block; margin-right: 8px; background: #22c55e;
+      box-shadow: 0 0 12px currentColor;
+    }
+    .state-row { display: flex; align-items: center; font-weight: 700; font-size: 1rem; }
+    .links a {
+      color: #93c5fd; text-decoration: none; font-size: 0.86rem;
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; margin-left: 6px;
+    }
+    .feed {
+      height: 300px; overflow-y: auto; padding: 12px;
+      background: #0d1320; border: 1px solid var(--border); border-radius: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .msg { padding: 9px 12px; border-radius: 10px; max-width: 88%; font-size: 0.92rem; }
+    .msg.user { align-self: flex-end; background: #1e3a5f; }
+    .msg.assistant { align-self: flex-start; background: #192232; border: 1px solid var(--border); }
+    .ask-row { display: flex; gap: 8px; margin-top: 12px; }
+    input {
+      flex: 1; padding: 10px 12px; border-radius: 9px;
+      background: #0d1320; color: var(--text); border: 1px solid var(--border);
+    }
+    button {
+      cursor: pointer; border: none; border-radius: 9px;
+      padding: 10px 16px; font-weight: 600; background: #3b82f6; color: #fff;
+    }
+    .meta { margin-top: 10px; font-size: 0.82rem; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div class="state-row">
+      <span id="stateDot" class="dot"></span>
+      <span id="stateLabel">IDLE — Подключение...</span>
+    </div>
+    <div class="links">
+      <a href="/">🎙️ Voice Lab</a>
+      <a href="/api/status" target="_blank">Status JSON</a>
+    </div>
+  </div>
+
+  <div id="feed" class="feed">
+    <div class="msg assistant">HUD готов. Запусти голосовой контур или напиши сообщение ниже.</div>
+  </div>
+
+  <div class="ask-row">
+    <input id="quickInput" placeholder="Быстрое тестовое сообщение (без запуска голоса)..." />
+    <button onclick="sendQuickNote()">В ленту</button>
+  </div>
+
+  <div id="meta" class="meta"></div>
+</div>
+
+<script>
+  const COLORS = {
+    IDLE: "#22c55e",
+    STANDBY: "#06b6d4",
+    LISTENING: "#ef4444",
+    THINKING: "#3b82f6",
+    SPEAKING: "#a855f7",
+    FOLLOWUP: "#eab308",
+  };
+
+  function appendMsg(role, text) {
+    if (!text) return;
+    const feed = document.getElementById("feed");
+    const div = document.createElement("div");
+    div.className = `msg ${role}`;
+    div.textContent = text;
+    feed.appendChild(div);
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function applyEvent(ev) {
+    const dot = document.getElementById("stateDot");
+    const color = COLORS[ev.state] || "#22c55e";
+    dot.style.background = color;
+    dot.style.color = color;
+    document.getElementById("stateLabel").textContent =
+      ev.detail ? `${ev.state} — ${ev.detail}` : ev.state;
+    if (ev.user_text) appendMsg("user", ev.user_text);
+    if (ev.assistant_text) appendMsg("assistant", ev.assistant_text);
+  }
+
+  function connectWS() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/hud`);
+    ws.onmessage = (msg) => {
+      const data = JSON.parse(msg.data);
+      if (data.type === "snapshot") {
+        applyEvent(data.event);
+        (data.history || []).forEach(h => appendMsg(h.role, h.text));
+      } else if (data.type === "event") {
+        applyEvent(data.event);
+      }
+    };
+    ws.onclose = () => setTimeout(connectWS, 2000);
+  }
+
+  async function refreshMeta() {
+    const st = await fetch("/api/status").then(r => r.json());
+    document.getElementById("meta").textContent =
+      `STT: ${st.active_stt} · TTS: ${st.active_tts} (${st.active_voice}) · Профиль VRAM: ${st.vram_profile}`;
+  }
+
+  function sendQuickNote() {
+    const inp = document.getElementById("quickInput");
+    if (!inp.value.trim()) return;
+    appendMsg("user", inp.value.trim());
+    inp.value = "";
+  }
+
+  connectWS();
+  refreshMeta();
+</script>
+</body>
+</html>

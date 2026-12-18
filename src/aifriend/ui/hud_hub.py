@@ -1,0 +1,52 @@
+"""WebSocket broadcast hub for the cross-platform AIFriend v2 HUD."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
+
+from fastapi import WebSocket
+
+if TYPE_CHECKING:
+    from aifriend.audio.voice_loop import VoiceEvent
+
+
+class HUDHub:
+    """Tracks connected HUD WebSocket clients and broadcasts live assistant state."""
+
+    def __init__(self) -> None:
+        self._clients: set[WebSocket] = set()
+        self.last_event: dict[str, Any] = {
+            "state": "IDLE",
+            "detail": "Готов к запуску",
+            "user_text": None,
+            "assistant_text": None,
+            "mic_level": 0.0,
+        }
+        self.history: list[dict[str, str]] = []
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+        await ws.send_json({"type": "snapshot", "event": self.last_event, "history": self.history})
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def publish(self, event: VoiceEvent) -> None:
+        payload = asdict(event)
+        self.last_event = payload
+        if event.user_text:
+            self.history.append({"role": "user", "text": event.user_text})
+        if event.assistant_text:
+            self.history.append({"role": "assistant", "text": event.assistant_text})
+        self.history = self.history[-30:]
+
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_json({"type": "event", "event": payload})
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)

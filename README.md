@@ -1,32 +1,54 @@
 # AIFriend v2 — Локальный голосовой ИИ-ассистент и агент (Windows + Linux)
 
-Кроссплатформенный локальный голосовой ассистент на базе **OpenJarvis** и **Ollama** с качественным русским распознаванием речи, клонированием и стримингом голоса, управлением ПК, веб-поиском и интеграцией мессенджеров (включая их веб-версии).
+Портативный кроссплатформенный локальный ИИ-ассистент на базе **OpenJarvis** и **Ollama** с качественным русским STT/TTS, веб-студией клонирования голосов (**Voice Lab**), живым **Live HUD**, управлением ПК через MCP, веб-поиском и доступом к чатам (включая их веб-версии).
 
-> Старый прототип перенесён в `OldPrototype/` и больше не развивается.
+> Старый прототип перенесён в `OldPrototype/` и больше не используется.
 
-## Основные возможности (архитектура v2)
+## Портативность (из одной папки)
 
-1. **Живой голос и Voice Lab:**
-   - Дуплексный голосовой конвейер: `Silero VAD + WebRTC AEC + openWakeWord`.
-   - STT: **GigaAM v3** (SOTA для русского) + опция `faster-whisper large-v3-turbo`.
-   - TTS с клонированием голоса: **Qwen3-TTS**, **Chatterbox Multilingual**, **Fish Speech**, **F5-TTS** (и лёгкий CPU-резерв **Silero v5**), плюс веб-студия Voice Lab для экспериментов с голосами.
-2. **Агентное ядро (OpenJarvis + Ollama):**
-   - Локальные LLM через Ollama с автоматическим управлением VRAM (оптимизировано под RTX 2080 Ti 11 ГБ, `FP16`/`INT8`).
-   - Долгосрочная память, навыки, планировщик дайджестов и нативный MCP.
-3. **Управление ПК, веб-поиск и чаты:**
-   - Управление ОС: `Windows-MCP` (Windows) / Linux desktop adapter (Linux).
-   - Веб-поиск и любые веб-чаты (Telegram Web, WhatsApp Web и др.) через `@playwright/mcp` с сохранённым профилем браузера + нативные каналы OpenJarvis.
+При `app.portable_mode: true` (по умолчанию) всё состояние хранится внутри папки проекта:
+- `data/openjarvis/` (`OPENJARVIS_HOME`) — настройки, SQLite-память, каналы, история;
+- `data/browser_profile/` — постоянный профиль браузера для веб-чатов (Telegram Web, WhatsApp Web и др.);
+- `models/` — веса моделей (локально на ПК можно перенаправить на общую папку вроде `D:\AI Models\AIFriend` через `configs/local.yaml`, чтобы не дублировать файлы);
+- `voices/` — ваши аудио-референсы для клонирования голоса (5–15 сек WAV/MP3/FLAC).
 
-## Быстрый старт (Windows & Linux)
-
-Требования: [`uv`](https://docs.astral.sh/uv/), Python 3.12 (подтянется через `uv` автоматически), Ollama, Node.js (для Playwright MCP).
+## Основные команды (Windows и Linux)
 
 ```bash
-# 1. Установить зависимости проекта
-uv sync
+# Установка базовых зависимостей + STT (GigaAM v3 / Faster-Whisper) + лёгкий TTS
+uv sync --extra dev --extra speech-lite --extra speech-stt
 
-# 2. Проверить окружение (ОС, GPU, Ollama, OpenJarvis, Node, аудио)
+# Диагностика системы (ОС, GPU/VRAM FP16, портативные пути, Ollama, OpenJarvis, Node)
 uv run aifriend doctor
+
+# Синхронизация конфига OpenJarvis и MCP-серверов (Windows-MCP / Linux + Playwright)
+uv run aifriend jarvis-init
+uv run aifriend mcp-setup
+
+# Запуск единого сервера: Voice Lab (http://127.0.0.1:8765/) + Live HUD (/hud) + Speech API
+uv run aifriend run --open-ui
+
+# Один раз войти в Telegram Web / WhatsApp Web в портативном профиле браузера
+uv run aifriend browser-login --url https://web.telegram.org/a/
+uv run aifriend browser-login --url https://web.whatsapp.com/
+
+# Тест агента и веб-поиска из консоли
+uv run aifriend web-search "OpenJarvis github"
+uv run aifriend ask "Кратко расскажи новости про локальные нейросети" --web
+uv run aifriend chat
+
+# Дуплексный голосовой режим (Silero VAD + EchoGate + Speech Server + OpenJarvis)
+uv run aifriend voice-loop
+
+# Выгрузить модели Ollama из VRAM перед экспериментами с тяжёлыми TTS в Voice Lab
+uv run aifriend vram-unload
 ```
 
-Подробная архитектура и дорожная карта описаны в [ARCHITECTURE.md](ARCHITECTURE.md).
+## Тестирование и линтинг
+
+```bash
+uv run pytest -v
+uv run ruff check .
+```
+
+Подробная архитектура, бюджет 11 ГБ VRAM (RTX 2080 Ti, `FP16`/`INT8`) и дорожная карта — в [ARCHITECTURE.md](ARCHITECTURE.md).

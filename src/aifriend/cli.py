@@ -18,8 +18,10 @@ from rich.table import Table
 from aifriend import __version__
 from aifriend.config import load_settings
 from aifriend.jarvis_bridge import JarvisBridge, sync_openjarvis_config
+from aifriend.mcp_hub import DEFAULT_WEB_CHAT_URLS, sync_mcp_configuration
 from aifriend.platform import detect_nvidia_gpu, get_platform_adapter
 from aifriend.portable import configure_portable_env
+from aifriend.ui import open_web_ui
 from aifriend.vram import OllamaVRAMManager
 
 app = typer.Typer(
@@ -235,6 +237,108 @@ def jarvis_serve() -> None:
     cfg_path = sync_openjarvis_config(settings)
     console.print(f"[cyan]Starting OpenJarvis server with portable config:[/cyan] {cfg_path}")
     subprocess.run([sys.executable, "-m", "openjarvis.cli", "serve"], check=True)
+
+
+@app.command("mcp-setup")
+def mcp_setup() -> None:
+    """Generate portable MCP server manifest (Windows-MCP / Linux + Playwright web chats)."""
+    settings = load_settings()
+    manifest_path, servers = sync_mcp_configuration(settings)
+    console.print(f"[green]Synced MCP manifest:[/green] {manifest_path}")
+    for srv in servers:
+        state = "[green]ENABLED[/green]" if srv.enabled else "[yellow]DISABLED[/yellow]"
+        console.print(f"  • {srv.id} ({srv.platform}) {state}: {srv.description}")
+
+
+@app.command("browser-login")
+def browser_login(
+    url: str = typer.Option(
+        DEFAULT_WEB_CHAT_URLS[0],
+        "--url",
+        help="Initial web chat URL (e.g. https://web.telegram.org/a/ or https://web.whatsapp.com/).",
+    ),
+) -> None:
+    """Open persistent Playwright browser profile to sign into web chats once."""
+    settings = load_settings()
+    paths = configure_portable_env(settings)
+    plat = get_platform_adapter()
+    console.print(
+        f"[cyan]Opening persistent profile:[/cyan] {paths['browser_profile']}\n"
+        f"[cyan]URL:[/cyan] {url}\n"
+        "Войдите в нужные веб-чаты (Telegram Web, WhatsApp Web и т.д.) и закройте окно браузера."
+    )
+    subprocess.run(
+        [
+            plat.npx_executable,
+            "-y",
+            "playwright",
+            "open",
+            "--user-data-dir",
+            str(paths["browser_profile"]),
+            url,
+        ],
+        check=False,
+    )
+
+
+@app.command("voice-loop")
+def voice_loop(
+    no_wake_word: bool = typer.Option(
+        False,
+        "--no-wake-word",
+        help="Process every VAD utterance without requiring a wake word.",
+    ),
+) -> None:
+    """Run the cross-platform full-duplex voice assistant loop."""
+    from aifriend.audio import VoiceAssistantLoop, VoiceEvent
+
+    settings = load_settings()
+    configure_portable_env(settings)
+
+    def _on_event(ev: VoiceEvent) -> None:
+        console.print(f"[bold cyan][{ev.state}][/bold cyan] {ev.detail}")
+        if ev.user_text:
+            console.print(f"  [green]Вы:[/green] {ev.user_text}")
+        if ev.assistant_text:
+            console.print(f"  [magenta]AIFriend:[/magenta] {ev.assistant_text}")
+
+    loop = VoiceAssistantLoop(settings, on_event=_on_event)
+    try:
+        asyncio.run(loop.run_forever(require_wake_word=not no_wake_word))
+    except KeyboardInterrupt:
+        loop.stop()
+
+
+@app.command("run")
+def run_all(
+    open_ui: bool = typer.Option(
+        False,
+        "--open-ui",
+        help="Automatically open Voice Lab & HUD in the default browser.",
+    ),
+) -> None:
+    """Sync portable OpenJarvis + MCP configs and run Speech Server, Voice Lab, and Live HUD."""
+    import uvicorn
+
+    from aifriend.speech import create_speech_app
+
+    settings = load_settings()
+    sync_mcp_configuration(settings)
+    host = settings.speech_server.host
+    port = settings.speech_server.port
+    base_url = f"http://{host}:{port}"
+    console.print(
+        Panel(
+            f"[bold green]Voice Lab:[/bold green] {base_url}/\n"
+            f"[bold cyan]Live HUD:[/bold cyan]  {base_url}/hud\n"
+            f"[bold]OpenAI Speech API:[/bold] {base_url}/v1/audio/speech",
+            title=f"AIFriend v{__version__} (Portable)",
+            border_style="green",
+        )
+    )
+    if open_ui:
+        open_web_ui(base_url, "/")
+    uvicorn.run(create_speech_app(settings), host=host, port=port)
 
 
 @app.command("speech-server")
