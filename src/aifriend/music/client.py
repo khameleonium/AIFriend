@@ -1,0 +1,397 @@
+"""Music Lab configuration, track gallery, AI lyrics helper, and ACE-Step 1.5 API client."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from aifriend.config import Settings
+from aifriend.portable import configure_portable_env
+
+SUPPORTED_MUSIC_LANGUAGES: tuple[tuple[str, str], ...] = (
+    ("auto", "Автоопределение (по тексту/промпту)"),
+    ("ru", "Русский (ru)"),
+    ("en", "English (en)"),
+    ("ja", "日本語 / Japanese (ja)"),
+    ("de", "Deutsch / German (de)"),
+    ("es", "Español / Spanish (es)"),
+    ("fr", "Français / French (fr)"),
+    ("zh", "中文 / Chinese (zh)"),
+    ("ko", "한국어 / Korean (ko)"),
+    ("it", "Italiano / Italian (it)"),
+    ("instrumental", "Инструментал (без вокала)"),
+)
+
+
+@dataclass
+class MusicTrack:
+    id: str
+    title: str
+    prompt: str
+    lyrics: str
+    language: str
+    duration_sec: float
+    bpm: int | None
+    audio_filename: str
+    created_at: float
+    model: str = "acestep-v15-turbo"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class MusicTrackGallery:
+    """Stores generated songs and metadata inside portable `data/music/`."""
+
+    def __init__(self, music_dir: Path) -> None:
+        self.music_dir = music_dir
+        self.music_dir.mkdir(parents=True, exist_ok=True)
+
+    def list_tracks(self) -> list[MusicTrack]:
+        tracks: list[MusicTrack] = []
+        for meta_path in sorted(
+            self.music_dir.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        ):
+            try:
+                raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                tracks.append(MusicTrack(**raw))
+            except Exception:
+                continue
+        return tracks
+
+    def get_track(self, track_id: str) -> MusicTrack | None:
+        meta_path = self.music_dir / f"{track_id}.json"
+        if not meta_path.exists():
+            return None
+        try:
+            return MusicTrack(**json.loads(meta_path.read_text(encoding="utf-8")))
+        except Exception:
+            return None
+
+    def get_audio_path(self, track_id: str) -> Path | None:
+        track = self.get_track(track_id)
+        if not track:
+            return None
+        audio_path = self.music_dir / track.audio_filename
+        return audio_path if audio_path.is_file() else None
+
+    def save_track(
+        self,
+        *,
+        audio_bytes: bytes,
+        ext: str,
+        title: str,
+        prompt: str,
+        lyrics: str,
+        language: str,
+        duration_sec: float,
+        bpm: int | None = None,
+        model: str = "acestep-v15-turbo",
+    ) -> MusicTrack:
+        track_id = f"song_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        clean_ext = ext if ext.startswith(".") else f".{ext}"
+        audio_filename = f"{track_id}{clean_ext}"
+        (self.music_dir / audio_filename).write_bytes(audio_bytes)
+
+        track = MusicTrack(
+            id=track_id,
+            title=title.strip() or prompt[:48].strip() or "Без названия",
+            prompt=prompt,
+            lyrics=lyrics,
+            language=language,
+            duration_sec=duration_sec,
+            bpm=bpm,
+            audio_filename=audio_filename,
+            created_at=time.time(),
+            model=model,
+        )
+        (self.music_dir / f"{track_id}.json").write_text(
+            json.dumps(track.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return track
+
+    def delete_track(self, track_id: str) -> bool:
+        track = self.get_track(track_id)
+        if not track:
+            return False
+        audio_path = self.music_dir / track.audio_filename
+        meta_path = self.music_dir / f"{track_id}.json"
+        audio_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        return True
+
+
+class AceStepClient:
+    """Async HTTP client + sidecar manager for ACE-Step 1.5 REST API."""
+
+    def __init__(self, settings: Settings, *, base_url: str = "http://127.0.0.1:8001") -> None:
+        self.settings = settings
+        self.base_url = base_url.rstrip("/")
+        self.paths = configure_portable_env(settings)
+        self.install_dir = settings.resolve_path(settings.app.data_dir) / "ace-step"
+        self.checkpoints_dir = self.paths["hf_home"].parent / "ace-step"
+        self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._pending_meta: dict[str, dict[str, Any]] = {}
+
+    def is_installed(self) -> bool:
+        return (self.install_dir / "acestep" / "api_server.py").is_file()
+
+    def has_venv(self) -> bool:
+        win_py = self.install_dir / ".venv" / "Scripts" / "python.exe"
+        lin_py = self.install_dir / ".venv" / "bin" / "python"
+        return win_py.is_file() or lin_py.is_file()
+
+    async def is_running(self) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                resp = await client.get(f"{self.base_url}/health")
+                return resp.status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def start_sidecar(self) -> bool:
+        """Start the isolated ACE-Step 1.5 API server (cross-platform Windows + Linux)."""
+        if not self.is_installed():
+            return False
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+
+        uv_bin = shutil.which("uv") or "uv"
+        env = os.environ.copy()
+        env["HF_HOME"] = str(self.paths["hf_home"])
+        env["HF_HUB_DISABLE_XET"] = "1"
+        env["ACESTEP_PROJECT_ROOT"] = str(self.install_dir)
+        env["ACESTEP_CHECKPOINT_DIR"] = str(self.checkpoints_dir)
+        env["ACESTEP_LM_BACKEND"] = "pt"
+        env["ACESTEP_INIT_LLM"] = "auto"
+
+        self._proc = subprocess.Popen(
+            [
+                uv_bin,
+                "run",
+                "--no-sync",
+                "python",
+                "-m",
+                "acestep.api_server",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8001",
+            ],
+            cwd=str(self.install_dir),
+            env=env,
+        )
+        return True
+
+    def stop_sidecar(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+        self._proc = None
+
+    def build_release_payload(
+        self,
+        *,
+        prompt: str,
+        lyrics: str = "",
+        language: str = "auto",
+        duration_sec: float = 45.0,
+        bpm: int | None = None,
+        thinking: bool = False,
+        inference_steps: int = 8,
+        audio_format: str = "mp3",
+    ) -> dict[str, Any]:
+        """Build a clean ACE-Step 1.5 `/release_task` payload with optional language."""
+        lang = (language or "auto").strip().lower()
+        payload: dict[str, Any] = {
+            "prompt": prompt.strip(),
+            "lyrics": lyrics.strip(),
+            "audio_duration": float(duration_sec),
+            "inference_steps": int(inference_steps),
+            "batch_size": 1,
+            "audio_format": audio_format,
+            "thinking": bool(thinking),
+            "lm_backend": "pt",
+        }
+        if bpm is not None and 30 <= bpm <= 300:
+            payload["bpm"] = int(bpm)
+
+        if lang == "instrumental":
+            payload["lyrics"] = "[Instrumental]"
+            payload["vocal_language"] = "unknown"
+            payload["use_cot_language"] = False
+        elif lang == "auto":
+            payload["use_cot_language"] = True
+        else:
+            payload["vocal_language"] = lang
+            payload["use_cot_language"] = False
+
+        return payload
+
+    async def submit_task(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        lyrics: str = "",
+        language: str = "auto",
+        duration_sec: float = 45.0,
+        bpm: int | None = None,
+        thinking: bool = False,
+        inference_steps: int = 8,
+        audio_format: str = "mp3",
+    ) -> dict[str, Any]:
+        payload = self.build_release_payload(
+            prompt=prompt,
+            lyrics=lyrics,
+            language=language,
+            duration_sec=duration_sec,
+            bpm=bpm,
+            thinking=thinking,
+            inference_steps=inference_steps,
+            audio_format=audio_format,
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(f"{self.base_url}/release_task", json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+
+        data = body.get("data") or {}
+        task_id = str(data.get("task_id") or "")
+        if not task_id:
+            raise RuntimeError(f"ACE-Step did not return task_id: {body}")
+
+        self._pending_meta[task_id] = {
+            "title": title,
+            "prompt": prompt,
+            "lyrics": payload["lyrics"],
+            "language": language,
+            "duration_sec": duration_sec,
+            "bpm": bpm,
+            "audio_format": audio_format,
+        }
+        return {"task_id": task_id, "status": data.get("status", "queued")}
+
+    async def poll_task(
+        self,
+        task_id: str,
+        gallery: MusicTrackGallery,
+    ) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{self.base_url}/query_result",
+                json={"task_id_list": [task_id]},
+            )
+            resp.raise_for_status()
+            body = resp.json()
+
+        items = body.get("data") or []
+        if not items:
+            return {"task_id": task_id, "status": "running"}
+
+        item = items[0]
+        status_code = int(item.get("status", 0))
+        if status_code == 0:
+            return {"task_id": task_id, "status": "running"}
+        if status_code == 2:
+            return {
+                "task_id": task_id,
+                "status": "failed",
+                "error": str(item.get("result") or body.get("error") or "Generation failed"),
+            }
+
+        # status == 1 -> succeeded! Parse result JSON string and download audio to gallery
+        raw_res = item.get("result")
+        parsed = json.loads(raw_res) if isinstance(raw_res, str) else (raw_res or [])
+        first = parsed[0] if isinstance(parsed, list) and parsed else {}
+        file_url = str(first.get("file") or "")
+        if not file_url:
+            return {"task_id": task_id, "status": "failed", "error": "Empty audio path in result"}
+
+        full_url = file_url if file_url.startswith("http") else f"{self.base_url}{file_url}"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            audio_resp = await client.get(full_url)
+            audio_resp.raise_for_status()
+            audio_bytes = audio_resp.content
+
+        meta = self._pending_meta.pop(task_id, {})
+        metas = first.get("metas") or {}
+        track = gallery.save_track(
+            audio_bytes=audio_bytes,
+            ext=str(meta.get("audio_format") or "mp3"),
+            title=str(meta.get("title") or meta.get("prompt") or "AI Track"),
+            prompt=str(meta.get("prompt") or first.get("prompt") or ""),
+            lyrics=str(meta.get("lyrics") or first.get("lyrics") or ""),
+            language=str(meta.get("language") or "auto"),
+            duration_sec=float(metas.get("duration") or meta.get("duration_sec") or 0.0),
+            bpm=int(metas["bpm"]) if metas.get("bpm") else meta.get("bpm"),
+            model=str(first.get("dit_model") or "acestep-v15-turbo"),
+        )
+        return {"task_id": task_id, "status": "succeeded", "track": track.to_dict()}
+
+
+async def generate_song_lyrics_with_ollama(
+    settings: Settings,
+    *,
+    idea: str,
+    language: str = "ru",
+    style: str = "",
+) -> dict[str, str]:
+    """Use local Ollama LLM to draft structured [verse]/[chorus] lyrics and an English style tag."""
+    lang_hint = (
+        "на русском языке"
+        if language == "ru"
+        else ("in English" if language == "en" else f"in language '{language}' (or match the idea)")
+    )
+    sys_msg = (
+        "Ты профессиональный сонграйтер. Ответь СТРОГО в JSON формате без markdown-обёрток: "
+        '{"title": "...", "style": "genre, mood, instruments, vocal type in English", '
+        '"lyrics": "[verse]\\n...\\n\\n[chorus]\\n..."}'
+    )
+    user_msg = (
+        f"Напиши короткую песню (1 куплет, 1 припев, 2 куплет, припев) {lang_hint} "
+        f"по идее: «{idea}». Предпочтительный стиль: {style or 'подбери сам'}."
+    )
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(
+            f"{settings.ollama.base_url.rstrip('/')}/api/chat",
+            json={
+                "model": settings.ollama.default_model,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "think": False,
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.8, "num_predict": 512},
+            },
+        )
+        resp.raise_for_status()
+        content = str(resp.json().get("message", {}).get("content", "")).strip()
+
+    try:
+        parsed = json.loads(content)
+        return {
+            "title": str(parsed.get("title") or idea[:40]),
+            "style": str(parsed.get("style") or style),
+            "lyrics": str(parsed.get("lyrics") or content),
+        }
+    except json.JSONDecodeError:
+        return {"title": idea[:40], "style": style, "lyrics": content}

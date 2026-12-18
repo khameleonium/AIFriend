@@ -358,16 +358,42 @@ class FishSpeechHTTPEngine(BaseTTSEngine):
 
 
 class SileroV5TTSEngine(BaseTTSEngine):
-    """Ultra-fast CPU/GPU Russian TTS (0 GB VRAM on CPU) with solid Russian stress."""
+    """Ultra-fast CPU/GPU Russian TTS (0 GB VRAM on CPU) with 14 vocal presets via SSML."""
 
     engine_id = "silero_v5"
     SPEAKERS = ("aidar", "eugene", "baya", "kseniya", "xenia")
+    # Maps preset_id -> (base_speaker, ssml_pitch, default_rate_mult)
+    VOICE_PROFILES: dict[str, tuple[str, str | None, float]] = {
+        "aidar": ("aidar", None, 1.0),
+        "aidar_deep": ("aidar", "low", 0.96),
+        "aidar_bass": ("aidar", "x-low", 0.92),
+        "aidar_young": ("aidar", "high", 1.06),
+        "eugene": ("eugene", None, 1.0),
+        "eugene_deep": ("eugene", "low", 0.95),
+        "eugene_story": ("eugene", "low", 0.86),
+        "baya": ("baya", None, 1.0),
+        "baya_soft": ("baya", "low", 0.94),
+        "baya_bright": ("baya", "high", 1.05),
+        "kseniya": ("kseniya", None, 1.0),
+        "kseniya_warm": ("kseniya", "low", 0.96),
+        "xenia": ("xenia", None, 1.0),
+        "xenia_energetic": ("xenia", "high", 1.08),
+    }
     BUILTIN_VOICES: tuple[BuiltinVoice, ...] = (
         BuiltinVoice("aidar", "Айдар — мужской, уверенный", "male", "Чёткая русская дикция"),
-        BuiltinVoice("eugene", "Евгений — мужской, спокойный", "male", "Мягкий дикторский тембр"),
-        BuiltinVoice("baya", "Бая — женский, мягкий", "female", "Приятный разговорный"),
-        BuiltinVoice("kseniya", "Ксения — женский, чёткий", "female", "Строгий дикторский"),
-        BuiltinVoice("xenia", "Ксения 2 (xenia) — женский, живой", "female", "Естественная речь"),
+        BuiltinVoice("aidar_deep", "Айдар Диктор — мужской, низкий", "male", "Глубокий баритон"),
+        BuiltinVoice("aidar_bass", "Айдар Кинобас — мужской, очень низкий", "male", "Мощный бас"),
+        BuiltinVoice("aidar_young", "Айдар Молодой — мужской, бодрый", "male", "Живой и лёгкий"),
+        BuiltinVoice("eugene", "Евгений — мужской, спокойный", "male", "Мягкий диктор"),
+        BuiltinVoice("eugene_deep", "Евгений Баритон — мужской, тёплый", "male", "Низкий тембр"),
+        BuiltinVoice("eugene_story", "Евгений Рассказчик — неторопливый", "male", "Аудиокниги"),
+        BuiltinVoice("baya", "Бая — женский, мягкий", "female", "Разговорный"),
+        BuiltinVoice("baya_soft", "Бая Нежный — женский, спокойный", "female", "Мягкий тембр"),
+        BuiltinVoice("baya_bright", "Бая Звонкий — женский, весёлый", "female", "Лёгкий высокий"),
+        BuiltinVoice("kseniya", "Ксения — женский, чёткий", "female", "Строгий диктор"),
+        BuiltinVoice("kseniya_warm", "Ксения Тёплая — женский, мягкий", "female", "Спокойный"),
+        BuiltinVoice("xenia", "Ксения Живая (xenia) — естественный", "female", "Живая речь"),
+        BuiltinVoice("xenia_energetic", "Ксения Бодрая — энергичный", "female", "Яркий быстрый"),
     )
 
     def __init__(self, device: str = "cpu") -> None:
@@ -387,7 +413,7 @@ class SileroV5TTSEngine(BaseTTSEngine):
             vram_gb=0.0,
             requires_llm_unload=False,
             install_hint="uv sync --extra speech-torch",
-            notes="Мгновенный русский TTS на CPU (5 готовых голосов, RTF ~0.06).",
+            notes="Мгновенный русский TTS на CPU (14 готовых голосовых пресетов, RTF ~0.06).",
             builtin_voices=self.BUILTIN_VOICES,
         )
 
@@ -408,6 +434,26 @@ class SileroV5TTSEngine(BaseTTSEngine):
         self._model = model
         return self._model
 
+    @staticmethod
+    def _escape_ssml(text: str) -> str:
+        return (
+            text.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+
+    @staticmethod
+    def _speed_to_ssml_rate(speed: float) -> str:
+        if speed <= 0.8:
+            return "x-slow"
+        if speed <= 0.93:
+            return "slow"
+        if speed >= 1.25:
+            return "x-fast"
+        if speed >= 1.08:
+            return "fast"
+        return "medium"
+
     def synthesize(self, request: TTSRequest) -> SynthesisResult:
         text = clean_text_for_speech(request.text)
         if not text:
@@ -417,15 +463,35 @@ class SileroV5TTSEngine(BaseTTSEngine):
         with self._lock:
             start = time.perf_counter()
             model = self._ensure_loaded()
-            speaker = request.voice if request.voice in self.SPEAKERS else "aidar"
+            voice_id = request.voice if request.voice in self.VOICE_PROFILES else "aidar"
+            base_speaker, pitch, rate_mult = self.VOICE_PROFILES[voice_id]
+            eff_speed = request.speed * rate_mult
+            rate_label = self._speed_to_ssml_rate(eff_speed)
             sr = 48000
-            audio_tensor = model.apply_tts(
-                text=text,
-                speaker=speaker,
-                sample_rate=sr,
-                put_accent=True,
-                put_yo=True,
-            )
+
+            if pitch or rate_label != "medium":
+                attrs = []
+                if pitch:
+                    attrs.append(f'pitch="{pitch}"')
+                if rate_label != "medium":
+                    attrs.append(f'rate="{rate_label}"')
+                attr_str = " ".join(attrs)
+                ssml = f"<speak><prosody {attr_str}>{self._escape_ssml(text)}</prosody></speak>"
+                audio_tensor = model.apply_tts(
+                    ssml_text=ssml,
+                    speaker=base_speaker,
+                    sample_rate=sr,
+                    put_accent=True,
+                    put_yo=True,
+                )
+            else:
+                audio_tensor = model.apply_tts(
+                    text=text,
+                    speaker=base_speaker,
+                    sample_rate=sr,
+                    put_accent=True,
+                    put_yo=True,
+                )
             wav_bytes, dur = float_audio_to_wav_bytes(audio_tensor.cpu().numpy(), sr)
             return SynthesisResult(
                 wav_bytes=wav_bytes,
@@ -433,7 +499,7 @@ class SileroV5TTSEngine(BaseTTSEngine):
                 duration_sec=round(dur, 3),
                 elapsed_sec=round(time.perf_counter() - start, 3),
                 engine=self.engine_id,
-                voice=speaker,
+                voice=voice_id,
             )
 
     def unload(self) -> None:

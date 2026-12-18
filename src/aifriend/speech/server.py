@@ -15,6 +15,12 @@ from pydantic import BaseModel, Field
 
 from aifriend import __version__
 from aifriend.config import Settings, load_settings
+from aifriend.music import (
+    SUPPORTED_MUSIC_LANGUAGES,
+    AceStepClient,
+    MusicTrackGallery,
+    generate_song_lyrics_with_ollama,
+)
 from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
 from aifriend.speech.base import TTSRequest
@@ -55,6 +61,25 @@ class VRAMProfilePayload(BaseModel):
     profile: Literal["live_dialogue", "voice_lab"]
 
 
+class MusicLyricsPayload(BaseModel):
+    idea: str = Field(..., min_length=1)
+    language: str = "auto"
+    style: str = ""
+
+
+class MusicGeneratePayload(BaseModel):
+    title: str = ""
+    prompt: str = Field(..., min_length=1)
+    lyrics: str = ""
+    language: str = "auto"
+    duration_sec: float = Field(default=45.0, ge=10.0, le=300.0)
+    bpm: int | None = Field(default=None, ge=30, le=300)
+    thinking: bool = False
+    inference_steps: int = Field(default=8, ge=4, le=64)
+    audio_format: Literal["mp3", "wav", "flac"] = "mp3"
+    auto_unload_vram: bool = True
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     cfg = settings or load_settings()
@@ -65,14 +90,19 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     voices = VoiceRegistry(paths["voices_dir"])
     vram_mgr = OllamaVRAMManager(base_url=cfg.ollama.base_url)
     hud_hub = HUDHub()
+    music_dir = cfg.resolve_path(cfg.app.data_dir) / "music"
+    music_gallery = MusicTrackGallery(music_dir)
+    music_client = AceStepClient(cfg)
 
-    app = FastAPI(title="AIFriend v2 Speech Server & Voice Lab", version=__version__)
+    app = FastAPI(title="AIFriend v2 Audio Studio & Speech Server", version=__version__)
     app.state.settings = cfg
     app.state.stt_mgr = stt_mgr
     app.state.tts_mgr = tts_mgr
     app.state.voices = voices
     app.state.vram_mgr = vram_mgr
     app.state.hud_hub = hud_hub
+    app.state.music_gallery = music_gallery
+    app.state.music_client = music_client
 
     @app.get("/", response_class=HTMLResponse)
     async def voice_lab_ui() -> HTMLResponse:
@@ -321,5 +351,109 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         """OpenAI-compatible STT endpoint."""
         engine_id = model if model in stt_mgr.engines else None
         return await _run_stt(file, engine_id, language)
+
+    # ------------------------------------------------------------------
+    # Music Lab (ACE-Step 1.5 + Ollama AI Lyricist + Track Gallery)
+    # ------------------------------------------------------------------
+    @app.get("/api/music/status")
+    async def music_status() -> dict[str, Any]:
+        running = await music_client.is_running()
+        return {
+            "engine": "ACE-Step 1.5",
+            "installed": music_client.is_installed(),
+            "venv_ready": music_client.has_venv(),
+            "running": running,
+            "base_url": music_client.base_url,
+            "install_dir": str(music_client.install_dir),
+            "checkpoints_dir": str(music_client.checkpoints_dir),
+            "languages": [{"id": k, "label": v} for k, v in SUPPORTED_MUSIC_LANGUAGES],
+        }
+
+    @app.post("/api/music/server/start")
+    async def music_start_server() -> dict[str, Any]:
+        if await music_client.is_running():
+            return {"running": True, "message": "ACE-Step 1.5 API уже запущен."}
+        if not music_client.is_installed():
+            raise HTTPException(
+                status_code=503,
+                detail="ACE-Step 1.5 не установлен в data/ace-step/.",
+            )
+        tts_mgr.unload_all()
+        await vram_mgr.switch_profile("voice_lab")
+        started = music_client.start_sidecar()
+        return {
+            "started": started,
+            "message": (
+                "Сервер ACE-Step 1.5 запускается "
+                f"(веса сохранятся в {music_client.checkpoints_dir})."
+            ),
+        }
+
+    @app.post("/api/music/lyrics")
+    async def music_generate_lyrics(payload: MusicLyricsPayload) -> dict[str, str]:
+        try:
+            return await generate_song_lyrics_with_ollama(
+                cfg,
+                idea=payload.idea,
+                language=payload.language,
+                style=payload.style,
+            )
+        except Exception as exc:
+            msg = f"Ошибка Ollama (текст песни): {exc}"
+            raise HTTPException(status_code=500, detail=msg) from exc
+
+    @app.post("/api/music/generate")
+    async def music_generate(payload: MusicGeneratePayload) -> dict[str, Any]:
+        if not await music_client.is_running():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Сервер ACE-Step 1.5 не запущен. "
+                    "Нажми «Запустить сервер ACE-Step 1.5» и дождись статуса ГОТОВ."
+                ),
+            )
+        if payload.auto_unload_vram:
+            tts_mgr.unload_all()
+            await vram_mgr.switch_profile("voice_lab")
+        try:
+            return await music_client.submit_task(
+                title=payload.title,
+                prompt=payload.prompt,
+                lyrics=payload.lyrics,
+                language=payload.language,
+                duration_sec=payload.duration_sec,
+                bpm=payload.bpm,
+                thinking=payload.thinking,
+                inference_steps=payload.inference_steps,
+                audio_format=payload.audio_format,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Ошибка запуска ACE-Step: {exc}") from exc
+
+    @app.get("/api/music/task/{task_id}")
+    async def music_poll_task(task_id: str) -> dict[str, Any]:
+        try:
+            return await music_client.poll_task(task_id, music_gallery)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Ошибка опроса ACE-Step: {exc}") from exc
+
+    @app.get("/api/music/tracks")
+    async def music_list_tracks() -> dict[str, Any]:
+        return {"tracks": [t.to_dict() for t in music_gallery.list_tracks()]}
+
+    @app.get("/api/music/tracks/{track_id}/audio")
+    async def music_get_track_audio(track_id: str) -> Response:
+        audio_path = music_gallery.get_audio_path(track_id)
+        if not audio_path:
+            raise HTTPException(status_code=404, detail="Трек не найден.")
+        ext = audio_path.suffix.lower()
+        media = "audio/mpeg" if ext == ".mp3" else ("audio/flac" if ext == ".flac" else "audio/wav")
+        return Response(content=audio_path.read_bytes(), media_type=media)
+
+    @app.delete("/api/music/tracks/{track_id}")
+    async def music_delete_track(track_id: str) -> dict[str, str]:
+        if not music_gallery.delete_track(track_id):
+            raise HTTPException(status_code=404, detail="Трек не найден.")
+        return {"deleted": track_id}
 
     return app
