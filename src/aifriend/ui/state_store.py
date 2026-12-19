@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-TaskStatus = Literal["running", "succeeded", "failed"]
+TaskStatus = Literal["running", "succeeded", "failed", "cancelled"]
 
 
 @dataclass
 class ActivityItem:
     id: str
-    kind: str  # music | tts | stt | download | system
+    kind: str  # music | tts | stt | download | system | chats | assistant | vision
     title: str
     status: TaskStatus = "running"
     detail: str = ""
@@ -34,12 +37,14 @@ class ActivityItem:
 
 
 class ActivityTracker:
-    """Tracks live background operations so UI always reflects exact server state."""
+    """Tracks live background operations with real per-task cancellation support."""
 
     def __init__(self, max_items: int = 25) -> None:
         self._items: dict[str, ActivityItem] = {}
         self._order: list[str] = []
         self._max_items = max_items
+        self._tasks: dict[str, asyncio.Task[Any]] = {}
+        self._cancel_hooks: dict[str, list[Callable[[], Any]]] = {}
 
     def start(
         self,
@@ -49,6 +54,7 @@ class ActivityTracker:
         detail: str = "",
         progress_pct: int | None = None,
         task_id: str | None = None,
+        attach_current_task: bool = True,
     ) -> ActivityItem:
         item_id = task_id or f"act_{uuid.uuid4().hex[:8]}"
         item = ActivityItem(
@@ -63,8 +69,25 @@ class ActivityTracker:
         if item_id in self._order:
             self._order.remove(item_id)
         self._order.insert(0, item_id)
+        if attach_current_task:
+            try:
+                cur = asyncio.current_task()
+                if cur is not None:
+                    self._tasks[item_id] = cur
+            except RuntimeError:
+                pass
         self._trim()
         return item
+
+    def register_task(self, item_id: str, task: asyncio.Task[Any]) -> None:
+        self._tasks[item_id] = task
+
+    def register_cancel_hook(self, item_id: str, hook: Callable[[], Any]) -> None:
+        self._cancel_hooks.setdefault(item_id, []).append(hook)
+
+    def is_cancelled(self, item_id: str) -> bool:
+        item = self._items.get(item_id)
+        return bool(item and item.status == "cancelled")
 
     def update(
         self,
@@ -74,7 +97,7 @@ class ActivityTracker:
         progress_pct: int | None = None,
     ) -> None:
         item = self._items.get(item_id)
-        if not item:
+        if not item or item.status != "running":
             return
         if detail is not None:
             item.detail = detail
@@ -90,7 +113,7 @@ class ActivityTracker:
         result_ref: str | None = None,
     ) -> None:
         item = self._items.get(item_id)
-        if not item:
+        if not item or item.status == "cancelled":
             return
         now = time.time()
         item.status = "succeeded"
@@ -99,10 +122,12 @@ class ActivityTracker:
         item.result_ref = result_ref
         item.updated_at = now
         item.finished_at = now
+        self._tasks.pop(item_id, None)
+        self._cancel_hooks.pop(item_id, None)
 
     def fail(self, item_id: str, *, error: str) -> None:
         item = self._items.get(item_id)
-        if not item:
+        if not item or item.status == "cancelled":
             return
         now = time.time()
         item.status = "failed"
@@ -110,6 +135,59 @@ class ActivityTracker:
         item.error = error
         item.updated_at = now
         item.finished_at = now
+        self._tasks.pop(item_id, None)
+        self._cancel_hooks.pop(item_id, None)
+
+    async def cancel(
+        self,
+        item_id: str,
+        *,
+        reason: str = "Остановлено пользователем",
+    ) -> dict[str, Any] | None:
+        item = self._items.get(item_id)
+        if not item:
+            return None
+        if item.status == "running":
+            now = time.time()
+            item.status = "cancelled"
+            item.detail = reason
+            item.error = None
+            item.updated_at = now
+            item.finished_at = now
+
+        hooks = self._cancel_hooks.pop(item_id, [])
+        for hook in hooks:
+            try:
+                res = hook()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:
+                pass
+
+        task = self._tasks.pop(item_id, None)
+        if task is not None and not task.done():
+            try:
+                cur = asyncio.current_task()
+            except RuntimeError:
+                cur = None
+            if task is not cur:
+                task.cancel()
+
+        return item.to_dict()
+
+    async def cancel_all(
+        self,
+        *,
+        reason: str = "Остановлено пользователем",
+    ) -> list[dict[str, Any]]:
+        cancelled: list[dict[str, Any]] = []
+        for item_id in list(self._order):
+            item = self._items.get(item_id)
+            if item and item.status == "running":
+                res = await self.cancel(item_id, reason=reason)
+                if res is not None:
+                    cancelled.append(res)
+        return cancelled
 
     def list_items(self) -> list[dict[str, Any]]:
         return [self._items[i].to_dict() for i in self._order if i in self._items]
@@ -128,6 +206,8 @@ class ActivityTracker:
         while len(self._order) > self._max_items:
             old_id = self._order.pop()
             self._items.pop(old_id, None)
+            self._tasks.pop(old_id, None)
+            self._cancel_hooks.pop(old_id, None)
 
 
 class StudioStateStore:

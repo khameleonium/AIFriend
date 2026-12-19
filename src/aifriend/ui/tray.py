@@ -301,6 +301,14 @@ class AIFriendTray:
                 lambda: self._toggle_pause(),
             ),
             pystray.MenuItem(
+                "⏹️ Остановить текущую задачу (СТОП)",
+                lambda: self._post_bg(
+                    "/api/activity/cancel-all",
+                    {},
+                    label="⏹️ Текущая задача остановлена",
+                ),
+            ),
+            pystray.MenuItem(
                 "🧹 Выгрузить модели из VRAM",
                 lambda: self._post_bg(
                     "/api/vram/resolve",

@@ -87,3 +87,46 @@ def test_pause_toggle_and_cdp_status_api(tmp_path: Path, monkeypatch) -> None:
     assert "music_sidecar" in cleaned
     assert "stt_tts_cuda" in cleaned
     assert "hud_websockets" in cleaned
+
+    # Universal STOP / activity cancellation endpoints
+    c_empty = client.post("/api/activity/cancel-all")
+    assert c_empty.status_code == 200 and c_empty.json()["count"] == 0
+    c_404 = client.post("/api/activity/nonexistent_id/cancel")
+    assert c_404.status_code == 404
+
+
+async def test_activity_tracker_cancel_and_hooks() -> None:
+    import asyncio
+
+    from aifriend.ui.state_store import ActivityTracker
+
+    tracker = ActivityTracker()
+    hook_fired = False
+
+    def _on_cancel() -> None:
+        nonlocal hook_fired
+        hook_fired = True
+
+    async def _slow() -> None:
+        await asyncio.sleep(30)
+
+    bg = asyncio.create_task(_slow())
+    item = tracker.start(
+        kind="chats",
+        title="Дайджест чатов",
+        detail="Работает...",
+        attach_current_task=False,
+    )
+    tracker.register_task(item.id, bg)
+    tracker.register_cancel_hook(item.id, _on_cancel)
+    assert len(tracker.active_items()) == 1
+
+    cancelled = await tracker.cancel(item.id, reason="Остановлено кнопкой Стоп")
+    assert cancelled is not None and cancelled["status"] == "cancelled"
+    assert hook_fired is True
+    assert tracker.active_items() == []
+    # Cancelled status must not be overwritten by late succeed/fail
+    tracker.fail(item.id, error="late error")
+    assert tracker.list_items()[0]["status"] == "cancelled"
+    await asyncio.sleep(0)
+    assert bg.cancelled() is True

@@ -833,7 +833,15 @@
         <span id="actDot" class="pulse-dot"></span>
         <span id="actHeadline">Система свободна</span>
       </div>
-      <div class="small" id="actSub">Все настройки сохраняются автоматически</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="small" id="actSub">Все настройки сохраняются автоматически</div>
+        <button type="button" id="actStopBtn" class="danger"
+                style="display:none;flex:0 0 auto;padding:4px 12px;font-size:0.78rem;font-weight:700;"
+                onclick="stopCurrentActivity()" title="Немедленно остановить текущую задачу">⏹ СТОП</button>
+        <button type="button" id="actStopAllBtn" class="danger"
+                style="display:none;flex:0 0 auto;padding:4px 10px;font-size:0.76rem;"
+                onclick="stopAllActivities()" title="Остановить все активные задачи">⏹ Стоп все</button>
+      </div>
     </div>
     <div id="actProgressWrap" class="act-progress-wrap">
       <div id="actProgressBar" class="act-progress-bar"></div>
@@ -898,6 +906,7 @@
         <div class="card-footer">
           <div class="row">
             <button id="synthBtn" onclick="synthesize()">▶ Синтезировать</button>
+            <button id="stopTtsBtn" type="button" class="danger" style="display:none;flex:0 0 auto;" onclick="stopActivityByKind('tts')">⏹ Стоп</button>
             <button class="secondary" onclick="setActiveVoice()">★ Назначить голосом ассистента</button>
           </div>
         </div>
@@ -1123,6 +1132,7 @@
         <div class="card-footer">
           <div class="row">
             <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
+            <button id="stopMusicBtn" type="button" class="danger" style="display:none;flex:0 0 auto;" onclick="stopActivityByKind('music')">⏹ Стоп</button>
             <button class="secondary" style="flex:0 0 auto;" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Seed и параметры</button>
           </div>
         </div>
@@ -1316,6 +1326,7 @@
           <div class="card-tools">
             <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
             <button class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
+            <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')">⏹ Стоп</button>
           </div>
         </div>
         <div class="card-body">
@@ -2720,8 +2731,11 @@
 
       const active = data.active || [];
       const recent = data.recent || [];
+      window._lastActiveActivities = active;
       const progWrap = document.getElementById("actProgressWrap");
       const progBar = document.getElementById("actProgressBar");
+      const stopBtn = document.getElementById("actStopBtn");
+      const stopAllBtn = document.getElementById("actStopAllBtn");
 
       if (active.length > 0) {
         const cur = active[0];
@@ -2733,6 +2747,13 @@
         headline.textContent = `⏳ ${cur.title}${pct} (${cur.elapsed_sec}с)`;
         sub.textContent = cur.detail || "Выполняется в фоне на сервере...";
         progWrap.style.display = "block";
+        if (stopBtn) {
+          stopBtn.style.display = "inline-flex";
+          stopBtn.dataset.taskId = cur.id;
+        }
+        if (stopAllBtn) {
+          stopAllBtn.style.display = active.length > 1 ? "inline-flex" : "none";
+        }
         if (typeof cur.progress_pct === "number" && cur.progress_pct > 0) {
           progBar.className = "act-progress-bar";
           progBar.style.width = `${Math.min(100, Math.max(4, cur.progress_pct))}%`;
@@ -2740,31 +2761,47 @@
           progBar.className = "act-progress-bar indeterminate";
           progBar.style.width = "35%";
         }
-      } else if (recent.length > 0 && recent[0].status === "failed") {
-        banner.className = "activity-banner error";
-        dot.className = "pulse-dot failed";
-        headline.textContent = `❌ ${recent[0].title}`;
-        sub.textContent = recent[0].error || recent[0].detail || "";
-        progWrap.style.display = "none";
-      } else if (recent.length > 0 && recent[0].status === "succeeded") {
-        banner.className = "activity-banner";
-        dot.className = "pulse-dot";
-        headline.textContent = `✅ ${recent[0].title} — ${recent[0].detail}`;
-        sub.textContent = `Выполнено за ${recent[0].elapsed_sec}с · Система свободна`;
-        progWrap.style.display = "none";
       } else {
-        banner.className = "activity-banner";
-        dot.className = "pulse-dot";
-        headline.textContent = "🟢 Система свободна — активных процессов нет";
-        sub.textContent = "Все настройки и задачи сохраняются на сервере";
-        progWrap.style.display = "none";
+        if (stopBtn) stopBtn.style.display = "none";
+        if (stopAllBtn) stopAllBtn.style.display = "none";
+        if (recent.length > 0 && recent[0].status === "failed") {
+          banner.className = "activity-banner error";
+          dot.className = "pulse-dot failed";
+          headline.textContent = `❌ ${recent[0].title}`;
+          sub.textContent = recent[0].error || recent[0].detail || "";
+          progWrap.style.display = "none";
+        } else if (recent.length > 0 && recent[0].status === "cancelled") {
+          banner.className = "activity-banner";
+          dot.className = "pulse-dot";
+          headline.textContent = `⏹ ${recent[0].title} — Остановлено`;
+          sub.textContent = `${recent[0].detail || "Остановлено пользователем"} · Система свободна`;
+          progWrap.style.display = "none";
+        } else if (recent.length > 0 && recent[0].status === "succeeded") {
+          banner.className = "activity-banner";
+          dot.className = "pulse-dot";
+          headline.textContent = `✅ ${recent[0].title} — ${recent[0].detail}`;
+          sub.textContent = `Выполнено за ${recent[0].elapsed_sec}с · Система свободна`;
+          progWrap.style.display = "none";
+        } else {
+          banner.className = "activity-banner";
+          dot.className = "pulse-dot";
+          headline.textContent = "🟢 Система свободна — активных процессов нет";
+          sub.textContent = "Все настройки и задачи сохраняются на сервере";
+          progWrap.style.display = "none";
+        }
       }
 
       if (recent.length > 0) {
+        const escA = (v) => String(v ?? "")
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
         hist.style.display = "flex";
         hist.innerHTML = recent.slice(0, 3).map(it => {
-          const icon = it.status === "running" ? "⏳" : (it.status === "succeeded" ? "✅" : "❌");
-          return `<div class="act-row"><span>${icon} <strong>${it.title}</strong> — ${it.detail}</span><span>${it.elapsed_sec}с</span></div>`;
+          const icon = it.status === "running" ? "⏳"
+            : (it.status === "succeeded" ? "✅" : (it.status === "cancelled" ? "⏹" : "❌"));
+          const cancelBtn = it.status === "running"
+            ? `<button type="button" class="danger" style="padding:1px 8px;font-size:0.72rem;margin-left:8px;" onclick="stopActivityTask('${escA(it.id)}')">⏹ Стоп</button>`
+            : "";
+          return `<div class="act-row"><span>${icon} <strong>${escA(it.title)}</strong> — ${escA(it.detail)}</span><span>${it.elapsed_sec}с${cancelBtn}</span></div>`;
         }).join("");
       }
 
@@ -2783,6 +2820,16 @@
 
       const runningMusic = active.find(a => a.kind === "music");
       document.getElementById("genMusicBtn").disabled = Boolean(runningMusic);
+      const stopMusicBtn = document.getElementById("stopMusicBtn");
+      if (stopMusicBtn) stopMusicBtn.style.display = runningMusic ? "inline-flex" : "none";
+
+      const runningChats = active.find(a => a.kind === "chats");
+      const stopChatsBtn = document.getElementById("stopChatsBtn");
+      if (stopChatsBtn) stopChatsBtn.style.display = runningChats ? "inline-flex" : "none";
+
+      const runningTts = active.find(a => a.kind === "tts");
+      const stopTtsBtn = document.getElementById("stopTtsBtn");
+      if (stopTtsBtn) stopTtsBtn.style.display = runningTts ? "inline-flex" : "none";
 
       // Refresh Setup Center whenever a setup installation task finishes or fails
       const doneSetup = recent.find(r => r.kind === "setup" && r.status !== "running");
@@ -2792,6 +2839,39 @@
         await refreshMusic();
       }
     } catch (e) {}
+  }
+
+  async function stopActivityTask(taskId) {
+    if (!taskId) return;
+    try {
+      await fetch(`/api/activity/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+    } catch (e) {}
+    await pollActivity();
+  }
+
+  async function stopCurrentActivity() {
+    const tid = document.getElementById("actStopBtn")?.dataset?.taskId;
+    if (tid) await stopActivityTask(tid);
+    else await stopAllActivities();
+  }
+
+  async function stopActivityByKind(kind) {
+    const active = window._lastActiveActivities || [];
+    const matching = active.filter(a => a.kind === kind);
+    if (matching.length) {
+      for (const item of matching) {
+        await stopActivityTask(item.id);
+      }
+    } else {
+      await stopAllActivities();
+    }
+  }
+
+  async function stopAllActivities() {
+    try {
+      await fetch("/api/activity/cancel-all", { method: "POST" });
+    } catch (e) {}
+    await pollActivity();
   }
 
   async function refreshAll() {

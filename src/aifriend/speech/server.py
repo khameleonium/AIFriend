@@ -785,6 +785,48 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "vram_profile": vram_mgr.active_profile,
         }
 
+    async def _post_cancel_side_effects(items: list[dict[str, Any]]) -> None:
+        kinds = {str(it.get("kind") or "") for it in items}
+        if "chats" in kinds:
+            try:
+                await mcp_hub.close_server("playwright")
+            except Exception:
+                pass
+        if "assistant" in kinds:
+            loop_inst = voice_runtime.get("loop")
+            if loop_inst is not None:
+                try:
+                    loop_inst.interrupt_speech()
+                except Exception:
+                    pass
+
+    @app.post("/api/activity/cancel-all")
+    async def cancel_all_activities() -> dict[str, Any]:
+        cancelled = await activity.cancel_all(reason="Остановлено пользователем (Стоп)")
+        await _post_cancel_side_effects(cancelled)
+        return {
+            "ok": True,
+            "cancelled": cancelled,
+            "count": len(cancelled),
+            "message": (
+                f"Остановлено задач: {len(cancelled)}"
+                if cancelled
+                else "Активных задач сейчас нет."
+            ),
+        }
+
+    @app.post("/api/activity/{task_id}/cancel")
+    async def cancel_activity(task_id: str) -> dict[str, Any]:
+        cancelled = await activity.cancel(task_id, reason="Остановлено пользователем (Стоп)")
+        if cancelled is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена.")
+        await _post_cancel_side_effects([cancelled])
+        return {
+            "ok": True,
+            "item": cancelled,
+            "message": f"Задача «{cancelled['title']}» остановлена.",
+        }
+
     @app.get("/api/studio/state")
     async def get_studio_state() -> dict[str, Any]:
         return {"state": studio_store.get_state()}
@@ -1627,8 +1669,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             ),
             detail="Задача отправлена в ACE-Step 1.5 (работает в фоне даже при смене вкладки)...",
             task_id=task_id,
+            attach_current_task=False,
         )
         watcher = asyncio.create_task(_watch_music_task(task_id, label))
+        activity.register_task(task_id, watcher)
         bg_tasks.add(watcher)
         watcher.add_done_callback(bg_tasks.discard)
         return submitted
@@ -1647,6 +1691,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     }
                 if st == "failed":
                     return {"task_id": task_id, "status": "failed", "error": item.get("error")}
+                if st == "cancelled":
+                    return {
+                        "task_id": task_id,
+                        "status": "cancelled",
+                        "detail": item.get("detail") or "Остановлено пользователем",
+                    }
                 return {"task_id": task_id, "status": "running", "detail": item.get("detail")}
         try:
             return await music_client.poll_task(task_id, music_gallery)
@@ -2406,10 +2456,14 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             detail="Опрашиваю выбранные чаты и сортирую сообщения...",
         )
         act_id = act.id
+        activity.register_cancel_hook(act_id, lambda: mcp_hub.close_server("playwright"))
         try:
             res = await chat_automations.run_daily_digest_all()
             activity.succeed(act_id, detail="Дневная выжимка готова!")
             return res
+        except asyncio.CancelledError:
+            await activity.cancel(act_id, reason="Сборка выжимки остановлена пользователем")
+            return {"ok": False, "cancelled": True, "ran": 0, "results": []}
         except Exception as exc:
             activity.fail(act_id, error=str(exc))
             raise HTTPException(status_code=500, detail=f"Ошибка дайджеста: {exc}") from exc
@@ -2470,10 +2524,14 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             detail="Считываю список чатов и контактов (CDP / Playwright)...",
         )
         act_id = act.id
+        activity.register_cancel_hook(act_id, lambda: mcp_hub.close_server("playwright"))
         try:
             res = await chats_service.discover_chat_dialogs(target_ids)
             activity.succeed(act_id, detail=f"Найдено диалогов: {res['count']}")
             return res
+        except asyncio.CancelledError:
+            await activity.cancel(act_id, reason="Сканирование остановлено пользователем")
+            return {"ok": False, "cancelled": True, "dialogs": [], "messengers": [], "count": 0}
         except Exception as exc:
             activity.fail(act_id, error=str(exc))
             raise HTTPException(
@@ -2502,12 +2560,16 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             detail="Открываю выбранный общий чат и собираю имена авторов/участников...",
         )
         act_id = act.id
+        activity.register_cancel_hook(act_id, lambda: mcp_hub.close_server("playwright"))
         try:
             res = await chats_service.discover_dialog_participants(
                 payload.chat_id, payload.dialog_name
             )
             activity.succeed(act_id, detail=f"Найдено участников: {res['count']}")
             return res
+        except asyncio.CancelledError:
+            await activity.cancel(act_id, reason="Сбор участников остановлен пользователем")
+            return {"ok": False, "cancelled": True, "participants": [], "count": 0}
         except ValueError as exc:
             activity.fail(act_id, error=str(exc))
             raise HTTPException(status_code=404, detail=str(exc)) from exc
