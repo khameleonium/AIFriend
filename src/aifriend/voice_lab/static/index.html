@@ -3,203 +3,572 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AIFriend v2 — Audio Studio (Voice Lab, Music Lab &amp; Live HUD)</title>
+  <title>AIFriend v2 — Audio &amp; Assistant Studio</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --panel: #131a26;
-      --panel-2: #192232;
-      --border: #26334a;
-      --text: #e6edf7;
-      --muted: #93a4be;
+      --bg: #080c14;
+      --surface-0: #0d1320;
+      --panel: #111827;
+      --panel-2: #161f33;
+      --panel-hover: #1c2740;
+      --border: rgba(148, 163, 184, 0.15);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #eef2f9;
+      --muted: #8b9bb4;
       --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
       --accent-2: #22c55e;
-      --purple: #8b5cf6;
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.16);
       --warn: #f59e0b;
-      --danger: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; padding: 20px;
-      background: radial-gradient(circle at top right, #14213d, var(--bg) 55%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      line-height: 1.45;
-    }
-    .container { max-width: 1180px; margin: 0 auto; }
-    header {
-      display: flex; flex-wrap: wrap; gap: 14px;
-      align-items: center; justify-content: space-between;
-      margin-bottom: 12px; padding: 14px 18px;
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-    }
-    h1 { margin: 0; font-size: 1.3rem; }
-    .subtitle { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
-    .status-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .pill {
-      padding: 5px 11px; border-radius: 999px; font-size: 0.8rem;
-      background: var(--panel-2); border: 1px solid var(--border);
-    }
-    .pill.ok { border-color: rgba(34,197,94,.45); color: #86efac; }
-    .pill.warn { border-color: rgba(245,158,11,.45); color: #fcd34d; }
-    .pill.busy { border-color: rgba(139,92,246,.7); color: #ddd6fe; background: rgba(139,92,246,.16); }
+      --danger: #dc2626;
+      --radius-lg: 16px;
+      --radius-md: 10px;
+      --radius-sm: 8px;
+      --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.28);
+      --shadow-float: 0 22px 60px rgba(0, 0, 0, 0.65);
 
-    /* Global Persistent Activity & Progress Bar */
+      /* Dynamic Grid & Layout Variables (configurable via Layout Drawer) */
+      --container-max: 1320px;
+      --grid-gap: 18px;
+      --block-width: 560px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      padding: 16px 20px 36px;
+      background:
+        radial-gradient(900px 420px at 80% -10%, rgba(59, 130, 246, 0.10), transparent 65%),
+        radial-gradient(700px 380px at 10% -10%, rgba(124, 58, 237, 0.08), transparent 60%),
+        var(--bg);
+      background-attachment: fixed;
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+    .container {
+      max-width: var(--container-max);
+      margin: 0 auto;
+      transition: max-width 0.2s ease;
+    }
+
+    /* ================= TOP APP BAR ================= */
+    .app-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      background: rgba(17, 24, 39, 0.86);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-right: 4px;
+    }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 1.05rem;
+      background: linear-gradient(135deg, rgba(59,130,246,0.28), rgba(124,58,237,0.32));
+      border: 1px solid rgba(147, 197, 253, 0.28);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand .subtitle {
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    /* Segmented Navigation */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .tab-btn {
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-weight: 600;
+      font-size: 0.84rem;
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .tab-btn:hover {
+      color: var(--text);
+      background: rgba(148, 163, 184, 0.08);
+    }
+    .tab-btn.active {
+      background: var(--panel-2);
+      color: #fff;
+      border-color: rgba(59, 130, 246, 0.45);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .pill.ok { border-color: rgba(34, 197, 94, 0.35); color: #86efac; }
+    .pill.warn { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .pill.busy { border-color: rgba(124, 58, 237, 0.65); color: #ddd6fe; background: var(--purple-soft); }
+    .pill-mini { display: none; }
+    @media (min-width: 1180px) { .pill-mini { display: inline-flex; } }
+
+    /* ================= SLIM ACTIVITY STATUS STRIP ================= */
     .activity-banner {
-      position: sticky; top: 10px; z-index: 50;
-      margin-bottom: 14px; padding: 12px 16px;
-      border-radius: 12px; border: 1px solid var(--border);
-      background: rgba(15, 23, 38, 0.96); backdrop-filter: blur(8px);
-      box-shadow: 0 8px 24px rgba(0,0,0,.35);
+      position: sticky;
+      top: 10px;
+      z-index: 40;
+      margin-bottom: 14px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(13, 19, 32, 0.92);
+      backdrop-filter: blur(10px);
+      transition: border-color 0.2s, box-shadow 0.2s;
     }
-    .activity-banner.running { border-color: rgba(139,92,246,.75); }
-    .activity-banner.error { border-color: rgba(239,68,68,.65); }
-    .act-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .act-main { display: flex; align-items: center; gap: 10px; font-size: 0.92rem; font-weight: 600; }
-    .pulse-dot {
-      width: 10px; height: 10px; border-radius: 50%; background: var(--accent-2); flex-shrink: 0;
+    .activity-banner.running {
+      border-color: rgba(124, 58, 237, 0.65);
+      box-shadow: 0 6px 22px rgba(124, 58, 237, 0.16);
     }
+    .activity-banner.error { border-color: rgba(220, 38, 38, 0.6); }
+    .act-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .act-main { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; }
+    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex-shrink: 0; }
     .pulse-dot.running {
-      background: var(--purple); box-shadow: 0 0 0 0 rgba(139,92,246,.8);
+      background: var(--purple);
+      box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.75);
       animation: pulse 1.3s infinite;
     }
     .pulse-dot.failed { background: var(--danger); }
     @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(139,92,246,.75); }
-      70% { box-shadow: 0 0 0 10px rgba(139,92,246,0); }
-      100% { box-shadow: 0 0 0 0 rgba(139,92,246,0); }
+      0% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.7); }
+      70% { box-shadow: 0 0 0 9px rgba(124, 58, 237, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0); }
     }
     .act-history {
-      margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(38,51,74,.7);
-      display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted);
+      margin-top: 6px; padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 3px;
+      font-size: 0.76rem; color: var(--muted);
     }
     .act-row { display: flex; justify-content: space-between; gap: 10px; }
     .act-progress-wrap {
-      margin-top: 8px; height: 7px; width: 100%; border-radius: 999px;
-      background: rgba(38,51,74,.85); overflow: hidden; display: none;
+      margin-top: 7px; height: 5px; width: 100%; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14); overflow: hidden; display: none;
     }
     .act-progress-bar {
       height: 100%; width: 0%; border-radius: 999px;
       background: linear-gradient(90deg, var(--accent), var(--purple));
-      transition: width .35s ease;
+      transition: width 0.35s ease;
     }
-    .act-progress-bar.indeterminate {
-      width: 35%;
-      animation: slidebar 1.3s ease-in-out infinite;
-    }
-    @keyframes slidebar {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(310%); }
+    .act-progress-bar.indeterminate { width: 35%; animation: slidebar 1.3s ease-in-out infinite; }
+    @keyframes slidebar { 0% { transform: translateX(-100%); } 100% { transform: translateX(310%); } }
+
+    .setup-alert {
+      display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: 12px;
+      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fde68a; font-size: 0.85rem; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
 
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; align-items: center; }
-    .tab-btn {
-      padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 0.9rem;
-      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
-      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
-    }
-    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    /* ================= CENTERED EQUAL-HEIGHT BLOCK GRID ================= */
     .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
-    .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-    .card {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 14px; padding: 18px; margin-bottom: 18px;
+    .tab-panel.active { display: block; animation: fadeIn 0.18s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+    .block-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: stretch;
+      gap: var(--grid-gap);
     }
-    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
-    label { display: block; font-size: 0.84rem; color: var(--muted); margin: 10px 0 4px; }
+    .block-card {
+      flex: 0 1 var(--block-width);
+      width: var(--block-width);
+      max-width: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      margin: 0;
+      box-shadow: var(--shadow-card);
+      transition: border-color 0.2s, width 0.2s;
+    }
+    .block-card.block-hidden { display: none !important; }
+    .block-card:hover { border-color: var(--border-strong); }
+
+    /* Column presets override block width cleanly while preserving centered wrap */
+    body.cols-1 .block-card { flex-basis: min(920px, 100%); width: min(920px, 100%); }
+    body.cols-2 .block-card { flex-basis: calc(50% - var(--grid-gap) / 2); width: calc(50% - var(--grid-gap) / 2); }
+    body.cols-3 .block-card { flex-basis: calc(33.333% - (var(--grid-gap) * 2) / 3); width: calc(33.333% - (var(--grid-gap) * 2) / 3); }
+    @media (max-width: 980px) {
+      body.cols-2 .block-card, body.cols-3 .block-card { flex-basis: 100%; width: 100%; }
+    }
+    @media (max-width: 680px) {
+      .block-card { flex-basis: 100%; width: 100%; padding: 14px; }
+      body { padding: 10px 10px 28px; }
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-head h2 {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .card-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .card-body {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .card-footer {
+      margin-top: auto;
+      padding-top: 12px;
+    }
+
+    /* ================= FORM CONTROLS & BUTTONS ================= */
+    label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin: 10px 0 4px;
+    }
     input, select, textarea {
-      width: 100%; padding: 9px 12px; border-radius: 9px;
-      background: var(--panel-2); color: var(--text);
-      border: 1px solid var(--border); font-size: 0.92rem;
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: var(--radius-md);
+      background: var(--surface-0);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-size: 0.88rem;
+      font-family: inherit;
+      transition: border-color 0.15s, box-shadow 0.15s;
     }
-    textarea { resize: vertical; min-height: 90px; }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: rgba(59, 130, 246, 0.7);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+    }
+    input[type="range"] { padding: 4px 0; background: transparent; border: none; box-shadow: none; }
+    textarea { resize: vertical; min-height: 86px; }
+
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    .row > * { flex: 1; min-width: 130px; }
+    .row > * { flex: 1; min-width: 120px; }
     .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-    .preset-bar {
-      padding: 10px 12px; border-radius: 10px; margin-bottom: 12px;
-      background: rgba(25, 34, 50, 0.75); border: 1px dashed var(--border);
-    }
-    .preset-bar-title { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+
     button {
-      cursor: pointer; border: none; border-radius: 9px;
-      padding: 9px 14px; font-weight: 600; font-size: 0.88rem;
-      background: var(--accent); color: #fff; transition: opacity .15s;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      padding: 8px 13px;
+      font-weight: 600;
+      font-size: 0.84rem;
+      font-family: inherit;
+      background: var(--accent);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s, transform 0.08s;
     }
-    button:hover { opacity: 0.9; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
-    button.chip { padding: 5px 10px; font-size: 0.78rem; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button:hover { filter: brightness(1.08); }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; filter: none; transform: none; }
+    button.secondary {
+      background: var(--panel-2);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    button.secondary:hover { background: var(--panel-hover); border-color: var(--border-strong); filter: none; }
+    button.ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--muted);
+      padding: 6px 10px;
+      font-size: 0.8rem;
+    }
+    button.ghost:hover { color: var(--text); background: rgba(148, 163, 184, 0.09); filter: none; }
+    button.chip {
+      padding: 5px 10px;
+      font-size: 0.77rem;
+      font-weight: 500;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 999px;
+    }
+    button.chip:hover { border-color: rgba(59, 130, 246, 0.5); background: var(--panel-2); filter: none; }
     button.success { background: #16a34a; }
     button.purple { background: var(--purple); }
-    button.danger { background: #b91c1c; }
-    .metrics {
-      margin-top: 12px; padding: 10px 12px; border-radius: 9px;
-      background: var(--panel-2); font-size: 0.85rem; color: var(--muted);
+    button.danger { background: rgba(220, 38, 38, 0.16); border-color: rgba(220, 38, 38, 0.45); color: #fca5a5; }
+    button.danger:hover { background: #dc2626; color: #fff; filter: none; }
+
+    .preset-bar {
+      padding: 12px;
+      border-radius: 12px;
+      margin-bottom: 12px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
     }
-    audio { width: 100%; margin-top: 10px; }
+    .preset-bar-title { font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .metrics {
+      margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-md);
+      background: var(--surface-0); border: 1px solid var(--border);
+      font-size: 0.82rem; color: var(--muted);
+    }
+    audio { width: 100%; margin-top: 10px; height: 36px; border-radius: 8px; }
+
     .engine-item, .voice-item, .track-item {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 10px 12px; margin-top: 8px; border-radius: 10px;
-      background: var(--panel-2); border: 1px solid var(--border);
+      padding: 10px 12px; margin-top: 8px; border-radius: 11px;
+      background: var(--surface-0); border: 1px solid var(--border);
     }
     .track-item { flex-direction: column; align-items: stretch; }
     .track-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .badge {
-      font-size: 0.74rem; padding: 3px 8px; border-radius: 6px;
-      background: rgba(59,130,246,.2); color: #93c5fd;
+      font-size: 0.72rem; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: #93c5fd;
     }
-    .badge.ok { background: rgba(34,197,94,.2); color: #86efac; }
-    .badge.off { background: rgba(239,68,68,.18); color: #fca5a5; }
-    .small { font-size: 0.8rem; color: var(--muted); }
-    .err { color: #fca5a5; font-size: 0.86rem; margin-top: 8px; white-space: pre-wrap; }
-    .ok-msg { color: #86efac; font-size: 0.86rem; margin-top: 8px; }
-    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.88rem; }
-    .check-row input { width: auto; }
+    .badge.ok { background: rgba(34, 197, 94, 0.15); color: #86efac; }
+    .badge.off { background: rgba(220, 38, 38, 0.15); color: #fca5a5; }
+    .small { font-size: 0.79rem; color: var(--muted); }
+    .err { color: #fca5a5; font-size: 0.84rem; margin-top: 8px; white-space: pre-wrap; }
+    .ok-msg { color: #86efac; font-size: 0.84rem; margin-top: 8px; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+    .check-row input { width: auto; accent-color: var(--accent); cursor: pointer; }
+
+    /* ================= LIVE HUD CHAT & VOICE BAR ================= */
+    .hud-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      border-radius: 12px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+    }
+    .mic-meter-wrap {
+      height: 5px; border-radius: 999px; background: var(--surface-0);
+      overflow: hidden; margin-bottom: 10px;
+    }
+    .mic-meter-bar {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, #22c55e, #3b82f6, #7c3aed);
+      transition: width 0.12s linear;
+    }
     .hud-feed {
-      height: 320px; overflow-y: auto; padding: 12px;
-      background: #0d1320; border: 1px solid var(--border); border-radius: 12px;
-      display: flex; flex-direction: column; gap: 10px;
+      flex: 1 1 360px;
+      min-height: 300px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding: 14px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .hud-msg { padding: 9px 12px; border-radius: 10px; max-width: 85%; font-size: 0.92rem; }
-    .hud-msg.user { align-self: flex-end; background: #1e3a5f; }
-    .hud-msg.assistant { align-self: flex-start; background: #192232; border: 1px solid var(--border); }
+    .hud-msg { padding: 10px 13px; border-radius: 12px; max-width: 86%; font-size: 0.9rem; line-height: 1.48; }
+    .hud-msg.user { align-self: flex-end; background: rgba(59, 130, 246, 0.22); border: 1px solid rgba(59, 130, 246, 0.35); }
+    .hud-msg.assistant { align-self: flex-start; background: var(--panel-2); border: 1px solid var(--border); }
     .hud-shot-thumb {
-      max-width: 300px; max-height: 170px; border-radius: 8px;
-      border: 1px solid var(--border); margin-top: 6px; display: block; cursor: pointer;
+      max-width: 280px; max-height: 160px; border-radius: 8px;
+      border: 1px solid var(--border-strong); margin-top: 6px; display: block; cursor: pointer;
     }
     .pending-box {
       margin-top: 10px; padding: 12px; border-radius: 12px;
-      background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.45);
       display: none; flex-direction: column; gap: 8px;
     }
     .pending-box.open { display: flex; }
     .pending-item {
-      padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(245, 158, 11, 0.4);
+      padding: 10px 12px; border-radius: 10px; background: var(--surface-0);
+      border: 1px solid rgba(245, 158, 11, 0.35);
     }
 
-    /* Interactive '?' Parameter Help Tooltips */
+    /* ================= SLIDE-OVER DRAWERS (SETTINGS & LAYOUT) ================= */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 180;
+      background: rgba(4, 8, 16, 0.68);
+      backdrop-filter: blur(5px);
+      justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer-panel {
+      width: 100%;
+      max-width: 460px;
+      height: 100%;
+      background: var(--panel);
+      border-left: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-float);
+      display: flex;
+      flex-direction: column;
+      animation: slideInRight 0.18s ease-out;
+    }
+    @keyframes slideInRight {
+      from { transform: translateX(28px); opacity: 0.7; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .drawer-head h2 { margin: 0; font-size: 1rem; font-weight: 700; }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px 28px;
+    }
+    .drawer-section {
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border-radius: 12px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+    }
+    .drawer-section-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .layout-col-btns {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .layout-col-btn {
+      padding: 8px 6px;
+      border-radius: 9px;
+      font-size: 0.8rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .layout-col-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .block-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      margin-top: 6px;
+      border-radius: 9px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 0.84rem;
+    }
+
+    /* ================= INTERACTIVE '?' HELP POPOVER ================= */
     .help-q {
       display: inline-flex; align-items: center; justify-content: center;
-      width: 17px; height: 17px; margin-left: 6px; padding: 0;
-      border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.45);
-      background: rgba(59, 130, 246, 0.14); color: #93c5fd;
-      font-size: 0.72rem; font-weight: 700; line-height: 1;
+      width: 16px; height: 16px; margin-left: 5px; padding: 0;
+      border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(59, 130, 246, 0.12); color: #93c5fd;
+      font-size: 0.68rem; font-weight: 700; line-height: 1;
       vertical-align: middle; cursor: pointer; flex: 0 0 auto;
     }
     .help-q:hover, .help-q.active {
-      background: var(--accent); color: #fff; border-color: var(--accent);
+      background: var(--accent); color: #fff; border-color: var(--accent); filter: none;
     }
     #helpPopover {
       position: fixed; z-index: 9999; display: none;
-      max-width: 370px; min-width: 230px; padding: 12px 14px;
-      border-radius: 12px; background: #0f172a; color: var(--text);
-      border: 1px solid rgba(59, 130, 246, 0.55);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68);
-      font-size: 0.84rem; line-height: 1.48;
+      max-width: 360px; min-width: 230px; padding: 12px 14px;
+      border-radius: 12px; background: #0c1220; color: var(--text);
+      border: 1px solid rgba(59, 130, 246, 0.5);
+      box-shadow: var(--shadow-float);
+      font-size: 0.83rem; line-height: 1.48;
     }
     #helpPopover.open { display: block; }
     #helpPopover .hp-title {
@@ -208,162 +577,172 @@
     }
     #helpPopover .hp-example {
       margin-top: 8px; padding: 7px 9px; border-radius: 8px;
-      background: rgba(30, 41, 59, 0.9); border-left: 3px solid var(--accent);
-      font-size: 0.8rem; color: #cbd5e1; white-space: pre-wrap;
+      background: rgba(30, 41, 59, 0.85); border-left: 3px solid var(--accent);
+      font-size: 0.78rem; color: #cbd5e1; white-space: pre-wrap;
     }
-    .model-mgr-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px;
-    }
-    @media (max-width: 960px) { .model-mgr-grid { grid-template-columns: 1fr; } }
 
-    /* Music Style Library */
-    .style-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-    .cat-chip {
-      padding: 5px 10px; border-radius: 999px; font-size: 0.77rem; font-weight: 600;
-      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); cursor: pointer;
-    }
-    .cat-chip.active { background: var(--purple); color: #fff; border-color: var(--purple); }
-    .style-list {
-      max-height: 440px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
-      padding-right: 4px;
-    }
-    .style-card {
-      padding: 10px 12px; border-radius: 10px;
-      background: var(--panel-2); border: 1px solid var(--border);
-      transition: border-color .15s;
-    }
-    .style-card:hover { border-color: rgba(139,92,246,.65); }
-    .style-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(59,130,246,.45); }
-    .style-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .style-title { font-weight: 600; font-size: 0.9rem; }
-    .style-desc { font-size: 0.79rem; color: var(--muted); margin: 4px 0 7px; line-height: 1.35; }
-    .style-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
-    .style-tag {
-      font-size: 0.71rem; padding: 2px 7px; border-radius: 6px;
-      background: rgba(59,130,246,.14); color: #bfdbfe; border: 1px solid rgba(59,130,246,.22);
-    }
-    .style-tag.purple { background: rgba(139,92,246,.18); color: #ddd6fe; border-color: rgba(139,92,246,.32); }
-    .style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    .style-actions button { padding: 5px 10px; font-size: 0.77rem; }
-    .recipe-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
-    .recipe-tag {
-      font-size: 0.72rem; padding: 2px 7px; border-radius: 6px;
-      background: rgba(148,163,184,.12); color: #cbd5e1; border: 1px solid rgba(148,163,184,.2);
-    }
-    .recipe-tag.seed { background: rgba(34,197,94,.14); color: #86efac; border-color: rgba(34,197,94,.3); font-family: monospace; }
-    .track-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .track-actions button { padding: 5px 9px; font-size: 0.76rem; }
-    details.recipe-details { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
-    details.recipe-details summary { cursor: pointer; color: #93c5fd; }
-    details.recipe-details pre {
-      margin: 6px 0 0; padding: 8px; border-radius: 8px; background: #0b101b;
-      border: 1px solid var(--border); overflow-x: auto; white-space: pre-wrap;
-      font-size: 0.74rem; color: #cbd5e1;
-    }
-    .mode-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
-    @media (max-width: 720px) { .mode-tabs { grid-template-columns: repeat(2, 1fr); } }
+    /* ================= MUSIC LAB & GALLERY ================= */
+    .mode-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+    @media (max-width: 640px) { .mode-tabs { grid-template-columns: repeat(2, 1fr); } }
     .mode-btn {
-      padding: 8px 8px; border-radius: 9px; font-size: 0.8rem; font-weight: 600;
-      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
-      cursor: pointer; text-align: center;
+      padding: 7px 8px; border-radius: 9px; font-size: 0.79rem; font-weight: 600;
+      background: var(--surface-0); color: var(--muted); border: 1px solid var(--border);
     }
     .mode-btn.active { background: var(--purple); color: #fff; border-color: var(--purple); }
     .mode-box {
-      padding: 11px 12px; border-radius: 10px; margin-bottom: 12px;
-      background: rgba(139,92,246,.08); border: 1px solid rgba(139,92,246,.32);
+      padding: 11px 12px; border-radius: 12px; margin-bottom: 10px;
+      background: rgba(124, 58, 237, 0.08); border: 1px solid rgba(124, 58, 237, 0.3);
     }
-    .mode-box-title { font-size: 0.84rem; font-weight: 600; color: #ddd6fe; margin-bottom: 6px; }
+    .mode-box-title { font-size: 0.82rem; font-weight: 600; color: #ddd6fe; margin-bottom: 6px; }
     .warn-tip {
-      margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.8rem;
-      background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: #fde68a;
+      margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 0.79rem;
+      background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
     }
-    .setup-alert {
-      display: none; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
-      background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.45);
-      color: #fde68a; font-size: 0.88rem; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+
+    .style-cats { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0; }
+    .cat-chip {
+      padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+      background: var(--surface-0); color: var(--muted); border: 1px solid var(--border); cursor: pointer;
     }
-    .setup-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 12px; }
-    @media (max-width: 920px) { .setup-grid { grid-template-columns: 1fr; } }
+    .cat-chip.active { background: var(--purple); color: #fff; border-color: var(--purple); }
+    .style-list, .tracks-scroll {
+      flex: 1 1 360px;
+      min-height: 260px;
+      max-height: 540px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+    .style-card {
+      padding: 10px 12px; border-radius: 11px;
+      background: var(--surface-0); border: 1px solid var(--border);
+      transition: border-color 0.15s;
+    }
+    .style-card:hover { border-color: rgba(124, 58, 237, 0.55); }
+    .style-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.4); }
+    .style-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .style-title { font-weight: 600; font-size: 0.88rem; }
+    .style-desc { font-size: 0.78rem; color: var(--muted); margin: 4px 0 7px; }
+    .style-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .style-tag {
+      font-size: 0.7rem; padding: 2px 7px; border-radius: 6px;
+      background: var(--accent-soft); color: #bfdbfe;
+    }
+    .style-tag.purple { background: var(--purple-soft); color: #ddd6fe; }
+    .style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .style-actions button { padding: 5px 10px; font-size: 0.76rem; }
+    .recipe-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
+    .recipe-tag {
+      font-size: 0.71rem; padding: 2px 7px; border-radius: 6px;
+      background: rgba(148, 163, 184, 0.12); color: #cbd5e1;
+    }
+    .recipe-tag.seed { background: rgba(34, 197, 94, 0.14); color: #86efac; font-family: monospace; }
+    .track-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .track-actions button { padding: 5px 9px; font-size: 0.75rem; }
+    details.recipe-details { margin-top: 6px; font-size: 0.77rem; color: var(--muted); }
+    details.recipe-details summary { cursor: pointer; color: #93c5fd; }
+    details.recipe-details pre {
+      margin: 6px 0 0; padding: 8px; border-radius: 8px; background: #080c14;
+      border: 1px solid var(--border); overflow-x: auto; white-space: pre-wrap;
+      font-size: 0.73rem; color: #cbd5e1;
+    }
+
+    /* ================= SETUP & MODELS ================= */
+    .setup-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px; margin-top: 10px;
+    }
     .setup-card {
-      padding: 14px; border-radius: 12px;
-      background: var(--panel-2); border: 1px solid var(--border);
+      padding: 12px; border-radius: 12px;
+      background: var(--surface-0); border: 1px solid var(--border);
       display: flex; flex-direction: column; gap: 6px;
     }
-    .setup-card.ready { border-color: rgba(34,197,94,.35); }
-    .setup-card.missing { border-color: rgba(239,68,68,.45); }
-    .setup-card.stopped, .setup-card.warning { border-color: rgba(245,158,11,.45); }
+    .setup-card.ready { border-color: rgba(34, 197, 94, 0.3); }
+    .setup-card.missing { border-color: rgba(220, 38, 38, 0.4); }
+    .setup-card.stopped, .setup-card.warning { border-color: rgba(245, 158, 11, 0.4); }
     .diag-box {
-      margin-top: 6px; padding: 10px 12px; border-radius: 9px;
-      background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4);
-      font-size: 0.8rem; color: #fecaca;
+      margin-top: 6px; padding: 9px 11px; border-radius: 9px;
+      background: rgba(220, 38, 38, 0.12); border: 1px solid rgba(220, 38, 38, 0.35);
+      font-size: 0.78rem; color: #fecaca;
     }
-    .diag-box ul { margin: 5px 0 6px 18px; padding: 0; }
-    .mic-meter-wrap {
-      height: 8px; border-radius: 999px; background: #0b101b; border: 1px solid var(--border);
-      overflow: hidden; margin: 8px 0 12px;
-    }
-    .mic-meter-bar {
-      height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #3b82f6, #8b5cf6);
-      transition: width .12s linear;
-    }
-    /* Smart Memory Guardian Modal */
+    .diag-box ul { margin: 4px 0 5px 16px; padding: 0; }
+    .model-mgr-grid { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+
+    /* ================= SMART MEMORY GUARDIAN MODAL ================= */
     .modal-backdrop {
-      display: none; position: fixed; inset: 0; z-index: 200;
-      background: rgba(5, 9, 17, 0.78); backdrop-filter: blur(6px);
+      display: none; position: fixed; inset: 0; z-index: 220;
+      background: rgba(4, 8, 16, 0.76); backdrop-filter: blur(6px);
       align-items: center; justify-content: center; padding: 16px;
     }
     .modal-backdrop.open { display: flex; }
     .modal-card {
-      width: 100%; max-width: 660px; max-height: 90vh; overflow-y: auto;
-      background: var(--panel); border: 1px solid rgba(245,158,11,.55);
-      border-radius: 16px; padding: 18px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+      width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto;
+      background: var(--panel); border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: var(--radius-lg); padding: 18px 20px; box-shadow: var(--shadow-float);
     }
     .mem-bar-wrap {
-      height: 10px; border-radius: 999px; background: #0b101b; border: 1px solid var(--border);
+      height: 8px; border-radius: 999px; background: var(--surface-0); border: 1px solid var(--border);
       overflow: hidden; margin: 4px 0 10px;
     }
-    .mem-bar-fill { height: 100%; border-radius: 999px; transition: width .25s; }
+    .mem-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
     .mem-bar-fill.ok { background: linear-gradient(90deg, #22c55e, #3b82f6); }
     .mem-bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #ef4444); }
     .consumer-row {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 7px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
-      margin-bottom: 6px; font-size: 0.83rem;
+      padding: 7px 10px; border-radius: 9px; background: var(--surface-0); border: 1px solid var(--border);
+      margin-bottom: 6px; font-size: 0.82rem;
     }
     .opt-btn {
       width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px;
-      margin-top: 8px; background: var(--panel-2); border: 1px solid var(--border);
+      margin-top: 8px; background: var(--surface-0); border: 1px solid var(--border);
       color: var(--text); cursor: pointer; display: block;
     }
-    .opt-btn:hover { border-color: var(--accent); background: #222f46; }
-    .opt-btn.rec { border-color: rgba(34,197,94,.6); background: rgba(34,197,94,.1); }
-    .opt-btn .opt-title { font-weight: 600; font-size: 0.88rem; }
-    .opt-btn .opt-desc { font-size: 0.78rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
+    .opt-btn:hover { border-color: var(--accent); background: var(--panel-2); filter: none; }
+    .opt-btn.rec { border-color: rgba(34, 197, 94, 0.55); background: rgba(34, 197, 94, 0.08); }
+    .opt-btn .opt-title { font-weight: 600; font-size: 0.86rem; }
+    .opt-btn .opt-desc { font-size: 0.77rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
   </style>
 </head>
 <body>
 <div class="container">
-  <header>
-    <div>
-      <h1>🎙️ AIFriend v2 — Audio Studio</h1>
-      <div class="subtitle">Voice Lab (Silero v5 / Qwen3-TTS) · Music Lab (ACE-Step 1.5) · GigaAM v3 STT · Live HUD</div>
+  <!-- UNIFIED CLEAN TOP APP BAR -->
+  <header class="app-bar">
+    <div class="brand">
+      <div class="brand-logo">🎙️</div>
+      <div>
+        <h1>AIFriend v2</h1>
+        <div class="subtitle">Local Voice · Music · Vision Studio</div>
+      </div>
     </div>
+
+    <nav class="tabs" aria-label="Разделы студии">
+      <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')">🟢 Ассистент</button>
+      <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Голос</button>
+      <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Музыка</button>
+      <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Речь (STT)</button>
+      <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')">🛠️ Настройка</button>
+    </nav>
+
     <div class="status-bar">
-      <span id="gpuPill" class="pill" style="cursor:pointer;" title="Нажми, чтобы открыть Диспетчер VRAM / RAM" onclick="openMemoryMonitor()">GPU: ...</span>
-      <span id="ollamaPill" class="pill">Ollama: ...</span>
-      <span id="aceTopPill" class="pill">ACE-Step: ...</span>
-      <button id="vramBtn" class="secondary" onclick="openMemoryMonitor()">📊 Память VRAM/RAM</button>
+      <span id="gpuPill" class="pill" style="cursor:pointer;" title="Открыть Диспетчер VRAM / RAM" onclick="openMemoryMonitor()">GPU: ...</span>
+      <span id="ollamaPill" class="pill pill-mini">Ollama: ...</span>
+      <span id="aceTopPill" class="pill pill-mini">ACE-Step: ...</span>
+      <button id="vramBtn" class="ghost" onclick="openMemoryMonitor()" title="Диспетчер памяти VRAM/RAM">📊 Память</button>
+      <button id="layoutBtn" class="secondary" onclick="openDrawer('drawerLayout')" title="Настроить сетку, размеры и видимость блоков">📐 Сетка</button>
+      <a class="tab-btn" href="/hud" target="_blank" style="padding:6px 10px;font-size:0.78rem;" title="Открыть компактный Live HUD в отдельном окне">↗ HUD</a>
     </div>
   </header>
 
-  <!-- GLOBAL PERSISTENT STATUS & PROGRESS BAR (VISIBLE ON EVERY TAB) -->
+  <!-- SLIM GLOBAL PERSISTENT STATUS STRIP -->
   <div id="activityBanner" class="activity-banner">
     <div class="act-top">
       <div class="act-main">
         <span id="actDot" class="pulse-dot"></span>
-        <span id="actHeadline">🟢 Система свободна — активных процессов нет</span>
+        <span id="actHeadline">Система свободна</span>
       </div>
-      <div class="small" id="actSub">Все настройки автоматически сохраняются</div>
+      <div class="small" id="actSub">Все настройки сохраняются автоматически</div>
     </div>
     <div id="actProgressWrap" class="act-progress-wrap">
       <div id="actProgressBar" class="act-progress-bar"></div>
@@ -371,41 +750,23 @@
     <div id="actHistory" class="act-history" style="display:none;"></div>
   </div>
 
-  <!-- BEGINNER FIRST-RUN ALERT (SHOWN ONLY IF COMPONENTS ARE MISSING) -->
+  <!-- BEGINNER FIRST-RUN ALERT -->
   <div id="setupAlert" class="setup-alert">
     <span id="setupAlertText">⚠️ Не все компоненты установлены.</span>
-    <button style="padding:6px 12px;font-size:0.82rem;" onclick="switchTab('setup')">🛠️ Открыть Мастер настройки</button>
+    <button style="padding:6px 12px;font-size:0.8rem;" onclick="switchTab('setup')">Открыть Мастер настройки</button>
   </div>
-
-  <nav class="tabs">
-    <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Voice Lab</button>
-    <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Music Lab (ACE-Step 1.5)</button>
-    <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Распознавание (STT)</button>
-    <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')">🟢 Live HUD</button>
-    <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')">🛠️ Мастер настройки</button>
-    <a class="tab-btn" href="/hud" target="_blank" style="margin-left:auto;font-size:0.8rem;padding:7px 12px;">↗ HUD в отдельном окне</a>
-  </nav>
 
   <!-- ==================== TAB 1: VOICE LAB ==================== -->
   <section id="tab-voice" class="tab-panel active">
-    <div class="grid">
-      <div>
-        <div class="card">
-          <h2>🗣️ Синтез речи и клонирование (TTS)</h2>
-
-          <div class="preset-bar">
-            <div class="preset-bar-title">💾 Предустановки голоса (движок, голос, скорость, стиль)</div>
-            <div class="row">
-              <select id="voicePresetSelect" style="flex:1.4;"></select>
-              <button class="secondary" style="flex:0 0 auto;" onclick="applyPreset('voice')">Загрузить</button>
-              <button class="danger" style="flex:0 0 auto;" onclick="deleteSelectedPreset('voice')">✕</button>
-            </div>
-            <div class="row" style="margin-top:6px;">
-              <input id="voicePresetName" placeholder="Название новой предустановки (напр. Диктор баритон)" />
-              <button class="success" style="flex:0 0 auto;" onclick="savePreset('voice')">Сохранить текущее</button>
-            </div>
+    <div class="block-grid" data-tab="voice">
+      <article class="block-card" data-block-id="voice-synth" data-block-title="Синтез речи (TTS)">
+        <div class="card-head">
+          <h2>🗣️ Синтез речи (TTS)</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="openDrawer('drawerVoiceExtras')">💾 Пресеты и движки</button>
           </div>
-
+        </div>
+        <div class="card-body">
           <div class="row">
             <div>
               <label for="ttsEngine">Движок TTS</label>
@@ -424,140 +785,127 @@
                      oninput="document.getElementById('speedVal').textContent = this.value; scheduleSaveState();" />
             </div>
             <div>
-              <label for="instructionsInput">Инструкция стиля (для Qwen3-TTS, опционально)</label>
+              <label for="instructionsInput">Инструкция стиля (Qwen3-TTS)</label>
               <input id="instructionsInput" placeholder="например: спокойный уверенный голос" oninput="scheduleSaveState()" />
             </div>
           </div>
           <div class="chips">
-            <button class="chip" onclick="setStyle('Speak in a calm, confident Russian announcer tone')">🎙️ Диктор</button>
-            <button class="chip" onclick="setStyle('Speak warmly, cheerfully, and naturally like a close friend')">😊 Дружелюбный</button>
-            <button class="chip" onclick="setStyle('Speak in a deep, serious, dramatic voice')">🎬 Серьёзный</button>
-            <button class="chip" onclick="setStyle('Speak softly in a gentle whisper')">🤫 Шёпот</button>
-            <button class="chip" onclick="setStyle('')">✕ Сброс</button>
+            <button class="chip" onclick="setStyle('Speak in a calm, confident Russian announcer tone')">Диктор</button>
+            <button class="chip" onclick="setStyle('Speak warmly, cheerfully, and naturally like a close friend')">Дружелюбный</button>
+            <button class="chip" onclick="setStyle('Speak in a deep, serious, dramatic voice')">Серьёзный</button>
+            <button class="chip" onclick="setStyle('Speak softly in a gentle whisper')">Шёпот</button>
+            <button class="chip" onclick="setStyle('')">Сброс</button>
           </div>
 
           <label for="ttsText">Текст для озвучки</label>
-          <textarea id="ttsText" oninput="scheduleSaveState()">Привет! Это тест нового голосового движка AIFriend версии два. Теперь я могу говорить естественно и клонировать нужный голос локально.</textarea>
-
-          <div class="row" style="margin-top: 12px;">
-            <button id="synthBtn" onclick="synthesize()">▶ Синтезировать</button>
-            <button class="success" onclick="setActiveVoice()">★ Назначить голосом ассистента</button>
-          </div>
+          <textarea id="ttsText" style="flex:1;min-height:110px;" oninput="scheduleSaveState()">Привет! Это тест голосового движка AIFriend v2. Теперь я говорю естественно и умею клонировать голос локально.</textarea>
 
           <div id="ttsStatus"></div>
           <audio id="audioPlayer" controls style="display:none;"></audio>
           <div id="ttsMetrics" class="metrics" style="display:none;"></div>
         </div>
-      </div>
+        <div class="card-footer">
+          <div class="row">
+            <button id="synthBtn" onclick="synthesize()">▶ Синтезировать</button>
+            <button class="secondary" onclick="setActiveVoice()">★ Назначить голосом ассистента</button>
+          </div>
+        </div>
+      </article>
 
-      <div>
-        <div class="card">
-          <h2>🧬 Добавить образец голоса (5–15 сек)</h2>
-          <label for="newVoiceName">Название голоса</label>
-          <input id="newVoiceName" placeholder="Мой голос / Диктор 1" />
-          <label for="newVoiceFile">Аудиофайл (WAV / MP3 / FLAC)</label>
-          <input id="newVoiceFile" type="file" accept=".wav,.mp3,.flac,.ogg,audio/*" />
-          <label for="newVoiceTranscript">Текст из записи (GigaAM расшифрует сам при записи с микрофона)</label>
-          <textarea id="newVoiceTranscript" style="min-height: 60px;" placeholder="Точная расшифровка того, что сказано в образце..."></textarea>
-          <div class="row" style="margin-top: 10px;">
-            <button id="recVoiceBtn" class="secondary" onclick="toggleVoiceSampleRecording()">🎙️ Записать с микрофона (5–15с)</button>
+      <article class="block-card" data-block-id="voice-clone" data-block-title="Клонирование и образцы голоса">
+        <div class="card-head">
+          <h2>🧬 Образцы голоса (5–15 сек)</h2>
+        </div>
+        <div class="card-body">
+          <div class="row">
+            <div>
+              <label for="newVoiceName">Название голоса</label>
+              <input id="newVoiceName" placeholder="Мой голос / Диктор 1" />
+            </div>
+            <div>
+              <label for="newVoiceFile">Аудиофайл (WAV / MP3 / FLAC)</label>
+              <input id="newVoiceFile" type="file" accept=".wav,.mp3,.flac,.ogg,audio/*" />
+            </div>
+          </div>
+          <label for="newVoiceTranscript">Текст из записи (GigaAM расшифрует сам при записи)</label>
+          <textarea id="newVoiceTranscript" style="min-height:62px;" placeholder="Точная расшифровка того, что сказано в образце..."></textarea>
+          <div class="row" style="margin-top:10px;">
+            <button id="recVoiceBtn" class="secondary" onclick="toggleVoiceSampleRecording()">🎙️ Записать с микрофона</button>
             <button onclick="uploadVoice()">Загрузить файл</button>
           </div>
           <div id="uploadStatus"></div>
 
-          <h3 style="margin: 16px 0 6px; font-size: 0.95rem;">Сохранённые образцы</h3>
-          <div id="voicesList" class="small">Загрузка...</div>
+          <div class="preset-bar-title" style="margin-top:16px;">Сохранённые образцы (voices/)</div>
+          <div id="voicesList" class="small" style="flex:1;overflow-y:auto;max-height:240px;">Загрузка...</div>
         </div>
-
-        <div class="card">
-          <h2>⚙️ Статус голосовых движков</h2>
-          <div id="enginesList" class="small">Загрузка...</div>
-        </div>
-      </div>
+      </article>
     </div>
   </section>
 
   <!-- ==================== TAB 2: MUSIC LAB (ACE-STEP 1.5) ==================== -->
   <section id="tab-music" class="tab-panel">
-    <div class="grid">
-      <div>
-        <div class="card">
-          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-            <h2 style="margin:0;">🎵 Генерация музыки с вокалом (ACE-Step 1.5)</h2>
-            <span id="musicEngineBadge" class="badge off">Проверка...</span>
+    <div class="block-grid" data-tab="music">
+      <article class="block-card" data-block-id="music-studio" data-block-title="Генерация музыки (ACE-Step 1.5)">
+        <div class="card-head">
+          <h2>🎵 Студия музыки <span id="musicEngineBadge" class="badge off">Проверка...</span></h2>
+          <div class="card-tools">
+            <button id="startMusicBtn" class="secondary" onclick="startAceStepServer()">⚡ Старт ACE-Step</button>
+            <button class="ghost" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Параметры и пресеты</button>
           </div>
+        </div>
+        <div class="card-body">
+          <div id="musicServerMsg" class="small"></div>
 
-          <div class="preset-bar">
-            <div class="preset-bar-title">💾 Предустановки музыки (язык, стиль, BPM, длительность, шаги)</div>
-            <div class="row">
-              <select id="musicPresetSelect" style="flex:1.4;"></select>
-              <button class="secondary" style="flex:0 0 auto;" onclick="applyPreset('music')">Загрузить</button>
-              <button class="danger" style="flex:0 0 auto;" onclick="deleteSelectedPreset('music')">✕</button>
-            </div>
-            <div class="row" style="margin-top:6px;">
-              <input id="musicPresetName" placeholder="Название предустановки (напр. Русский пост-панк)" />
-              <button class="success" style="flex:0 0 auto;" onclick="savePreset('music')">Сохранить текущее</button>
-            </div>
-          </div>
-
-          <div class="row" style="margin-bottom: 10px;">
-            <button id="startMusicBtn" class="purple" onclick="startAceStepServer()">⚡ Запустить сервер ACE-Step 1.5</button>
-            <button class="secondary" onclick="refreshMusic()">↻ Обновить статус</button>
-          </div>
-          <div id="musicServerMsg" class="small" style="margin-bottom:10px;"></div>
-
-          <!-- FULL ACE-STEP 1.5 MODE SWITCHER -->
           <div class="mode-tabs">
-            <button id="modeBtn-create" class="mode-btn active" onclick="setMusicMode('create')">🎵 Создать с нуля</button>
-            <button id="modeBtn-extend" class="mode-btn" onclick="setMusicMode('extend')">⏩ Продолжить трек</button>
-            <button id="modeBtn-repaint" class="mode-btn" onclick="setMusicMode('repaint')">🎨 Перерисовать участок</button>
-            <button id="modeBtn-cover" class="mode-btn" onclick="setMusicMode('cover')">🎭 Кавер / Ремикс</button>
+            <button id="modeBtn-create" class="mode-btn active" onclick="setMusicMode('create')">Создать</button>
+            <button id="modeBtn-extend" class="mode-btn" onclick="setMusicMode('extend')">Продолжить</button>
+            <button id="modeBtn-repaint" class="mode-btn" onclick="setMusicMode('repaint')">Перерисовать</button>
+            <button id="modeBtn-cover" class="mode-btn" onclick="setMusicMode('cover')">Кавер</button>
           </div>
 
           <!-- SOURCE AUDIO PANEL (for Extend / Repaint / Cover) -->
           <div id="srcAudioPanel" class="mode-box" style="display:none;">
-            <div class="mode-box-title" id="srcPanelTitle">🎚️ Исходный трек для продолжения / редактирования</div>
+            <div class="mode-box-title" id="srcPanelTitle">Исходный трек</div>
             <div class="row">
               <div>
-                <label for="musicSrcTrack">Выбрать трек из галереи</label>
+                <label for="musicSrcTrack">Трек из галереи</label>
                 <select id="musicSrcTrack" onchange="onSrcTrackChanged(); scheduleSaveState();"></select>
               </div>
               <div>
-                <label for="musicSrcFile">Или загрузить аудиофайл с ПК (MP3/WAV/FLAC)</label>
+                <label for="musicSrcFile">Или файл с ПК</label>
                 <input id="musicSrcFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" onchange="onSrcFileChanged()" />
               </div>
             </div>
             <audio id="srcAudioPreview" controls style="display:none;margin-top:8px;"></audio>
 
-            <!-- EXTEND / REPAINT RANGE CONTROLS -->
             <div id="repaintPanel" style="display:none;margin-top:8px;">
               <div class="small" id="repaintModeHint" style="margin-bottom:6px;">
-                Совет: слушай исходник в плеере выше, останови в точке сбоя (например 2:25) и жми «⏱ Старт с плеера» — всё до этой секунды сохранится 1-в-1, а дальше модель плавно допишет/перерисует трек!
+                Останови исходник в нужной секунде и нажми «Старт = позиция плеера» — всё до неё сохранится 1-в-1.
               </div>
               <div class="row">
                 <div>
-                  <label for="musicRepaintStart">От (сек; отриц. = дописать вступление)</label>
+                  <label for="musicRepaintStart">От (сек; &lt;0 = интро)</label>
                   <input id="musicRepaintStart" type="number" step="0.5" value="140" oninput="scheduleSaveState()" />
                 </div>
                 <div>
-                  <label for="musicRepaintEnd">До (сек; > длины трека = продление)</label>
+                  <label for="musicRepaintEnd">До (сек; &gt;длины = продление)</label>
                   <input id="musicRepaintEnd" type="number" step="0.5" value="240" oninput="scheduleSaveState()" />
                 </div>
                 <div>
-                  <label for="musicRepaintMode">Точность сохранения</label>
+                  <label for="musicRepaintMode">Точность</label>
                   <select id="musicRepaintMode" onchange="scheduleSaveState()">
-                    <option value="balanced">Balanced (рекомендуется)</option>
-                    <option value="conservative">Conservative (макс. верность)</option>
-                    <option value="aggressive">Aggressive (больше свободы)</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="conservative">Conservative</option>
+                    <option value="aggressive">Aggressive</option>
                   </select>
                 </div>
               </div>
               <div class="chips" style="margin-top:6px;">
-                <button class="chip" onclick="setRepaintFromPlayer('start')">⏱ Старт = позиция плеера</button>
-                <button class="chip" onclick="setRepaintFromPlayer('end')">⏱ Конец = позиция плеера</button>
-                <button class="chip" onclick="extendQuickDelta(45)">+45с к треку</button>
-                <button class="chip" onclick="extendQuickDelta(90)">+90с к треку</button>
-                <button class="chip" onclick="setRepaintIntro()">⏮ Дописать вступление (-20с..0с)</button>
+                <button class="chip" onclick="setRepaintFromPlayer('start')">⏱ Старт с плеера</button>
+                <button class="chip" onclick="setRepaintFromPlayer('end')">⏱ Конец с плеера</button>
+                <button class="chip" onclick="extendQuickDelta(45)">+45с</button>
+                <button class="chip" onclick="extendQuickDelta(90)">+90с</button>
+                <button class="chip" onclick="setRepaintIntro()">⏮ Интро (-20..0с)</button>
               </div>
               <div class="row">
                 <div>
@@ -566,24 +914,20 @@
                          oninput="document.getElementById('repaintStrVal').textContent=this.value; scheduleSaveState();" />
                 </div>
                 <div>
-                  <label for="musicRepaintCrossfade">Склейка границ (сек): <span id="repaintXfVal">0.25</span></label>
+                  <label for="musicRepaintCrossfade">Склейка (сек): <span id="repaintXfVal">0.25</span></label>
                   <input id="musicRepaintCrossfade" type="range" min="0" max="2" step="0.05" value="0.25"
                          oninput="document.getElementById('repaintXfVal').textContent=this.value; scheduleSaveState();" />
                 </div>
               </div>
             </div>
 
-            <!-- COVER / REMIX CONTROLS -->
             <div id="coverPanel" style="display:none;margin-top:8px;">
-              <div class="small" style="margin-bottom:6px;">
-                Превращает исходный трек в другой жанр или аранжировку (выбери новый стиль в Библиотеке справа!).
-              </div>
               <div class="row">
                 <div>
                   <label for="musicCoverType">Режим кавера</label>
                   <select id="musicCoverType" onchange="scheduleSaveState()">
                     <option value="cover">Cover (гибкая смена стиля)</option>
-                    <option value="cover-nofsq">Cover No-FSQ (макс. точность мелодии)</option>
+                    <option value="cover-nofsq">Cover No-FSQ (точность мелодии)</option>
                   </select>
                 </div>
                 <div>
@@ -600,57 +944,47 @@
             </div>
           </div>
 
-          <!-- OPTIONAL STYLE REFERENCE AUDIO (for Create mode) -->
-          <div id="refAudioPanel" class="preset-bar" style="margin-bottom:10px;">
-            <div class="preset-bar-title">🎧 Аудио-референс тембра/стиля (опционально — для переноса звучания)</div>
-            <div class="row">
-              <select id="musicRefTrack" onchange="scheduleSaveState()"></select>
-              <input id="musicRefFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" />
-            </div>
-          </div>
-
           <div class="row">
-            <div style="flex:2;">
-              <label for="musicIdea">✨ Идея песни в 1 строчку (для авто-сочинения текста через Ollama)</label>
-              <input id="musicIdea" placeholder="например: ночная поездка по дождливому киберпанк-городу" oninput="scheduleSaveState()" />
+            <div style="flex:1.8;">
+              <label for="musicIdea">Идея песни (для ИИ-поэта Ollama)</label>
+              <input id="musicIdea" placeholder="напр.: ночная поездка под дождём" oninput="scheduleSaveState()" />
             </div>
-            <div style="flex:1;min-width:170px;">
-              <label for="lyricsLang">🌐 Язык текста песни</label>
+            <div style="flex:1;min-width:140px;">
+              <label for="lyricsLang">Язык текста</label>
               <select id="lyricsLang" onchange="scheduleSaveState()">
-                <option value="auto">Авто (по языку идеи)</option>
+                <option value="auto">Авто (по идее)</option>
                 <option value="ru">Русский (ru)</option>
                 <option value="en">English (en)</option>
-                <option value="ja">日本語 / Японский (ja)</option>
-                <option value="de">Deutsch / Немецкий (de)</option>
-                <option value="es">Español / Испанский (es)</option>
-                <option value="fr">Français / Французский (fr)</option>
-                <option value="zh">中文 / Китайский (zh)</option>
-                <option value="ko">한국어 / Корейский (ko)</option>
-                <option value="it">Italiano / Итальянский (it)</option>
+                <option value="ja">日本語 (ja)</option>
+                <option value="de">Deutsch (de)</option>
+                <option value="es">Español (es)</option>
+                <option value="fr">Français (fr)</option>
+                <option value="zh">中文 (zh)</option>
+                <option value="ko">한국어 (ko)</option>
+                <option value="it">Italiano (it)</option>
               </select>
             </div>
-            <div style="flex:0 0 auto;display:flex;align-items:flex-end;">
-              <button id="lyricsBtn" class="secondary" onclick="generateLyricsAI()">✨ Сочинить текст (Ollama)</button>
+            <div style="flex:0 0 auto;align-self:flex-end;">
+              <button id="lyricsBtn" class="secondary" onclick="generateLyricsAI()">✨ Сочинить</button>
             </div>
           </div>
 
           <div class="row">
             <div>
-              <label for="musicTitle">Название трека (опционально)</label>
+              <label for="musicTitle">Название трека</label>
               <input id="musicTitle" placeholder="Ночной неон" oninput="scheduleSaveState()" />
             </div>
             <div>
-              <label for="musicLang">Язык вокала (опционально)</label>
+              <label for="musicLang">Язык вокала</label>
               <select id="musicLang" onchange="scheduleSaveState()"></select>
             </div>
           </div>
 
-          <label for="musicPrompt">Стиль, жанр, инструменты, тип вокала</label>
+          <label for="musicPrompt">Стиль, жанр, инструменты, вокал</label>
           <input id="musicPrompt" value="atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood" oninput="scheduleSaveState()" />
-          <div class="small" style="margin-top:6px;">💡 Выбирай готовые стили или смешивай их в <strong>Библиотеке стилей</strong> справа — BPM, шаги, длительность и язык подставятся автоматически!</div>
 
-          <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — на 3–4 мин, или пусто для инструментала)</label>
-          <textarea id="musicLyrics" style="min-height: 220px;" oninput="scheduleSaveState()">[intro]
+          <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — или пусто для инструментала)</label>
+          <textarea id="musicLyrics" style="flex:1;min-height:170px;" oninput="scheduleSaveState()">[intro]
 
 [verse]
 Огни витрин в стекле машин,
@@ -662,55 +996,11 @@
 И мы с тобой на полпути
 Среди бегущих фонарей.
 
-[verse]
-Остывший кофе на торпеде,
-Вдалеке мигает мост,
-Мы снова ищем в этом ветре
-Ответ на старый свой вопрос.
-Пусть стрелки крутятся назад,
-Пусть ночь стирает имена,
-Пока горит вдали закат —
-Дорога наша не одна.
-
 [chorus]
 Летим сквозь ночь, сквозь синий свет,
 Где завтра ждёт другой рассвет!
 И ритм в груди сильнее бьёт,
 Дорога нас с тобой зовёт.
-Пусть дождь смывает прошлый страх,
-Весь этот город на руках,
-Мы держим курс на горизонт,
-Где небо вспыхнет, как неон!
-
-[verse]
-Мелькают тени перекрёстков,
-Асфальт блестит, как чёрный шёлк,
-И в каждом звуке тихой струнки
-Живёт забытый добрый толк.
-Ты улыбнёшься в полумраке,
-Поправишь шарф, прибавишь звук,
-И растворится вся усталость
-В тепле твоих спокойных рук.
-
-[chorus]
-Летим сквозь ночь, сквозь синий свет,
-Где завтра ждёт другой рассвет!
-И ритм в груди сильнее бьёт,
-Дорога нас с тобой зовёт.
-
-[bridge]
-А если вдруг погаснут фары
-И станет тихо до утра,
-Мы вспомним этот тёплый ветер
-И свет ночного серебра.
-
-[guitar solo]
-
-[chorus]
-Летим сквозь ночь, сквозь синий свет,
-Где завтра ждёт другой рассвет!
-И ритм в груди сильнее бьёт,
-Дорога нас с тобой зовёт!
 
 [outro]</textarea>
 
@@ -721,433 +1011,594 @@
                      oninput="updateMusicDurLabel(this.value); scheduleSaveState();" />
             </div>
             <div>
-              <label for="musicBpm">BPM (30–300, опционально)</label>
+              <label for="musicBpm">BPM</label>
               <input id="musicBpm" type="number" min="30" max="300" placeholder="авто" oninput="scheduleSaveState()" />
             </div>
             <div>
-              <label for="musicSteps">Шаги диффузии (8 = быстро)</label>
+              <label for="musicSteps">Шаги</label>
               <input id="musicSteps" type="number" min="4" max="64" value="8" oninput="scheduleSaveState()" />
             </div>
           </div>
 
-          <div class="row">
-            <div style="flex:1.4;">
-              <label for="musicSeed">🌱 Seed (для точного повтора трека; пусто = новый авто-seed)</label>
-              <div style="display:flex;gap:6px;">
-                <input id="musicSeed" type="number" min="0" max="2147483647" placeholder="авто (сохранится в треке)" oninput="scheduleSaveState()" />
-                <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Сгенерировать случайный seed" onclick="randomizeMusicSeed()">🎲</button>
-                <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Сбросить на авто" onclick="clearMusicSeed()">✕</button>
-              </div>
-            </div>
-            <div>
-              <label for="musicKeyScale">🎼 Тональность</label>
-              <select id="musicKeyScale" onchange="scheduleSaveState()">
-                <option value="">Авто</option>
-                <option value="A minor">A minor (Ля минор)</option>
-                <option value="C major">C major (До мажор)</option>
-                <option value="D minor">D minor (Ре минор)</option>
-                <option value="E minor">E minor (Ми минор)</option>
-                <option value="C minor">C minor (До минор)</option>
-                <option value="F minor">F minor (Фа минор)</option>
-                <option value="G minor">G minor (Соль минор)</option>
-                <option value="B minor">B minor (Си минор)</option>
-                <option value="F# minor">F# minor (Фа♯ минор)</option>
-                <option value="G major">G major (Соль мажор)</option>
-                <option value="D major">D major (Ре мажор)</option>
-                <option value="F major">F major (Фа мажор)</option>
-                <option value="A major">A major (Ля мажор)</option>
-                <option value="E major">E major (Ми мажор)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="musicTimeSig">Размер (такт)</label>
-              <select id="musicTimeSig" onchange="scheduleSaveState()">
-                <option value="">Авто</option>
-                <option value="4">4/4 (стандарт)</option>
-                <option value="3">3/4 (вальс)</option>
-                <option value="6">6/8 (блюз/баллада)</option>
-              </select>
-            </div>
-            <div>
-              <label for="musicInferMethod">Метод диффузии</label>
-              <select id="musicInferMethod" onchange="scheduleSaveState()">
-                <option value="ode">ODE (точный повтор по seed)</option>
-                <option value="sde">SDE (больше вариативности)</option>
-              </select>
-            </div>
-            <div>
-              <label for="musicShift">Shift (1.0–5.0)</label>
-              <input id="musicShift" type="number" min="1.0" max="5.0" step="0.5" value="3.0" oninput="scheduleSaveState()" />
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="musicFormat">Формат аудио</label>
-              <select id="musicFormat" onchange="scheduleSaveState()">
-                <option value="mp3">MP3 (компактный)</option>
-                <option value="wav">WAV (без потерь)</option>
-                <option value="flac">FLAC (без потерь)</option>
-              </select>
-            </div>
-            <div>
-              <label for="musicBatchSize">Вариантов за раз</label>
-              <select id="musicBatchSize" onchange="scheduleSaveState()">
-                <option value="1">1 трек (быстрее)</option>
-                <option value="2">2 варианта (выбрать лучший)</option>
-              </select>
-            </div>
-            <div>
-              <label for="musicGuidance">Guidance (CFG)</label>
-              <input id="musicGuidance" type="number" min="1.0" max="15.0" step="0.5" value="7.0" oninput="scheduleSaveState()" />
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="musicLmTemp">LM Temperature (креативность)</label>
-              <input id="musicLmTemp" type="number" min="0.1" max="2.0" step="0.05" value="0.85" oninput="scheduleSaveState()" />
-            </div>
-            <div>
-              <label for="musicLmCfg">LM CFG Scale</label>
-              <input id="musicLmCfg" type="number" min="1.0" max="5.0" step="0.2" value="2.0" oninput="scheduleSaveState()" />
-            </div>
-          </div>
-
-          <label class="check-row">
-            <input id="musicThinking" type="checkbox" checked onchange="updateLongTrackHint(); scheduleSaveState();" />
-            <span>🧠 Включить 5Hz LM-планировщик (Thinking — держит единый стиль и вокал на все 3–4 минуты, ваш промпт не переписывается!)</span>
-          </label>
-          <label class="check-row">
-            <input id="musicUseCotCaption" type="checkbox" onchange="scheduleSaveState()" />
-            <span>Разрешить 5Hz LM дополнять/переписывать описание стиля (CoT Caption)</span>
-          </label>
           <div id="longTrackHint" class="warn-tip" style="display:none;">
-            ⚠️ Для песен длиннее 2:30 без <strong>5Hz LM (Thinking)</strong> модель может сбиться со стиля или уйти в тишину после ~2:30. Включи <strong>🧠 Thinking</strong> выше или собери длинный трек частями через вкладку <strong>⏩ Продолжить трек</strong>!
-          </div>
-
-          <div class="row" style="margin-top: 14px;">
-            <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
-            <button class="secondary" style="flex:0 0 auto;" onclick="importRecipePrompt()">📥 Вставить рецепт (JSON)</button>
+            ⚠️ Для песен длиннее 2:30 включи <strong>5Hz LM (Thinking)</strong> в «🎛️ Параметры» или используй режим <strong>Продолжить</strong>.
           </div>
           <div id="musicGenStatus"></div>
           <audio id="musicPlayer" controls style="display:none;"></audio>
         </div>
-      </div>
+        <div class="card-footer">
+          <div class="row">
+            <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
+            <button class="secondary" style="flex:0 0 auto;" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Seed и параметры</button>
+          </div>
+        </div>
+      </article>
 
-      <div>
-        <div class="card">
-          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-            <h2 style="margin:0;">📚 Библиотека стилей <span id="styleCountBadge" class="badge">...</span></h2>
-            <button class="secondary" style="padding:5px 10px;font-size:0.78rem;" onclick="mixRandomStyles()">🎲 Случайный микс</button>
+      <article class="block-card" data-block-id="music-styles" data-block-title="Библиотека стилей">
+        <div class="card-head">
+          <h2>📚 Библиотека стилей <span id="styleCountBadge" class="badge">...</span></h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="mixRandomStyles()">🎲 Случайный микс</button>
           </div>
-          <div class="small" style="margin-bottom:8px;">
-            Готовые промпты и оптимальные настройки под ACE-Step 1.5 Turbo. Жми <strong>«Применить»</strong> или <strong>«➕ Смешать»</strong> для комбинации жанров.
-          </div>
-          <input id="styleSearch" placeholder="🔍 Поиск: синтвейв, пост-панк, саксофон, метал, оркестр, фонк..." oninput="renderStyleLibrary()" />
+        </div>
+        <div class="card-body">
+          <input id="styleSearch" placeholder="Поиск: синтвейв, пост-панк, саксофон, метал, оркестр..." oninput="renderStyleLibrary()" />
           <div id="styleCategories" class="style-cats"></div>
           <div id="styleLibraryList" class="style-list">Загрузка стилей...</div>
         </div>
+      </article>
 
-        <div class="card">
-          <h2>📀 Галерея треков (data/music/)</h2>
-          <div id="tracksList" class="small">Пока нет сгенерированных треков.</div>
+      <article class="block-card" data-block-id="music-gallery" data-block-title="Галерея треков">
+        <div class="card-head">
+          <h2>📀 Галерея треков</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="refreshMusic()">↻ Обновить</button>
+          </div>
         </div>
-      </div>
+        <div class="card-body">
+          <div id="tracksList" class="tracks-scroll small">Пока нет сгенерированных треков.</div>
+        </div>
+      </article>
     </div>
   </section>
 
   <!-- ==================== TAB 3: STT LAB ==================== -->
   <section id="tab-stt" class="tab-panel">
-    <div class="card" style="max-width: 780px;">
-      <h2>🎧 Тест распознавания речи (STT — GigaAM v3 / Faster-Whisper)</h2>
-      <div class="row">
-        <div>
-          <label for="sttEngine">Движок STT</label>
-          <select id="sttEngine" onchange="scheduleSaveState()"></select>
+    <div class="block-grid" data-tab="stt">
+      <article class="block-card" data-block-id="stt-main" data-block-title="Распознавание речи (STT)">
+        <div class="card-head">
+          <h2>🎧 Распознавание речи (STT)</h2>
         </div>
-        <div>
-          <label for="sttFile">Загрузить аудиофайл (WAV/FLAC/OGG)</label>
-          <input id="sttFile" type="file" accept="audio/*" />
+        <div class="card-body">
+          <div class="row">
+            <div>
+              <label for="sttEngine">Движок STT</label>
+              <select id="sttEngine" onchange="scheduleSaveState()"></select>
+            </div>
+            <div>
+              <label for="sttFile">Аудиофайл (WAV / FLAC / OGG)</label>
+              <input id="sttFile" type="file" accept="audio/*" />
+            </div>
+          </div>
+          <div id="sttStatus"></div>
+          <div id="sttResult" class="metrics" style="display:none;flex:1;"></div>
         </div>
-      </div>
-      <div class="row" style="margin-top: 12px;">
-        <button id="recBtn" onclick="toggleMicRecording()">● Записать с микрофона</button>
-        <button class="secondary" onclick="transcribeUploadedFile()">Распознать файл</button>
-      </div>
-      <div id="sttStatus"></div>
-      <div id="sttResult" class="metrics" style="display:none;"></div>
+        <div class="card-footer">
+          <div class="row">
+            <button id="recBtn" onclick="toggleMicRecording()">● Записать с микрофона</button>
+            <button class="secondary" onclick="transcribeUploadedFile()">Распознать файл</button>
+          </div>
+        </div>
+      </article>
     </div>
   </section>
 
-  <!-- ==================== TAB 4: INLINE LIVE HUD & ASSISTANT ==================== -->
+  <!-- ==================== TAB 4: LIVE ASSISTANT & HUD ==================== -->
   <section id="tab-hud" class="tab-panel">
-    <div class="grid">
-      <div>
-        <div class="card">
-          <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
-            <h2 style="margin:0;">🟢 Живой ассистент (Чат + Голос)</h2>
+    <div class="block-grid" data-tab="hud">
+      <article class="block-card" data-block-id="hud-chat" data-block-title="Живой диалог (Чат + Голос)">
+        <div class="card-head">
+          <h2>🟢 Живой ассистент</h2>
+          <div class="card-tools">
             <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
+            <button class="secondary" onclick="openDrawer('drawerMicSettings')" title="Открыть настройки микрофона, устройств и речи">⚙️ Микрофон</button>
+            <button class="secondary" onclick="openDrawer('drawerPersonaSettings')" title="Открыть выбор роли, голоса и модели ИИ">🎭 Роль и голос</button>
           </div>
+        </div>
+        <div class="card-body">
+          <!-- Compact Voice & Vision Action Bar -->
+          <div class="hud-toolbar">
+            <button id="hudStartVoiceBtn" class="success" style="padding:7px 12px;" onclick="startLiveVoice()">🎙️ Слушать</button>
+            <button id="hudStopVoiceBtn" class="danger" style="padding:7px 12px;" onclick="stopLiveVoice()" disabled>⏹ Стоп</button>
+            <button class="ghost" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋ Прервать</button>
+            <button id="hudVisionBtn" class="secondary" style="padding:7px 12px;" onclick="lookAtScreen()" title="Сделать скриншот и спросить ассистента">👁️ Экран</button>
+            <button class="ghost" style="margin-left:auto;" onclick="clearHudChat()" title="Очистить историю диалога">🧹 Очистить</button>
+          </div>
+
           <div class="mic-meter-wrap" title="Уровень микрофона в реальном времени">
             <div id="hudMicMeter" class="mic-meter-bar"></div>
           </div>
 
-          <div id="hudFeed" class="hud-feed" style="height: 360px;">
-            <div class="hud-msg assistant">Привет! Я AIFriend v2. Можешь написать мне ниже, нажать «👁️ Экран» или «🎙️ Сказать фразу», либо попросить что-нибудь сделать на компьютере.</div>
+          <div id="hudFeed" class="hud-feed">
+            <div class="hud-msg assistant">Привет! Напиши вопрос, нажми «🎙️ Слушать» для живого диалога или «👁️ Экран», чтобы я посмотрел на твой экран.</div>
           </div>
 
           <div id="hudPendingBox" class="pending-box"></div>
-
-          <div class="row" style="margin-top: 10px;">
+          <audio id="hudReplyAudio" controls style="display:none;"></audio>
+        </div>
+        <div class="card-footer">
+          <div class="row">
             <input id="hudChatInput" placeholder="Напиши вопрос или команду ПК (Enter — отправить)..."
                    onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendHudChat(); }" />
             <button id="hudSendBtn" style="flex:0 0 auto;" onclick="sendHudChat()">➤ Отправить</button>
-            <button id="hudVisionBtn" class="secondary" style="flex:0 0 auto;" onclick="lookAtScreen()" title="Сделать скриншот и спросить ассистента">👁️ Экран</button>
-            <button id="hudOneShotMicBtn" class="purple" style="flex:0 0 auto;" onclick="toggleHudOneShotMic()">🎙️ Сказать фразу</button>
+            <button id="hudOneShotMicBtn" class="purple" style="flex:0 0 auto;" onclick="toggleHudOneShotMic()">🎙️ Фраза</button>
           </div>
-          <div class="row" style="margin-top: 8px; justify-content: space-between;">
+          <div class="row" style="margin-top:6px;justify-content:space-between;">
             <div id="hudChatStatus" class="small">Готов к диалогу</div>
-            <button class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.8rem;" onclick="clearHudChat()">🧹 Очистить диалог</button>
+            <div id="hudVoiceMsg" class="small"></div>
           </div>
-          <audio id="hudReplyAudio" controls style="display:none;margin-top:8px;"></audio>
         </div>
+      </article>
 
-        <div class="card">
-          <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <h2 style="margin:0;">👁️ Зрение и 🖥️ Управление ПК (MCP)</h2>
+      <article class="block-card" data-block-id="hud-pc" data-block-title="Зрение и управление ПК (MCP)">
+        <div class="card-head">
+          <h2>🖥️ Зрение и управление ПК</h2>
+          <div class="card-tools">
             <span id="hudVisionPill" class="badge">Проверка Vision...</span>
           </div>
-          <div class="small" style="margin-bottom:8px;">
-            Ассистент видит экран по кнопке <strong>«👁️ Экран»</strong> или фразе <em>«Посмотри на экран»</em>, и умеет управлять ПК с безопасным подтверждением в HUD или голосом («Да» / «Отмена»).
+        </div>
+        <div class="card-body">
+          <div class="small" style="margin-bottom:10px;">
+            Скажи «Посмотри на экран» или попроси запустить программу, открыть сайт, изменить громкость или проверить ресурсы ПК. Подтвердить действие можно кнопкой или голосом («Да, разрешить» / «Отмена»).
           </div>
-          <div class="row">
-            <label class="check-row" style="margin-top:0;">
+
+          <div class="preset-bar">
+            <div class="preset-bar-title">Разрешения и безопасность</div>
+            <label class="check-row" style="margin-top:4px;">
               <input id="hudPcEnabled" type="checkbox" checked onchange="saveLiveSettings()" />
-              <span>🖥️ Управление ПК в диалоге</span>
+              <span>Управление ПК в диалоге</span>
             </label>
-            <label class="check-row" style="margin-top:0;">
+            <label class="check-row">
               <input id="hudPcConfirm" type="checkbox" checked onchange="saveLiveSettings()" />
-              <span>🛡️ Подтверждать действия на ПК</span>
+              <span>Подтверждать действия на ПК (безопасный режим)</span>
             </label>
           </div>
-          <div class="chips" style="margin-top:10px;">
+
+          <div class="preset-bar-title" style="margin-top:4px;">Быстрые действия</div>
+          <div class="chips" style="margin-top:0;">
             <button class="chip" onclick="lookAtScreen('Опиши кратко, что сейчас на моём экране.')">👁️ Что на экране?</button>
             <button class="chip" onclick="quickPcTool('pc_system_info', {})">📊 Состояние ПК</button>
             <button class="chip" onclick="quickPcTool('pc_list_windows', {})">🪟 Открытые окна</button>
             <button class="chip" onclick="quickPcTool('pc_clipboard_read', {})">📋 Буфер обмена</button>
-            <button class="chip" onclick="quickPcTool('pc_launch_app', {app_name:'калькулятор'})">🧮 Тест подтверждения (Калькулятор)</button>
+            <button class="chip" onclick="quickPcTool('pc_launch_app', {app_name:'калькулятор'})">🧮 Тест (Калькулятор)</button>
           </div>
-          <div id="hudMcpSummary" class="small" style="margin-top:10px;">MCP-серверы: загрузка...</div>
-          <div id="hudPcQuickOut" class="metrics" style="display:none;"></div>
+
+          <div id="hudPcQuickOut" class="metrics" style="display:none;flex:1;overflow-y:auto;"></div>
         </div>
-      </div>
-
-      <div>
-        <div class="card">
-          <h2>🎭 Роль, голос и характер ассистента</h2>
-          <div class="small" style="margin-bottom:8px;">
-            Все изменения применяются мгновенно — даже во время запущенного микрофона!
-          </div>
-
-          <label for="hudPersonaSelect">Роль (персона) ассистента</label>
-          <select id="hudPersonaSelect" onchange="onHudPersonaChanged()"></select>
-          <div id="hudPersonaDesc" class="small" style="margin-top:4px;color:#93c5fd;"></div>
-
-          <div class="row">
-            <div>
-              <label for="hudTtsEngine">Движок голоса (TTS)</label>
-              <select id="hudTtsEngine" onchange="populateHudVoices(); saveLiveSettings();"></select>
-            </div>
-            <div>
-              <label for="hudVoiceSelect">Голос ассистента (👨/👩/🧬)</label>
-              <select id="hudVoiceSelect" onchange="saveLiveSettings()"></select>
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="hudGender">Пол (род в речи ассистента)</label>
-              <select id="hudGender" onchange="saveLiveSettings()">
-                <option value="auto">Авто (по выбранному голосу)</option>
-                <option value="male">👨 Мужской (я понял / готов)</option>
-                <option value="female">👩 Женский (я поняла / готова)</option>
-              </select>
-            </div>
-            <div>
-              <label for="hudSpeechSpeed">Скорость речи: <span id="hudSpeedVal">1.0</span>x</label>
-              <input id="hudSpeechSpeed" type="range" min="0.7" max="1.4" step="0.05" value="1.0"
-                     oninput="document.getElementById('hudSpeedVal').textContent=this.value;"
-                     onchange="saveLiveSettings()" />
-            </div>
-          </div>
-
-          <div class="row" style="margin-top:8px;">
-            <button class="secondary" style="flex:0 0 auto;padding:6px 12px;font-size:0.8rem;" onclick="previewHudVoice()">🔊 Проверить голос</button>
-            <input id="hudVoiceStyle" placeholder="Стиль голоса (для Qwen3-TTS, опционально)" onchange="saveLiveSettings()" />
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="hudOllamaModel">🧠 Модель ИИ (Ollama)</label>
-              <select id="hudOllamaModel" onchange="saveLiveSettings()"></select>
-            </div>
-            <div>
-              <label for="hudVerbosity">Длина ответов</label>
-              <select id="hudVerbosity" onchange="saveLiveSettings()">
-                <option value="short">Короткие (1–2 фразы, для голоса)</option>
-                <option value="medium">Средние (2–4 предложения)</option>
-                <option value="detailed">Подробные (развёрнуто)</option>
-              </select>
-            </div>
-            <div>
-              <label for="hudTemp">Креативность: <span id="hudTempVal">0.7</span></label>
-              <input id="hudTemp" type="range" min="0.1" max="1.2" step="0.05" value="0.7"
-                     oninput="document.getElementById('hudTempVal').textContent=this.value;"
-                     onchange="saveLiveSettings()" />
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="hudUserName">Как к тебе обращаться</label>
-              <input id="hudUserName" placeholder="например: Алексей" onchange="saveLiveSettings()" />
-            </div>
-            <div>
-              <label for="hudCustomInstr">Доп. инструкции (свои правила)</label>
-              <input id="hudCustomInstr" placeholder="например: отвечай с примерами из игр" onchange="saveLiveSettings()" />
-            </div>
-          </div>
-          <div id="hudSettingsSavedMsg" class="small" style="margin-top:6px;"></div>
+        <div class="card-footer">
+          <div id="hudMcpSummary" class="small">MCP-серверы: загрузка...</div>
         </div>
-
-        <div class="card">
-          <h2>🎙️ Пульт живого микрофона (Full-Duplex)</h2>
-          <div class="row" style="margin-bottom: 10px;">
-            <button id="hudStartVoiceBtn" class="success" onclick="startLiveVoice()">🎙️ Запустить микрофон</button>
-            <button id="hudStopVoiceBtn" class="danger" onclick="stopLiveVoice()" disabled>⏹ Остановить</button>
-            <button class="secondary" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋ Прервать</button>
-          </div>
-
-          <label for="hudMicSelect">Микрофон (вход)</label>
-          <select id="hudMicSelect"></select>
-
-          <label for="hudSpkSelect">Динамики / Наушники (выход ПК)</label>
-          <select id="hudSpkSelect"></select>
-
-          <div class="row">
-            <div>
-              <label for="hudWebMode">🌐 Веб-поиск (DuckDuckGo)</label>
-              <select id="hudWebMode" onchange="saveLiveSettings(); scheduleSaveState();">
-                <option value="auto">Авто (по смыслу вопроса)</option>
-                <option value="always">Всегда искать в вебе</option>
-                <option value="off">Выкл (только локальная LLM)</option>
-              </select>
-            </div>
-            <div>
-              <label for="hudSpeakTarget">🔊 Озвучка ответов чата</label>
-              <select id="hudSpeakTarget" onchange="saveLiveSettings(); scheduleSaveState();">
-                <option value="browser">В браузере (плеер)</option>
-                <option value="server">Потоково на колонках ПК</option>
-                <option value="none">Без озвучки (только текст)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="row">
-            <div style="flex:1.5;">
-              <label for="hudWakeWordsInput">Ключевые слова (через запятую)</label>
-              <input id="hudWakeWordsInput" placeholder="джарвис, друг, ассистент" onchange="saveLiveSettings()" />
-            </div>
-            <div>
-              <label for="hudFollowupSec">Окно диалога (сек)</label>
-              <input id="hudFollowupSec" type="number" min="3" max="60" value="15" onchange="saveLiveSettings()" />
-            </div>
-          </div>
-
-          <div class="row">
-            <div style="flex:1.5;">
-              <label for="hudThinkingCue">🎧 Звук при раздумье / ожидании</label>
-              <select id="hudThinkingCue" onchange="saveLiveSettings()">
-                <option value="none">🔇 Тишина (по умолчанию)</option>
-                <option value="chime">✨ Мягкий сигнал (Джарвис)</option>
-                <option value="filler">🗣️ Живая фраза («Секундочку...» / «Сейчас проверю...»)</option>
-              </select>
-            </div>
-            <div style="flex:0 0 auto;display:flex;align-items:flex-end;">
-              <button class="secondary" style="padding:9px 10px;font-size:0.8rem;" onclick="previewThinkingChime()" title="Послушать мягкий сигнал">▶ Сигнал</button>
-            </div>
-          </div>
-
-          <label class="check-row">
-            <input id="hudPrefetch" type="checkbox" checked onchange="saveLiveSettings()" />
-            <span>⚡ Конвейер речи (Pre-fetch — синтез следующей фразы в фоне, убирает паузы)</span>
-          </label>
-
-          <label class="check-row">
-            <input id="hudWakeWord" type="checkbox" onchange="saveLiveSettings(); scheduleSaveState();" />
-            <span id="hudWakeWordsLabel">Ждать ключевое слово перед ответом (Джарвис / Друг / Ассистент)</span>
-          </label>
-          <div id="hudVoiceMsg" class="small" style="margin-top:8px;"></div>
-        </div>
-      </div>
+      </article>
     </div>
   </section>
 
-  <!-- ==================== TAB 5: SETUP & DIAGNOSTICS CENTER ==================== -->
+  <!-- ==================== TAB 5: SETUP & MODELS ==================== -->
   <section id="tab-setup" class="tab-panel">
-    <div class="card">
-      <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
-        <div>
-          <h2 style="margin:0;">🛠️ Мастер настройки и диагностики AIFriend v2</h2>
-          <div id="setupOverviewText" class="small" style="margin-top:4px;">Проверяю систему, библиотеки и модели...</div>
+    <div class="block-grid" data-tab="setup">
+      <article class="block-card" data-block-id="setup-diag" data-block-title="Диагностика и установка компонентов">
+        <div class="card-head">
+          <h2>🛠️ Диагностика компонентов</h2>
+          <div class="card-tools">
+            <button id="installReqBtn" class="success" style="padding:6px 10px;font-size:0.78rem;" onclick="installAllMissing(false)">⚡ Базовое</button>
+            <button id="installAllBtn" class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="installAllMissing(true)">🚀 Всё</button>
+            <button class="ghost" onclick="refreshSetup()">↻</button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="installReqBtn" class="success" onclick="installAllMissing(false)">⚡ Установить базовое</button>
-          <button id="installAllBtn" class="purple" onclick="installAllMissing(true)">🚀 Установить всё недостающее</button>
-          <button class="secondary" onclick="refreshSetup()">↻ Перепроверить</button>
+        <div class="card-body">
+          <div id="setupOverviewText" class="small">Проверяю систему...</div>
+          <div id="setupActionMsg" class="small"></div>
+          <div id="setupCards" class="setup-grid" style="flex:1;overflow-y:auto;max-height:600px;padding-right:4px;">Загрузка диагностики...</div>
         </div>
-      </div>
-      <div id="setupActionMsg" class="small"></div>
-      <div id="setupCards" class="setup-grid">Загрузка диагностики...</div>
-    </div>
+      </article>
 
-    <div class="card">
-      <div class="row" style="justify-content: space-between; align-items: center;">
-        <div>
-          <h2 style="margin:0;">📦 Управление и обновление моделей (LLM + Музыка)</h2>
-          <div class="small" style="margin-top:4px;">
-            Скачивай новые модели Ollama, переключай музыкальные модели ACE-Step 1.5 (Turbo / SFT / Base) или обновляй движок в 1 клик.
+      <article class="block-card" data-block-id="setup-models" data-block-title="Управление и обновление моделей">
+        <div class="card-head">
+          <h2>📦 Модели и обновления</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="refreshModelCatalog()">↻ Обновить</button>
           </div>
         </div>
-        <button class="secondary" style="flex:0 0 auto;" onclick="refreshModelCatalog()">↻ Обновить каталог</button>
-      </div>
-      <div id="modelMgrMsg" class="small" style="margin-top:8px;"></div>
-      <div class="model-mgr-grid">
-        <div class="preset-bar" style="margin:0;">
-          <div class="preset-bar-title">🧠 Языковые и Vision-модели (Ollama)</div>
-          <div id="ollamaInstalledList" class="small" style="margin-bottom:8px;">Загрузка...</div>
-          <div class="row" style="margin-bottom:8px;">
-            <input id="customOllamaPullInput" placeholder="Имя модели из ollama.com, напр.: qwen2.5:7b" />
-            <button style="flex:0 0 auto;" onclick="pullCustomOllamaModel()">⬇️ Скачать / Обновить</button>
-          </div>
-          <div class="small" style="margin-bottom:6px;">Рекомендуемые модели под 11 ГБ VRAM (клик — скачать/обновить):</div>
-          <div id="ollamaRecommendedChips" class="chips"></div>
-        </div>
+        <div class="card-body">
+          <div id="modelMgrMsg" class="small"></div>
+          <div class="model-mgr-grid" style="flex:1;overflow-y:auto;max-height:600px;padding-right:4px;">
+            <div class="preset-bar" style="margin:0;">
+              <div class="preset-bar-title">🧠 Языковые и Vision-модели (Ollama)</div>
+              <div id="ollamaInstalledList" class="small" style="margin-bottom:8px;">Загрузка...</div>
+              <div class="row" style="margin-bottom:8px;">
+                <input id="customOllamaPullInput" placeholder="Имя модели, напр.: qwen2.5:7b" />
+                <button style="flex:0 0 auto;" onclick="pullCustomOllamaModel()">⬇️ Скачать</button>
+              </div>
+              <div class="small" style="margin-bottom:4px;">Рекомендуемые под 11 ГБ VRAM:</div>
+              <div id="ollamaRecommendedChips" class="chips"></div>
+            </div>
 
-        <div class="preset-bar" style="margin:0;">
-          <div class="preset-bar-title">🎵 Музыкальные модели (ACE-Step 1.5)</div>
-          <div id="musicCatalogList" class="small">Загрузка...</div>
-          <div class="row" style="margin-top:10px;">
-            <button class="secondary" onclick="updateAceStepEngine()">⬆️ Обновить движок ACE-Step (git pull)</button>
+            <div class="preset-bar" style="margin:0;">
+              <div class="preset-bar-title">🎵 Музыкальные модели (ACE-Step 1.5)</div>
+              <div id="musicCatalogList" class="small">Загрузка...</div>
+              <div class="row" style="margin-top:10px;">
+                <button class="secondary" onclick="updateAceStepEngine()">⬆️ Обновить ACE-Step (git pull)</button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      </article>
     </div>
   </section>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 1: MICROPHONE & SPEECH SETTINGS ==================== -->
+<div id="drawerMicSettings" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Настройки микрофона и речи">
+    <div class="drawer-head">
+      <h2>⚙️ Настройки микрофона и речи</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="drawer-section-title">Аудиоустройства</div>
+        <label for="hudMicSelect">Микрофон (вход)</label>
+        <select id="hudMicSelect"></select>
+
+        <label for="hudSpkSelect">Динамики / Наушники (выход ПК)</label>
+        <select id="hudSpkSelect"></select>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Режим общения и озвучки</div>
+        <label for="hudWebMode">Веб-поиск (DuckDuckGo)</label>
+        <select id="hudWebMode" onchange="saveLiveSettings(); scheduleSaveState();">
+          <option value="auto">Авто (по смыслу вопроса)</option>
+          <option value="always">Всегда искать в вебе</option>
+          <option value="off">Выкл (только локальная LLM)</option>
+        </select>
+
+        <label for="hudSpeakTarget">Озвучка ответов чата</label>
+        <select id="hudSpeakTarget" onchange="saveLiveSettings(); scheduleSaveState();">
+          <option value="browser">В браузере (плеер)</option>
+          <option value="server">Потоково на колонках ПК</option>
+          <option value="none">Без озвучки (только текст)</option>
+        </select>
+
+        <label for="hudThinkingCue">Звук при раздумье / ожидании</label>
+        <div class="row">
+          <select id="hudThinkingCue" onchange="saveLiveSettings()">
+            <option value="none">Тишина (по умолчанию)</option>
+            <option value="chime">Мягкий сигнал (Джарвис)</option>
+            <option value="filler">Живая фраза («Секундочку...»)</option>
+          </select>
+          <button class="secondary" style="flex:0 0 auto;" onclick="previewThinkingChime()">▶ Сигнал</button>
+        </div>
+
+        <label class="check-row">
+          <input id="hudPrefetch" type="checkbox" checked onchange="saveLiveSettings()" />
+          <span>⚡ Конвейер речи (Pre-fetch — убирает паузы)</span>
+        </label>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Активация голосом (Wake Words)</div>
+        <label class="check-row" style="margin-top:0;">
+          <input id="hudWakeWord" type="checkbox" onchange="saveLiveSettings(); scheduleSaveState();" />
+          <span id="hudWakeWordsLabel">Ждать ключевое слово перед ответом</span>
+        </label>
+
+        <label for="hudWakeWordsInput">Ключевые слова (через запятую)</label>
+        <input id="hudWakeWordsInput" placeholder="джарвис, друг, ассистент" onchange="saveLiveSettings()" />
+
+        <label for="hudFollowupSec">Окно продолжения диалога (сек)</label>
+        <input id="hudFollowupSec" type="number" min="3" max="60" value="15" onchange="saveLiveSettings()" />
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 2: PERSONA, VOICE & LLM ==================== -->
+<div id="drawerPersonaSettings" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Роль, голос и характер ассистента">
+    <div class="drawer-head">
+      <h2>🎭 Роль, голос и модель ИИ</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="small" style="margin-bottom:10px;">Все изменения применяются мгновенно — без перезапуска микрофона.</div>
+      <div id="hudSettingsSavedMsg" class="small" style="margin-bottom:8px;"></div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Характер и персона</div>
+        <label for="hudPersonaSelect">Роль (персона) ассистента</label>
+        <select id="hudPersonaSelect" onchange="onHudPersonaChanged()"></select>
+        <div id="hudPersonaDesc" class="small" style="margin-top:4px;color:#93c5fd;"></div>
+
+        <label for="hudUserName">Как к тебе обращаться</label>
+        <input id="hudUserName" placeholder="например: Алексей" onchange="saveLiveSettings()" />
+
+        <label for="hudCustomInstr">Доп. инструкции (свои правила)</label>
+        <input id="hudCustomInstr" placeholder="например: объясняй простыми словами" onchange="saveLiveSettings()" />
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Голос ассистента</div>
+        <div class="row">
+          <div>
+            <label for="hudTtsEngine">Движок голоса (TTS)</label>
+            <select id="hudTtsEngine" onchange="populateHudVoices(); saveLiveSettings();"></select>
+          </div>
+          <div>
+            <label for="hudVoiceSelect">Голос ассистента</label>
+            <select id="hudVoiceSelect" onchange="saveLiveSettings()"></select>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="hudGender">Пол (род в речи)</label>
+            <select id="hudGender" onchange="saveLiveSettings()">
+              <option value="auto">Авто (по голосу)</option>
+              <option value="male">Мужской</option>
+              <option value="female">Женский</option>
+            </select>
+          </div>
+          <div>
+            <label for="hudSpeechSpeed">Скорость: <span id="hudSpeedVal">1.0</span>x</label>
+            <input id="hudSpeechSpeed" type="range" min="0.7" max="1.4" step="0.05" value="1.0"
+                   oninput="document.getElementById('hudSpeedVal').textContent=this.value;"
+                   onchange="saveLiveSettings()" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <input id="hudVoiceStyle" placeholder="Стиль голоса (для Qwen3-TTS)" onchange="saveLiveSettings()" />
+          <button class="secondary" style="flex:0 0 auto;" onclick="previewHudVoice()">🔊 Тест</button>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Модель ИИ (Ollama)</div>
+        <label for="hudOllamaModel">Модель ИИ (Ollama)</label>
+        <select id="hudOllamaModel" onchange="saveLiveSettings()"></select>
+
+        <div class="row">
+          <div>
+            <label for="hudVerbosity">Длина ответов</label>
+            <select id="hudVerbosity" onchange="saveLiveSettings()">
+              <option value="short">Короткие (1–2 фразы)</option>
+              <option value="medium">Средние (2–4 фразы)</option>
+              <option value="detailed">Подробные</option>
+            </select>
+          </div>
+          <div>
+            <label for="hudTemp">Креативность: <span id="hudTempVal">0.7</span></label>
+            <input id="hudTemp" type="range" min="0.1" max="1.2" step="0.05" value="0.7"
+                   oninput="document.getElementById('hudTempVal').textContent=this.value;"
+                   onchange="saveLiveSettings()" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 3: VOICE LAB PRESETS & ENGINES ==================== -->
+<div id="drawerVoiceExtras" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Предустановки и движки Voice Lab">
+    <div class="drawer-head">
+      <h2>💾 Пресеты и движки голоса</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="drawer-section-title">Предустановки голоса</div>
+        <div class="row">
+          <select id="voicePresetSelect" style="flex:1.5;"></select>
+          <button class="secondary" style="flex:0 0 auto;" onclick="applyPreset('voice')">Загрузить</button>
+          <button class="danger" style="flex:0 0 auto;" onclick="deleteSelectedPreset('voice')">✕</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <input id="voicePresetName" placeholder="Название новой предустановки" />
+          <button class="success" style="flex:0 0 auto;" onclick="savePreset('voice')">Сохранить</button>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Статус голосовых движков</div>
+        <div id="enginesList" class="small">Загрузка...</div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 4: MUSIC LAB ADVANCED & PRESETS ==================== -->
+<div id="drawerMusicAdvanced" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Продвинутые параметры и пресеты Music Lab">
+    <div class="drawer-head">
+      <h2>🎛️ Параметры и пресеты музыки</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="drawer-section-title">Предустановки и рецепты</div>
+        <div class="row">
+          <select id="musicPresetSelect" style="flex:1.5;"></select>
+          <button class="secondary" style="flex:0 0 auto;" onclick="applyPreset('music')">Загрузить</button>
+          <button class="danger" style="flex:0 0 auto;" onclick="deleteSelectedPreset('music')">✕</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <input id="musicPresetName" placeholder="Название предустановки" />
+          <button class="success" style="flex:0 0 auto;" onclick="savePreset('music')">Сохранить</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="secondary" onclick="importRecipePrompt()">📥 Вставить рецепт (JSON)</button>
+          <button class="secondary" onclick="refreshMusic()">↻ Статус ACE-Step</button>
+        </div>
+      </div>
+
+      <div id="refAudioPanel" class="drawer-section">
+        <div class="drawer-section-title">Аудио-референс тембра / стиля (опционально)</div>
+        <select id="musicRefTrack" onchange="scheduleSaveState()" style="margin-bottom:8px;"></select>
+        <input id="musicRefFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" />
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Воспроизводимость и музыкальная сетка</div>
+        <label for="musicSeed">Seed (для точного повтора трека)</label>
+        <div style="display:flex;gap:6px;">
+          <input id="musicSeed" type="number" min="0" max="2147483647" placeholder="авто (сохранится в треке)" oninput="scheduleSaveState()" />
+          <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Случайный seed" onclick="randomizeMusicSeed()">🎲</button>
+          <button class="secondary" style="flex:0 0 auto;padding:8px 10px;" title="Сбросить на авто" onclick="clearMusicSeed()">✕</button>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="musicKeyScale">Тональность</label>
+            <select id="musicKeyScale" onchange="scheduleSaveState()">
+              <option value="">Авто</option>
+              <option value="A minor">A minor (Ля минор)</option>
+              <option value="C major">C major (До мажор)</option>
+              <option value="D minor">D minor (Ре минор)</option>
+              <option value="E minor">E minor (Ми минор)</option>
+              <option value="C minor">C minor (До минор)</option>
+              <option value="F minor">F minor (Фа минор)</option>
+              <option value="G minor">G minor (Соль минор)</option>
+              <option value="B minor">B minor (Си минор)</option>
+              <option value="F# minor">F# minor (Фа♯ минор)</option>
+              <option value="G major">G major (Соль мажор)</option>
+              <option value="D major">D major (Ре мажор)</option>
+              <option value="F major">F major (Фа мажор)</option>
+              <option value="A major">A major (Ля мажор)</option>
+              <option value="E major">E major (Ми мажор)</option>
+            </select>
+          </div>
+          <div>
+            <label for="musicTimeSig">Размер (такт)</label>
+            <select id="musicTimeSig" onchange="scheduleSaveState()">
+              <option value="">Авто</option>
+              <option value="4">4/4 (стандарт)</option>
+              <option value="3">3/4 (вальс)</option>
+              <option value="6">6/8 (блюз/баллада)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Тонкие настройки диффузии и 5Hz LM</div>
+        <div class="row">
+          <div>
+            <label for="musicInferMethod">Метод диффузии</label>
+            <select id="musicInferMethod" onchange="scheduleSaveState()">
+              <option value="ode">ODE (точный повтор)</option>
+              <option value="sde">SDE (вариативность)</option>
+            </select>
+          </div>
+          <div>
+            <label for="musicShift">Shift (1.0–5.0)</label>
+            <input id="musicShift" type="number" min="1.0" max="5.0" step="0.5" value="3.0" oninput="scheduleSaveState()" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="musicFormat">Формат аудио</label>
+            <select id="musicFormat" onchange="scheduleSaveState()">
+              <option value="mp3">MP3</option>
+              <option value="wav">WAV</option>
+              <option value="flac">FLAC</option>
+            </select>
+          </div>
+          <div>
+            <label for="musicBatchSize">Вариантов за раз</label>
+            <select id="musicBatchSize" onchange="scheduleSaveState()">
+              <option value="1">1 трек</option>
+              <option value="2">2 варианта</option>
+            </select>
+          </div>
+          <div>
+            <label for="musicGuidance">Guidance (CFG)</label>
+            <input id="musicGuidance" type="number" min="1.0" max="15.0" step="0.5" value="7.0" oninput="scheduleSaveState()" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="musicLmTemp">LM Temperature</label>
+            <input id="musicLmTemp" type="number" min="0.1" max="2.0" step="0.05" value="0.85" oninput="scheduleSaveState()" />
+          </div>
+          <div>
+            <label for="musicLmCfg">LM CFG Scale</label>
+            <input id="musicLmCfg" type="number" min="1.0" max="5.0" step="0.2" value="2.0" oninput="scheduleSaveState()" />
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input id="musicThinking" type="checkbox" checked onchange="updateLongTrackHint(); scheduleSaveState();" />
+          <span>5Hz LM-планировщик (Thinking — стабильность на 3–4 мин)</span>
+        </label>
+        <label class="check-row">
+          <input id="musicUseCotCaption" type="checkbox" onchange="scheduleSaveState()" />
+          <span>Разрешить 5Hz LM дополнять описание стиля (CoT Caption)</span>
+        </label>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 5: LAYOUT & BLOCK GRID CUSTOMIZER ==================== -->
+<div id="drawerLayout" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Настройка сетки и отображения блоков">
+    <div class="drawer-head">
+      <h2>📐 Вид, сетка и блоки</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="drawer-section-title">Размер сетки (колонки в ряд)</div>
+        <div class="small">Блоки, не поместившиеся в ряд, автоматически переносятся на следующую строку и выравниваются строго по центру.</div>
+        <div class="layout-col-btns">
+          <button type="button" id="colBtn-auto" class="layout-col-btn active" onclick="setLayoutCols('auto')">Авто</button>
+          <button type="button" id="colBtn-1" class="layout-col-btn" onclick="setLayoutCols('1')">1 в ряд</button>
+          <button type="button" id="colBtn-2" class="layout-col-btn" onclick="setLayoutCols('2')">2 в ряд</button>
+          <button type="button" id="colBtn-3" class="layout-col-btn" onclick="setLayoutCols('3')">3 в ряд</button>
+        </div>
+
+        <label for="layoutBlockWidth">Ширина блока в режиме «Авто»: <span id="layoutBlockWidthVal">560</span> px</label>
+        <input id="layoutBlockWidth" type="range" min="360" max="920" step="20" value="560"
+               oninput="updateLayoutFromControls()" />
+
+        <label for="layoutContainerWidth">Ширина рабочей области: <span id="layoutContainerWidthVal">1320 px</span></label>
+        <input id="layoutContainerWidth" type="range" min="960" max="1920" step="40" value="1320"
+               oninput="updateLayoutFromControls()" />
+
+        <label for="layoutGap">Отступы между блоками (плотность)</label>
+        <select id="layoutGap" onchange="updateLayoutFromControls()">
+          <option value="12">Компактно (12 px)</option>
+          <option value="18" selected>Стандартно (18 px)</option>
+          <option value="24">Просторно (24 px)</option>
+        </select>
+
+        <label class="check-row">
+          <input id="layoutUniformHeight" type="checkbox" checked onchange="updateLayoutFromControls()" />
+          <span>Единая высота всех блоков (по самому высокому)</span>
+        </label>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Отображение блоков на текущей вкладке</div>
+        <div id="layoutBlockToggles" class="small">Загрузка...</div>
+        <div class="row" style="margin-top:10px;">
+          <button class="secondary" onclick="showAllBlocks()">Показать все блоки</button>
+          <button class="ghost" onclick="resetLayoutDefaults()">Сбросить вид</button>
+        </div>
+      </div>
+    </div>
+  </aside>
 </div>
 
 <!-- GLOBAL INTERACTIVE '?' HELP POPOVER -->
@@ -1158,11 +1609,11 @@
   <div class="modal-card">
     <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
       <h2 id="memModalTitle" style="margin:0;">⚠️ Недостаточно видеопамяти (VRAM)</h2>
-      <button class="secondary" style="padding:5px 10px;" onclick="closeMemModal(null)">✕</button>
+      <button class="ghost" onclick="closeMemModal(null)">✕</button>
     </div>
-    <div id="memModalWarning" style="font-size:0.9rem; line-height:1.45; margin-bottom:12px;"></div>
+    <div id="memModalWarning" style="font-size:0.88rem; line-height:1.45; margin-bottom:12px;"></div>
 
-    <div style="font-size:0.82rem; color:var(--muted);">
+    <div style="font-size:0.81rem; color:var(--muted);">
       <div style="display:flex;justify-content:space-between;">
         <span>🎮 Видеопамять (VRAM)</span>
         <strong id="memVramLabel">...</strong>
@@ -1175,11 +1626,11 @@
       <div class="mem-bar-wrap"><div id="memRamBar" class="mem-bar-fill ok" style="width:0%"></div></div>
     </div>
 
-    <div style="font-size:0.82rem; font-weight:600; margin:10px 0 6px; color:var(--muted);">Кто сейчас занимает видеопамять:</div>
+    <div style="font-size:0.81rem; font-weight:600; margin:10px 0 6px; color:var(--muted);">Кто сейчас занимает видеопамять:</div>
     <div id="memConsumersList"></div>
 
     <div id="memOptionsSection">
-      <div style="font-size:0.82rem; font-weight:600; margin:12px 0 4px; color:#fde68a;">Выберите действие:</div>
+      <div style="font-size:0.81rem; font-weight:600; margin:12px 0 4px; color:#fde68a;">Выберите действие:</div>
       <div id="memOptionsList"></div>
     </div>
     <div id="memModalStatus" class="small" style="margin-top:8px;"></div>
@@ -1214,6 +1665,8 @@
     const btn = document.getElementById(`tabBtn-${name}`);
     if (target) target.classList.add("active");
     if (btn) btn.classList.add("active");
+    scheduleUniformHeightSync();
+    renderLayoutBlockToggles();
     if (name === "music") refreshMusic();
     if (persist) scheduleSaveState();
   }
@@ -1257,6 +1710,7 @@
       musicCoverType: document.getElementById("musicCoverType").value,
       musicCoverStrength: document.getElementById("musicCoverStrength").value,
       musicCoverNoise: document.getElementById("musicCoverNoise").value,
+      layoutPrefs,
     };
   }
 
@@ -1337,6 +1791,10 @@
     }
     if (st.activeMusicMode) setMusicMode(st.activeMusicMode, false);
     updateLongTrackHint();
+    if (st.layoutPrefs && typeof st.layoutPrefs === "object") {
+      layoutPrefs = { ...DEFAULT_LAYOUT, ...st.layoutPrefs, hiddenBlocks: { ...(st.layoutPrefs.hiddenBlocks || {}) } };
+      applyLayoutPrefs(false);
+    }
     if (st.activeTab) switchTab(st.activeTab, false);
   }
 
@@ -3597,6 +4055,26 @@
       desc: "Безопасный режим: перед запуском программ, открытием сайтов, изменением звука или командами терминала ассистент спросит разрешение в HUD и голосом.",
       ex: "Опасные команды (format, shutdown, rm -rf /) заблокированы всегда независимо от этого флажка.",
     },
+    layoutBlockWidth: {
+      title: "Ширина блока (режим «Авто»)",
+      desc: "Задаёт ширину каждого блока. Если следующий блок не помещается в строку, он переносится вниз и выравнивается строго по центру.",
+      ex: "420–480 px — компактные блоки (по 2–3 в ряд); 560–680 px — комфортная студия; 800+ px — широкие карточки.",
+    },
+    layoutContainerWidth: {
+      title: "Ширина рабочей области",
+      desc: "Максимальная ширина всей сетки блоков на экране. На крайнем правом делении (1920) занимает 100% ширины монитора.",
+      ex: "На широкоформатном мониторе удобно поставить 1520–1920 px, чтобы 3 блока Music Lab стояли в один ряд.",
+    },
+    layoutGap: {
+      title: "Отступы между блоками",
+      desc: "Плотность сетки — расстояние между карточками по горизонтали и вертикали.",
+      ex: "12 px — компактно, 18 px — стандартно, 24 px — больше «воздуха».",
+    },
+    layoutUniformHeight: {
+      title: "Единая высота всех блоков",
+      desc: "Выравнивает все видимые блоки на вкладке по высоте самого длинного блока, чтобы сетка выглядела идеально ровной.",
+      ex: "Если отключить, каждый блок будет ровно по высоте своего содержимого.",
+    },
   };
 
   let helpHideTimer = null;
@@ -3695,7 +4173,178 @@
     });
   }
 
+
+  // =========================================================================
+  // Slide-Over Drawers + Configurable Equal-Height Centered Block Grid
+  // =========================================================================
+  const DEFAULT_LAYOUT = {
+    columns: "auto",
+    blockWidth: 560,
+    containerWidth: 1320,
+    gap: 18,
+    uniformHeight: true,
+    hiddenBlocks: {},
+  };
+  let layoutPrefs = { ...DEFAULT_LAYOUT };
+  let uniformHeightTimer = null;
+
+  function loadLayoutPrefs() {
+    try {
+      const raw = localStorage.getItem("aifriend_layout_prefs");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        layoutPrefs = {
+          ...DEFAULT_LAYOUT,
+          ...parsed,
+          hiddenBlocks: { ...(parsed.hiddenBlocks || {}) },
+        };
+      }
+    } catch (e) {}
+  }
+
+  function persistLayoutPrefs() {
+    try { localStorage.setItem("aifriend_layout_prefs", JSON.stringify(layoutPrefs)); } catch (e) {}
+    scheduleSaveState();
+  }
+
+  function openDrawer(drawerId) {
+    closeAllDrawers();
+    const el = document.getElementById(drawerId);
+    if (el) el.classList.add("open");
+    if (drawerId === "drawerLayout") renderLayoutBlockToggles();
+  }
+
+  function closeAllDrawers() {
+    document.querySelectorAll(".drawer-backdrop.open").forEach(d => d.classList.remove("open"));
+  }
+
+  function setLayoutCols(cols) {
+    layoutPrefs.columns = cols;
+    applyLayoutPrefs(true);
+  }
+
+  function updateLayoutFromControls() {
+    layoutPrefs.blockWidth = parseInt(document.getElementById("layoutBlockWidth").value, 10) || 560;
+    layoutPrefs.containerWidth = parseInt(document.getElementById("layoutContainerWidth").value, 10) || 1320;
+    layoutPrefs.gap = parseInt(document.getElementById("layoutGap").value, 10) || 18;
+    layoutPrefs.uniformHeight = Boolean(document.getElementById("layoutUniformHeight").checked);
+    applyLayoutPrefs(true);
+  }
+
+  function toggleBlockVisibility(blockId, visible) {
+    if (visible) delete layoutPrefs.hiddenBlocks[blockId];
+    else layoutPrefs.hiddenBlocks[blockId] = true;
+    applyLayoutPrefs(true);
+    renderLayoutBlockToggles();
+  }
+
+  function showAllBlocks() {
+    layoutPrefs.hiddenBlocks = {};
+    applyLayoutPrefs(true);
+    renderLayoutBlockToggles();
+  }
+
+  function resetLayoutDefaults() {
+    layoutPrefs = { ...DEFAULT_LAYOUT, hiddenBlocks: {} };
+    applyLayoutPrefs(true);
+    renderLayoutBlockToggles();
+  }
+
+  function renderLayoutBlockToggles() {
+    const host = document.getElementById("layoutBlockToggles");
+    if (!host) return;
+    const panel = document.querySelector(".tab-panel.active");
+    if (!panel) return;
+    const cards = [...panel.querySelectorAll(".block-card[data-block-id]")];
+    if (!cards.length) {
+      host.innerHTML = '<div class="small">На этой вкладке нет настраиваемых блоков.</div>';
+      return;
+    }
+    host.innerHTML = cards.map(c => {
+      const id = c.dataset.blockId;
+      const title = c.dataset.blockTitle || id;
+      const visible = !layoutPrefs.hiddenBlocks[id];
+      return `<label class="block-toggle-row">
+        <span>${title}</span>
+        <input type="checkbox" ${visible ? "checked" : ""} style="width:auto;"
+               onchange="toggleBlockVisibility('${id}', this.checked)" />
+      </label>`;
+    }).join("");
+  }
+
+  function syncUniformBlockHeights() {
+    const panel = document.querySelector(".tab-panel.active");
+    if (!panel) return;
+    const cards = [...panel.querySelectorAll(".block-card")];
+    cards.forEach(c => { c.style.minHeight = ""; });
+    if (!layoutPrefs.uniformHeight) return;
+    const visible = cards.filter(c => !c.classList.contains("block-hidden") && c.offsetParent !== null);
+    if (visible.length <= 1) return;
+    let maxH = 0;
+    for (const c of visible) {
+      const h = Math.ceil(c.getBoundingClientRect().height);
+      if (h > maxH) maxH = h;
+    }
+    if (maxH > 120) {
+      visible.forEach(c => { c.style.minHeight = `${maxH}px`; });
+    }
+  }
+
+  function scheduleUniformHeightSync() {
+    clearTimeout(uniformHeightTimer);
+    uniformHeightTimer = setTimeout(() => requestAnimationFrame(syncUniformBlockHeights), 60);
+  }
+
+  function applyLayoutPrefs(save = false) {
+    const root = document.documentElement;
+    root.style.setProperty("--block-width", `${layoutPrefs.blockWidth}px`);
+    root.style.setProperty("--grid-gap", `${layoutPrefs.gap}px`);
+    const cw = layoutPrefs.containerWidth >= 1920 ? "100%" : `${layoutPrefs.containerWidth}px`;
+    root.style.setProperty("--container-max", cw);
+
+    document.body.classList.remove("cols-1", "cols-2", "cols-3");
+    if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {
+      document.body.classList.add(`cols-${layoutPrefs.columns}`);
+    }
+
+    document.querySelectorAll(".layout-col-btn").forEach(b => b.classList.remove("active"));
+    const activeColBtn = document.getElementById(`colBtn-${layoutPrefs.columns}`);
+    if (activeColBtn) activeColBtn.classList.add("active");
+
+    const bwInp = document.getElementById("layoutBlockWidth");
+    if (bwInp) {
+      bwInp.value = String(layoutPrefs.blockWidth);
+      document.getElementById("layoutBlockWidthVal").textContent = String(layoutPrefs.blockWidth);
+    }
+    const cwInp = document.getElementById("layoutContainerWidth");
+    if (cwInp) {
+      cwInp.value = String(layoutPrefs.containerWidth);
+      document.getElementById("layoutContainerWidthVal").textContent =
+        layoutPrefs.containerWidth >= 1920 ? "Во весь экран" : `${layoutPrefs.containerWidth} px`;
+    }
+    const gapSel = document.getElementById("layoutGap");
+    if (gapSel) gapSel.value = String(layoutPrefs.gap);
+    const uhChk = document.getElementById("layoutUniformHeight");
+    if (uhChk) uhChk.checked = Boolean(layoutPrefs.uniformHeight);
+
+    document.querySelectorAll(".block-card[data-block-id]").forEach(c => {
+      const hidden = Boolean(layoutPrefs.hiddenBlocks[c.dataset.blockId]);
+      c.classList.toggle("block-hidden", hidden);
+    });
+
+    scheduleUniformHeightSync();
+    if (save) persistLayoutPrefs();
+  }
+
+  window.addEventListener("resize", scheduleUniformHeightSync);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllDrawers();
+  });
+
+  loadLayoutPrefs();
+  applyLayoutPrefs(false);
   installParamHelpIcons();
+  setTimeout(syncUniformBlockHeights, 500);
   refreshAll();
   connectInlineHUD();
   setInterval(pollActivity, 2000);
