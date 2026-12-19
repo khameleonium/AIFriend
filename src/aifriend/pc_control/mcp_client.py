@@ -99,11 +99,13 @@ class MCPStdioClient:
     async def close(self) -> None:
         if self._proc is not None and self._proc.returncode is None:
             pid = self._proc.pid
-            try:
-                self._proc.terminate()
-            except Exception:
-                pass
+            # Kill the ENTIRE process tree FIRST (before terminate() detaches children on Windows!)
             await asyncio.to_thread(terminate_process_tree, pid)
+            if self._proc.returncode is None:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
             try:
                 await asyncio.wait_for(self._proc.wait(), timeout=3.0)
             except (TimeoutError, Exception):

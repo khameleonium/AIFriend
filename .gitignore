@@ -79,6 +79,7 @@ cookies.txt
 # Browser profiles, messenger sessions & personal chat automation dumps
 browser_profile/
 .playwright/
+.playwright-mcp/
 playwright-report/
 node_modules/
 *.session

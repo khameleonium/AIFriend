@@ -549,11 +549,12 @@ class AceStepClient:
             from aifriend.pc_control.mcp_client import terminate_process_tree
 
             pid = self._proc.pid
-            try:
-                self._proc.terminate()
-            except Exception:
-                pass
             terminate_process_tree(pid)
+            if self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
             try:
                 self._proc.wait(timeout=5)
             except subprocess.TimeoutExpired:

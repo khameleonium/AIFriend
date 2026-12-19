@@ -245,7 +245,7 @@ class ChatsService:
         )
 
     def close_login_browsers(self) -> int:
-        """Close any standalone persistent-profile login browsers launched by AIFriend."""
+        """Close any standalone persistent-profile login browsers & stale headless holders."""
         from aifriend.pc_control.mcp_client import terminate_process_tree
 
         closed = 0
@@ -254,7 +254,94 @@ class ChatsService:
                 terminate_process_tree(proc.pid)
                 closed += 1
         self._login_procs.clear()
+        closed += self.release_stale_profile_holders(headless_only=False)
         return closed
+
+    def release_stale_profile_holders(self, *, headless_only: bool = True) -> int:
+        """
+        Terminate orphaned browser processes still holding our portable
+        ``data/browser_profile`` lock (NEVER touches the user's normal browser!).
+        """
+        from aifriend.pc_control.mcp_client import terminate_process_tree
+
+        prof_str = str(self.profile_dir.resolve()).lower()
+        killed = 0
+        if sys.platform.startswith("win"):
+            ps_script = (
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { $_.Name -match '^(chrome|msedge|chromium|brave|node)' "
+                "  -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($env:AIF_PROF) } | "
+                "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+            )
+            env = os.environ.copy()
+            env["AIF_PROF"] = prof_str
+            try:
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps_script],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=6,
+                    check=False,
+                )
+                raw = (res.stdout or "").strip()
+                if raw:
+                    items = json.loads(raw)
+                    if isinstance(items, dict):
+                        items = [items]
+                    for item in items:
+                        cmd = str(item.get("CommandLine") or "").lower()
+                        pid = int(item.get("ProcessId") or 0)
+                        if not pid or pid == os.getpid():
+                            continue
+                        if headless_only and "--headless" not in cmd and "playwright" not in cmd:
+                            continue
+                        terminate_process_tree(pid)
+                        killed += 1
+            except Exception:
+                pass
+        else:
+            try:
+                res = subprocess.run(
+                    ["pgrep", "-af", str(self.profile_dir)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                for line in (res.stdout or "").splitlines():
+                    parts = line.strip().split(None, 1)
+                    if len(parts) < 2:
+                        continue
+                    pid = int(parts[0])
+                    cmd = parts[1].lower()
+                    if pid == os.getpid():
+                        continue
+                    if headless_only and "--headless" not in cmd and "playwright" not in cmd:
+                        continue
+                    terminate_process_tree(pid)
+                    killed += 1
+            except Exception:
+                pass
+
+        for lock_name in ("SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"):
+            lp = self.profile_dir / lock_name
+            if lp.exists():
+                try:
+                    lp.unlink()
+                except OSError:
+                    pass
+        return killed
+
+    async def _call_playwright(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        """Call Playwright MCP, auto-recovering once if a stale Chromium locked browser_profile."""
+        res = await self.mcp_hub.call_server_tool("playwright", tool_name, arguments)
+        if "Browser is already in use" in res or "already in use for" in res:
+            await self.mcp_hub.close_server("playwright")
+            await asyncio.to_thread(self.release_stale_profile_holders, headless_only=False)
+            await asyncio.sleep(0.8)
+            res = await self.mcp_hub.call_server_tool("playwright", tool_name, arguments)
+        return res
 
     async def read_web_chat_via_mcp(
         self,
@@ -382,13 +469,10 @@ class ChatsService:
             # Priority 2: Portable Playwright MCP profile
             if not names and not needs_login:
                 try:
-                    await self.mcp_hub.call_server_tool(
-                        "playwright", "browser_navigate", {"url": entry.url}
-                    )
+                    await self._call_playwright("browser_navigate", {"url": entry.url})
                     for attempt in range(3):
                         await asyncio.sleep(2.0)
-                        eval_res = await self.mcp_hub.call_server_tool(
-                            "playwright",
+                        eval_res = await self._call_playwright(
                             "browser_evaluate",
                             {"function": f"async () => await {_DISCOVER_DIALOGS_JS}"},
                         )
@@ -399,9 +483,7 @@ class ChatsService:
                             break
                         if attempt == 2:
                             # Fallback to accessibility snapshot if DOM selectors missed SPA items
-                            snap = await self.mcp_hub.call_server_tool(
-                                "playwright", "browser_snapshot", {}
-                            )
+                            snap = await self._call_playwright("browser_snapshot", {})
                             snap_names, snap_login = extract_dialogs_from_snapshot(snap)
                             if snap_names:
                                 names = snap_names
@@ -548,25 +630,31 @@ class ChatsService:
         # Priority 2: Portable Playwright MCP profile (headless by default)
         if not participants and not messages_excerpt:
             try:
-                await self.mcp_hub.call_server_tool(
-                    "playwright", "browser_navigate", {"url": entry.url}
-                )
-                await asyncio.sleep(2.5)
+                nav_res = await self._call_playwright("browser_navigate", {"url": entry.url})
+                if "Browser is already in use" in nav_res:
+                    raise RuntimeError(
+                        "Профиль data/browser_profile занят открытым окном браузера входа — "
+                        "закрой окно входа и повтори попытку."
+                    )
                 js_expr = build_discover_participants_js(
                     clean_dialog, time_window=time_window, since_ts=since_ts
                 )
-                eval_res = await self.mcp_hub.call_server_tool(
-                    "playwright",
-                    "browser_evaluate",
-                    {"function": f"async () => await {js_expr}"},
-                )
-                payload = parse_participants_payload(eval_res)
-                found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
-                if found_dlg:
-                    participants = list(payload.get("participants") or [])
-                    messages_excerpt = str(payload.get("messages_excerpt") or "")
-                    opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
-                    collected_count = int(payload.get("collected_count") or 0)
+                found_dlg = False
+                for _attempt in range(3):
+                    await asyncio.sleep(2.2)
+                    eval_res = await self._call_playwright(
+                        "browser_evaluate",
+                        {"function": f"async () => await {js_expr}"},
+                    )
+                    payload = parse_participants_payload(eval_res)
+                    found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
+                    if found_dlg:
+                        participants = list(payload.get("participants") or [])
+                        messages_excerpt = str(payload.get("messages_excerpt") or "")
+                        opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                        collected_count = int(payload.get("collected_count") or 0)
+                        if messages_excerpt or participants:
+                            break
                 if found_dlg and participants:
                     src = "playwright_mcp"
                     status = "ok"

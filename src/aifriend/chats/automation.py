@@ -397,13 +397,17 @@ class ChatAutomationEngine:
                                 "role": "user",
                                 "content": (
                                     f"Чат «{chat_name}» (правило: {rule.name}, "
-                                    f"период: {rule.time_window}):\n{text[:12000]}"
+                                    f"период: {rule.time_window}):\n{text[:9500]}"
                                 ),
                             },
                         ],
                         "think": False,
                         "stream": False,
-                        "options": {"temperature": 0.35, "num_predict": 560},
+                        "options": {
+                            "num_ctx": 8192,
+                            "temperature": 0.35,
+                            "num_predict": 800,
+                        },
                     },
                 )
                 if resp.status_code == 200:
@@ -440,6 +444,7 @@ class ChatAutomationEngine:
             if not resolved_chats:
                 raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
             parts: list[str] = []
+            diag_notes: list[str] = []
             # If rule targets specific chat(s)/group(s) (e.g. "Defold Chat"), open each
             # target dialog directly to read its real messages (digest, watch & trigger).
             target_dialogs = [
@@ -447,9 +452,22 @@ class ChatAutomationEngine:
                 for d in rule.dialog_filter.split(",")
                 if d.strip() and not any(ch in d for ch in ("*", "\\", "^", "$", "[", "("))
             ]
+            cached_map = self.chats_service.get_cached_dialogs()
             for ch_entry in resolved_chats:
                 if target_dialogs:
                     for dlg_name in target_dialogs[:5]:
+                        # Skip a messenger if another messenger in this rule already has this
+                        # dialog cached AND this messenger's cached list does not contain it.
+                        ch_cache = [x.lower() for x in cached_map.get(ch_entry.id, [])]
+                        if ch_cache and not any(dlg_name.lower() in x for x in ch_cache):
+                            low_dlg = dlg_name.lower()
+                            other_has = any(
+                                any(low_dlg in x.lower() for x in cached_map.get(oc.id, []))
+                                for oc in resolved_chats
+                                if oc.id != ch_entry.id
+                            )
+                            if other_has:
+                                continue
                         try:
                             p_res = await self.chats_service.discover_dialog_participants(
                                 ch_entry.id,
@@ -466,10 +484,10 @@ class ChatAutomationEngine:
                                     f"=== {ch_entry.name} / {d_title} "
                                     f"({rule.time_window}{cnt_tag}) ===\n{excerpt}"
                                 )
+                            elif p_res.get("message"):
+                                diag_notes.append(f"{ch_entry.name}: {p_res['message']}")
                         except Exception as exc:
-                            parts.append(
-                                f"=== {ch_entry.name} / {dlg_name} (ошибка чтения: {exc}) ==="
-                            )
+                            diag_notes.append(f"{ch_entry.name} / {dlg_name}: {exc}")
                 else:
                     try:
                         read_res = await self.chats_service.read_web_chat_via_mcp(
@@ -479,8 +497,16 @@ class ChatAutomationEngine:
                         if chunk:
                             parts.append(f"=== {ch_entry.name} ===\n{chunk}")
                     except Exception as exc:
-                        parts.append(f"=== {ch_entry.name} (ошибка чтения: {exc}) ===")
+                        diag_notes.append(f"{ch_entry.name}: {exc}")
             raw_text = "\n\n".join(parts)
+            if not raw_text and diag_notes:
+                rule.last_checked_at = time.time()
+                self._save_rules()
+                return {
+                    "matched": False,
+                    "message": " | ".join(diag_notes),
+                    "rule": rule.to_dict(),
+                }
             snap_hash = hashlib.sha256(raw_text.encode("utf-8", errors="ignore")).hexdigest()[:16]
             rule.last_checked_at = time.time()
             if not force and snap_hash == rule.last_snapshot_hash:
