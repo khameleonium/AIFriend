@@ -44,7 +44,7 @@ from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
 from aifriend.ui.hud_hub import HUDHub
 from aifriend.ui.state_store import ActivityTracker, StudioStateStore
-from aifriend.vram import OllamaVRAMManager, VRAMProfile
+from aifriend.vram import MemoryGuardian, OllamaVRAMManager, VRAMProfile
 
 _VOICE_LAB_HTML = Path(__file__).resolve().parents[1] / "voice_lab" / "static" / "index.html"
 _HUD_HTML = Path(__file__).resolve().parents[1] / "ui" / "static" / "hud.html"
@@ -137,6 +137,26 @@ class AssistantChatPayload(BaseModel):
     speak: bool = True
     speak_target: Literal["browser", "server", "none"] = "browser"
     model: str | None = None
+    sequential_mode: bool = False
+
+
+class VRAMPretlightPayload(BaseModel):
+    task_kind: Literal[
+        "assistant_chat",
+        "live_voice",
+        "music_generate",
+        "music_lyrics",
+        "tts_synthesize",
+    ]
+    tts_engine: str = ""
+    speak: bool = False
+    model_label: str = ""
+
+
+class VRAMResolvePayload(BaseModel):
+    action: str = Field(..., min_length=1)
+    targets: list[str] = Field(default_factory=list)
+    pid: int | None = None
 
 
 class AssistantVoiceStartPayload(BaseModel):
@@ -164,6 +184,11 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     music_dir = data_dir / "music"
     music_gallery = MusicTrackGallery(music_dir)
     music_client = AceStepClient(cfg)
+    memory_guardian = MemoryGuardian(
+        vram_mgr=vram_mgr,
+        music_client=music_client,
+        tts_mgr=tts_mgr,
+    )
     setup_mgr = SetupManager(cfg)
     setup_errors: dict[str, dict[str, Any]] = {}
     assistant_session = AssistantSession(cfg)
@@ -281,6 +306,30 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             tts_mgr.unload_all()
         unloaded = await vram_mgr.switch_profile(profile)
         return {"profile": vram_mgr.active_profile, "unloaded_ollama_models": unloaded}
+
+    @app.get("/api/vram/inspect")
+    async def vram_inspect() -> dict[str, Any]:
+        return await memory_guardian.inspect()
+
+    @app.post("/api/vram/preflight")
+    async def vram_preflight(payload: VRAMPretlightPayload) -> dict[str, Any]:
+        return await memory_guardian.preflight(
+            task_kind=payload.task_kind,
+            tts_engine=payload.tts_engine or cfg.speech_server.tts.engine,
+            speak=payload.speak,
+            model_label=payload.model_label,
+        )
+
+    @app.post("/api/vram/resolve")
+    async def vram_resolve(payload: VRAMResolvePayload) -> dict[str, Any]:
+        try:
+            return await memory_guardian.resolve(
+                action=payload.action,
+                targets=payload.targets or None,
+                pid=payload.pid,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/config/active-voice")
     async def set_active_voice(payload: ActiveVoicePayload) -> dict[str, Any]:
@@ -757,9 +806,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             )
             audio_b64: str | None = None
             if payload.speak and payload.speak_target == "browser" and turn.assistant_text:
+                if payload.sequential_mode:
+                    activity.update(
+                        act_id,
+                        detail="Пошаговый режим: выгружаю Ollama перед синтезом голоса...",
+                        progress_pct=55.0,
+                    )
+                    await vram_mgr.unload_all()
                 activity.update(act_id, detail="Озвучиваю ответ голосом...", progress_pct=75.0)
                 wav_bytes = await _local_synthesize_wav(turn.assistant_text)
                 audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+                if payload.sequential_mode:
+                    tts_mgr.unload_all()
 
             await hud_hub.publish(
                 VoiceEvent(

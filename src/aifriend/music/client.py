@@ -336,6 +336,32 @@ class AceStepClient:
         except httpx.HTTPError:
             return False
 
+    async def get_vram_stats(self) -> dict[str, Any]:
+        """Query exact VRAM usage from our ACE-Step runner endpoint."""
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                resp = await client.get(f"{self.base_url}/aifriend/vram")
+                if resp.status_code == 200:
+                    return dict(resp.json())
+        except Exception:
+            pass
+        return {"pid": None, "models_loaded": False, "allocated_mb": 0, "reserved_mb": 0}
+
+    async def unload_vram(self) -> dict[str, Any]:
+        """Release ACE-Step GPU weights back to free VRAM without killing the server."""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(f"{self.base_url}/aifriend/unload")
+                if resp.status_code == 200:
+                    return dict(resp.json())
+        except Exception:
+            pass
+        # Fallback: stop managed sidecar if unload endpoint isn't available
+        if self._proc is not None and self._proc.poll() is None:
+            self.stop_sidecar()
+            return {"unloaded": True, "stopped_sidecar": True, "freed_mb": 0}
+        return {"unloaded": False, "freed_mb": 0}
+
     def _venv_python(self) -> Path | None:
         for candidate in (
             self.install_dir / ".venv" / "Scripts" / "python.exe",

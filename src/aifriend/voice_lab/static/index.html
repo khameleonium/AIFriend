@@ -257,6 +257,39 @@
       height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #3b82f6, #8b5cf6);
       transition: width .12s linear;
     }
+    /* Smart Memory Guardian Modal */
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; z-index: 200;
+      background: rgba(5, 9, 17, 0.78); backdrop-filter: blur(6px);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%; max-width: 660px; max-height: 90vh; overflow-y: auto;
+      background: var(--panel); border: 1px solid rgba(245,158,11,.55);
+      border-radius: 16px; padding: 18px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+    }
+    .mem-bar-wrap {
+      height: 10px; border-radius: 999px; background: #0b101b; border: 1px solid var(--border);
+      overflow: hidden; margin: 4px 0 10px;
+    }
+    .mem-bar-fill { height: 100%; border-radius: 999px; transition: width .25s; }
+    .mem-bar-fill.ok { background: linear-gradient(90deg, #22c55e, #3b82f6); }
+    .mem-bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+    .consumer-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 7px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+      margin-bottom: 6px; font-size: 0.83rem;
+    }
+    .opt-btn {
+      width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px;
+      margin-top: 8px; background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--text); cursor: pointer; display: block;
+    }
+    .opt-btn:hover { border-color: var(--accent); background: #222f46; }
+    .opt-btn.rec { border-color: rgba(34,197,94,.6); background: rgba(34,197,94,.1); }
+    .opt-btn .opt-title { font-weight: 600; font-size: 0.88rem; }
+    .opt-btn .opt-desc { font-size: 0.78rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
   </style>
 </head>
 <body>
@@ -267,10 +300,10 @@
       <div class="subtitle">Voice Lab (Silero v5 / Qwen3-TTS) · Music Lab (ACE-Step 1.5) · GigaAM v3 STT · Live HUD</div>
     </div>
     <div class="status-bar">
-      <span id="gpuPill" class="pill">GPU: ...</span>
+      <span id="gpuPill" class="pill" style="cursor:pointer;" title="Нажми, чтобы открыть Диспетчер VRAM / RAM" onclick="openMemoryMonitor()">GPU: ...</span>
       <span id="ollamaPill" class="pill">Ollama: ...</span>
       <span id="aceTopPill" class="pill">ACE-Step: ...</span>
-      <button id="vramBtn" class="secondary" onclick="toggleVramProfile()">Освободить VRAM</button>
+      <button id="vramBtn" class="secondary" onclick="openMemoryMonitor()">📊 Память VRAM/RAM</button>
     </div>
   </header>
 
@@ -880,6 +913,39 @@
   </section>
 </div>
 
+<!-- SMART MEMORY GUARDIAN & VRAM/RAM MANAGER MODAL -->
+<div id="memGuardModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+      <h2 id="memModalTitle" style="margin:0;">⚠️ Недостаточно видеопамяти (VRAM)</h2>
+      <button class="secondary" style="padding:5px 10px;" onclick="closeMemModal(null)">✕</button>
+    </div>
+    <div id="memModalWarning" style="font-size:0.9rem; line-height:1.45; margin-bottom:12px;"></div>
+
+    <div style="font-size:0.82rem; color:var(--muted);">
+      <div style="display:flex;justify-content:space-between;">
+        <span>🎮 Видеопамять (VRAM)</span>
+        <strong id="memVramLabel">...</strong>
+      </div>
+      <div class="mem-bar-wrap"><div id="memVramBar" class="mem-bar-fill warn" style="width:0%"></div></div>
+      <div style="display:flex;justify-content:space-between;">
+        <span>🧠 Оперативная память (RAM)</span>
+        <strong id="memRamLabel">...</strong>
+      </div>
+      <div class="mem-bar-wrap"><div id="memRamBar" class="mem-bar-fill ok" style="width:0%"></div></div>
+    </div>
+
+    <div style="font-size:0.82rem; font-weight:600; margin:10px 0 6px; color:var(--muted);">Кто сейчас занимает видеопамять:</div>
+    <div id="memConsumersList"></div>
+
+    <div id="memOptionsSection">
+      <div style="font-size:0.82rem; font-weight:600; margin:12px 0 4px; color:#fde68a;">Выберите действие:</div>
+      <div id="memOptionsList"></div>
+    </div>
+    <div id="memModalStatus" class="small" style="margin-top:8px;"></div>
+  </div>
+</div>
+
 <script>
   let currentVramProfile = "live_dialogue";
   let activeTabName = "voice";
@@ -1255,8 +1321,7 @@
     try { localSt = JSON.parse(localStorage.getItem("aifriend_studio_state") || "{}"); } catch (e) {}
     savedState = { ...localSt, ...(srvState.state || {}) };
 
-    document.getElementById("vramBtn").textContent =
-      currentVramProfile === "voice_lab" ? "Вернуть Live" : "Освободить VRAM";
+    document.getElementById("vramBtn").textContent = "📊 Память VRAM/RAM";
 
     const ttsSel = document.getElementById("ttsEngine");
     ttsSel.innerHTML = eng.tts.map(e =>
@@ -1876,6 +1941,8 @@
     const status = document.getElementById("musicGenStatus");
     const idea = document.getElementById("musicIdea").value.trim();
     if (!idea) { status.innerHTML = '<div class="err">Напиши короткую идею песни.</div>'; return; }
+    const decision = await ensureMemoryOrAsk({ task_kind: "music_lyrics" });
+    if (!decision) return;
     btn.disabled = true;
     status.innerHTML = '<div class="small">✨ Ollama сочиняет текст и стиль...</div>';
     try {
@@ -1903,6 +1970,8 @@
   async function generateMusic() {
     const btn = document.getElementById("genMusicBtn");
     const status = document.getElementById("musicGenStatus");
+    const decision = await ensureMemoryOrAsk({ task_kind: "music_generate" });
+    if (!decision) return;
     btn.disabled = true;
     scheduleSaveState();
     status.innerHTML = '<div class="small">⏳ Задача отправляется на сервер ACE-Step 1.5...</div>';
@@ -1948,7 +2017,7 @@
         repaint_wav_crossfade_sec: parseFloat(document.getElementById("musicRepaintCrossfade").value) || 0.25,
         audio_cover_strength: parseFloat(document.getElementById("musicCoverStrength").value) || 0.8,
         cover_noise_strength: parseFloat(document.getElementById("musicCoverNoise").value) || 0.2,
-        auto_unload_vram: true,
+        auto_unload_vram: decision.mode !== "force_overflow",
       };
 
       const srcFile = activeMusicMode === "create" ? null : document.getElementById("musicSrcFile").files[0];
@@ -2003,6 +2072,12 @@
     const metricsEl = document.getElementById("ttsMetrics");
     const player = document.getElementById("audioPlayer");
     const engineId = document.getElementById("ttsEngine").value;
+    const decision = await ensureMemoryOrAsk({
+      task_kind: "tts_synthesize",
+      tts_engine: engineId,
+      speak: true,
+    });
+    if (!decision) return;
     btn.disabled = true;
     scheduleSaveState();
     const t0 = Date.now();
@@ -2020,7 +2095,7 @@
           voice_id: document.getElementById("voiceSelect").value,
           speed: parseFloat(document.getElementById("speedRange").value),
           instructions: document.getElementById("instructionsInput").value,
-          auto_unload_llm: true,
+          auto_unload_llm: decision.mode !== "force_overflow",
         }),
       });
       if (!resp.ok) {
@@ -2238,6 +2313,12 @@
   }
 
   async function startLiveVoice() {
+    const decision = await ensureMemoryOrAsk({
+      task_kind: "live_voice",
+      tts_engine: document.getElementById("ttsEngine").value,
+      speak: document.getElementById("hudSpeakTarget").value !== "none",
+    });
+    if (!decision) return;
     const msg = document.getElementById("hudVoiceMsg");
     msg.innerHTML = '<span class="small">⏳ Запускаю живой микрофон...</span>';
     const inVal = document.getElementById("hudMicSelect").value;
@@ -2275,13 +2356,21 @@
     const input = document.getElementById("hudChatInput");
     const text = (overrideText !== null ? overrideText : input.value).trim();
     if (!text) return;
+    const speakTarget = document.getElementById("hudSpeakTarget").value;
+    const decision = await ensureMemoryOrAsk({
+      task_kind: "assistant_chat",
+      tts_engine: document.getElementById("ttsEngine").value,
+      speak: speakTarget !== "none",
+    });
+    if (!decision) return;
     if (overrideText === null) input.value = "";
 
     const btn = document.getElementById("hudSendBtn");
     const status = document.getElementById("hudChatStatus");
-    const speakTarget = document.getElementById("hudSpeakTarget").value;
     btn.disabled = true;
-    status.textContent = "⏳ Ассистент думает...";
+    status.textContent = decision.mode === "sequential"
+      ? "🔄 Пошаговый режим: сначала отвечает LLM..."
+      : "⏳ Ассистент думает...";
     try {
       const resp = await fetch("/api/assistant/chat", {
         method: "POST",
@@ -2291,6 +2380,7 @@
           web_mode: document.getElementById("hudWebMode").value,
           speak: speakTarget !== "none",
           speak_target: speakTarget,
+          sequential_mode: decision.mode === "sequential",
         }),
       });
       const data = await resp.json();
@@ -2392,6 +2482,150 @@
       }
     };
     ws.onclose = () => setTimeout(connectInlineHUD, 2500);
+  }
+
+  let memModalResolver = null;
+
+  function renderMemStateInModal(state, isMonitorMode = false) {
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const v = state.vram || { used_mb: 0, total_mb: 0, free_mb: 0, pct: 0 };
+    const r = state.ram || { used_mb: 0, total_mb: 0, free_mb: 0, pct: 0 };
+    document.getElementById("memVramLabel").textContent =
+      `Занято ${v.used_mb} МБ / ${v.total_mb} МБ · Свободно: ${v.free_mb} МБ (${v.pct}%)`;
+    const vb = document.getElementById("memVramBar");
+    vb.style.width = `${Math.min(100, v.pct || 0)}%`;
+    vb.className = `mem-bar-fill ${(v.pct || 0) > 80 ? "warn" : "ok"}`;
+
+    document.getElementById("memRamLabel").textContent =
+      `Занято ${r.used_mb} МБ / ${r.total_mb} МБ · Свободно: ${r.free_mb} МБ (${r.pct}%)`;
+    const rb = document.getElementById("memRamBar");
+    rb.style.width = `${Math.min(100, r.pct || 0)}%`;
+    rb.className = `mem-bar-fill ${(r.pct || 0) > 85 ? "warn" : "ok"}`;
+
+    const consumers = state.consumers || [];
+    document.getElementById("memConsumersList").innerHTML = consumers.length
+      ? consumers.map(c => {
+        let actionBtn = "";
+        if (isMonitorMode && c.kind === "model" && c.model_id) {
+          actionBtn = `<button class="secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('unload_model', ['${c.model_id}'], null)">🧹 Выгрузить</button>`;
+        } else if (isMonitorMode && c.kind === "external_app" && !c.protected && c.pid > 4 && c.vram_mb >= 200) {
+          actionBtn = `<button class="danger" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('close_app', [], ${c.pid})">✕ Закрыть</button>`;
+        }
+        return `<div class="consumer-row">
+          <span>${esc(c.label)} ${c.pid ? `<span class="small">(PID ${c.pid})</span>` : ""}</span>
+          <span style="display:flex;align-items:center;gap:8px;"><strong>${c.vram_mb} МБ</strong>${actionBtn}</span>
+        </div>`;
+      }).join("")
+      : '<div class="small">Тяжёлых процессов в видеопамяти не обнаружено.</div>';
+  }
+
+  async function openMemoryMonitor() {
+    const modal = document.getElementById("memGuardModal");
+    document.getElementById("memModalTitle").textContent = "📊 Диспетчер видеопамяти (VRAM) и ОЗУ (RAM)";
+    document.getElementById("memModalWarning").textContent =
+      "Здесь видно, какие нейросети и программы сейчас занимают GPU. Выгруженные модели автоматически загрузятся снова, когда понадобятся.";
+    document.getElementById("memModalStatus").textContent = "Обновляю данные...";
+    document.getElementById("memOptionsList").innerHTML = `
+      <button class="opt-btn rec" onclick="monitorResolve('unload_all_models', ['acestep','ollama','qwen3_tts'], null)">
+        <div class="opt-title">🧹 Выгрузить все нейросети AIFriend (ACE-Step + Ollama + Qwen3-TTS)</div>
+        <div class="opt-desc">Максимально очистит видеопамять на GPU (например, перед запуском игры или тяжёлой генерации).</div>
+      </button>`;
+    modal.classList.add("open");
+    const state = await fetch("/api/vram/inspect").then(r => r.json());
+    renderMemStateInModal(state, true);
+    document.getElementById("memModalStatus").textContent = "";
+  }
+
+  async function monitorResolve(action, targets, pid) {
+    const stEl = document.getElementById("memModalStatus");
+    stEl.textContent = "⏳ Освобождаю память...";
+    const resp = await fetch("/api/vram/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, targets: targets || [], pid }),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      renderMemStateInModal(data.state, true);
+      stEl.innerHTML = `<span class="ok-msg">✅ ${(data.actions_taken || []).join(" · ") || "Обновлено"}</span>`;
+      pollActivity();
+    } else {
+      stEl.innerHTML = `<span class="err">${data.detail}</span>`;
+    }
+  }
+
+  function closeMemModal(result) {
+    document.getElementById("memGuardModal").classList.remove("open");
+    if (memModalResolver) {
+      const fn = memModalResolver;
+      memModalResolver = null;
+      fn(result);
+    }
+  }
+
+  async function ensureMemoryOrAsk(reqObj) {
+    try {
+      const pf = await fetch("/api/vram/preflight", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reqObj),
+      }).then(r => r.json());
+
+      if (!pf.needs_confirmation) {
+        return { mode: "normal" };
+      }
+
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+      document.getElementById("memModalTitle").textContent = "⚠️ Внимание: не хватает видеопамяти (VRAM)";
+      document.getElementById("memModalWarning").textContent = pf.warning_message || "";
+      document.getElementById("memModalStatus").textContent = "";
+      renderMemStateInModal(pf.state, false);
+
+      const optsEl = document.getElementById("memOptionsList");
+      optsEl.innerHTML = (pf.options || []).map((opt, idx) => `
+        <button class="opt-btn ${opt.recommended ? "rec" : ""}" id="memOpt-${idx}">
+          <div class="opt-title">${esc(opt.title)}</div>
+          <div class="opt-desc">${esc(opt.description)}</div>
+        </button>`).join("");
+
+      const modal = document.getElementById("memGuardModal");
+      modal.classList.add("open");
+
+      return await new Promise((resolve) => {
+        memModalResolver = resolve;
+        (pf.options || []).forEach((opt, idx) => {
+          document.getElementById(`memOpt-${idx}`).onclick = async () => {
+            const stEl = document.getElementById("memModalStatus");
+            if (opt.id === "force_overflow") {
+              closeMemModal({ mode: "force_overflow" });
+              return;
+            }
+            stEl.textContent = "⏳ Выполняю освобождение памяти...";
+            const res = await fetch("/api/vram/resolve", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: opt.id,
+                targets: opt.targets || [],
+                pid: opt.pid || null,
+              }),
+            });
+            const rdata = await res.json();
+            if (!res.ok) {
+              stEl.innerHTML = `<span class="err">${rdata.detail}</span>`;
+              return;
+            }
+            pollActivity();
+            closeMemModal({ mode: opt.id === "sequential" ? "sequential" : "resolved" });
+          };
+        });
+      });
+    } catch (e) {
+      return { mode: "normal" };
+    }
   }
 
   refreshAll();
