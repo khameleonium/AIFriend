@@ -247,7 +247,10 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
 
     dlgs = client.get("/api/chats/dialogs")
     assert dlgs.status_code == 200
-    assert isinstance(dlgs.json()["dialogs"], list)
+    dlgs_body = dlgs.json()
+    assert isinstance(dlgs_body["dialogs"], list)
+    assert isinstance(dlgs_body["messengers"], list)
+    assert any(m["chat_id"] == "max_web" for m in dlgs_body["messengers"])
 
     multi = client.post(
         "/api/chats/rules",
@@ -272,3 +275,37 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     )
     assert h_re.status_code == 200 and h_re.json()["matched"] is True
     assert client.delete(f"/api/chats/rules/{mid}").status_code == 200
+
+
+def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
+    from aifriend.chats.browser_cdp import parse_discover_payload
+    from aifriend.chats.service import extract_dialogs_from_snapshot
+
+    # Double-encoded JSON string wrapped in @playwright/mcp Markdown output
+    pw_md = (
+        "### Result\n"
+        '"{\\"dialogs\\":[\\"Женя\\",\\"Рабочий чат\\",\\"Мама\\"],'
+        '\\"needs_login\\":false,\\"page_title\\":\\"Telegram\\"}"\n'
+        "### Ran Playwright code\n"
+        "```js\nawait page.evaluate(...);\n```"
+    )
+    parsed = parse_discover_payload(pw_md)
+    assert parsed["dialogs"] == ["Женя", "Рабочий чат", "Мама"]
+    assert parsed["needs_login"] is False
+
+    # Accessibility snapshot fallback extraction
+    snap = (
+        '- listitem "Женя"\n'
+        '- listitem "Рабочий чат"\n'
+        '- button "Поиск"\n'
+        '- link "Новости ИИ"\n'
+    )
+    items, needs_login = extract_dialogs_from_snapshot(snap)
+    assert items == ["Женя", "Рабочий чат", "Новости ИИ"]
+    assert needs_login is False
+
+    # Login/QR screen detection
+    qr_snap = 'heading "Войти по QR-коду"\nbutton "Вход по номеру телефона"'
+    qr_items, qr_login = extract_dialogs_from_snapshot(qr_snap)
+    assert qr_items == []
+    assert qr_login is True

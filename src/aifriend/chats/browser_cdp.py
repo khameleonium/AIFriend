@@ -105,32 +105,103 @@ async def read_open_tab_text(ws_url: str, *, max_chars: int = 8000) -> str:
 _DISCOVER_DIALOGS_JS = (
     "(() => {"
     "  const found = new Set();"
+    "  const bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 3500);"
+    "  const loginRe = /(войти по qr|отсканируйте qr|log in by qr|scan qr|вход по номеру|"
+    "введите номер телефона|enter your phone|link with phone|связать устройство|use whatsapp on)/i;"
     "  const sels = ["
-    "    '[role=\"listitem\"]', '[role=\"row\"]', '[role=\"option\"]',"
-    "    '.chatlist-chat', '.ListItem', '[data-testid=\"cell-frame-title\"]',"
-    "    '[class*=\"dialog\"]', '[class*=\"chat-item\"]', '[class*=\"peer-title\"]',"
-    "    'aside a', 'nav a', '[aria-label]'"
+    "    '.chatlist-chat .peer-title', '.ListItem .fullName', '.ListItem .title',"
+    "    '[data-testid=\"cell-frame-title\"]', '[data-testid*=\"chat\"]',"
+    "    '[role=\"listitem\"]', '[role=\"row\"]', '[role=\"option\"]', '[role=\"gridcell\"]',"
+    "    '[class*=\"dialog\"]', '[class*=\"chat-item\"]', '[class*=\"chatItem\"]',"
+    "    '[class*=\"peer-title\"]', '[class*=\"conversation\"]', '[class*=\"contact\"]',"
+    "    'aside a', 'aside button', 'aside li', 'nav a'"
     "  ];"
     "  const skip = /^(поиск|search|настройки|settings|архив|archive|меню|menu|"
-    "чаты|chats|все чаты|контакты|звонки|папки)$/i;"
+    "чаты|chats|все чаты|контакты|contacts|звонки|calls|папки|folders|профиль|profile|"
+    "избранное|новые|непрочитанные|unread|all|войти|вход|далее|next|назад|back|закрыть|close)$/i;"
+    "  const noiseRe = /^(\\d{1,2}[:.]\\d{2}|\\d+|вчера|сегодня|yesterday|today|online|в сети)$/i;"
     "  for (const s of sels) {"
     "    document.querySelectorAll(s).forEach(el => {"
     "      if (!el || !el.offsetParent) return;"
+    "      const rect = el.getBoundingClientRect();"
+    "      if (rect.width < 40 || rect.height < 14) return;"
     "      const raw = (el.innerText || el.getAttribute('aria-label') || '').trim();"
     "      if (!raw) return;"
     "      const firstLine = raw.split(/\\r?\\n/).map(x => x.trim())"
-    "        .find(x => x.length >= 2 && x.length <= 64);"
-    "      if (!firstLine || skip.test(firstLine) || /^\\d{1,2}:\\d{2}$/.test(firstLine)) return;"
+    "        .find(x => x.length >= 2 && x.length <= 64 && !noiseRe.test(x));"
+    "      if (!firstLine || skip.test(firstLine) || noiseRe.test(firstLine)) return;"
+    "      if (/^https?:\\/\\//i.test(firstLine)) return;"
     "      found.add(firstLine);"
     "    });"
     "  }"
-    "  return JSON.stringify([...found].slice(0, 120));"
+    "  const dialogs = [...found].slice(0, 150);"
+    "  const needsLogin = dialogs.length <= 3 && loginRe.test(bodyText);"
+    "  return JSON.stringify({"
+    "    dialogs: needsLogin ? [] : dialogs,"
+    "    needs_login: needsLogin,"
+    "    page_title: document.title || '',"
+    "    url: location.href || ''"
+    "  });"
     "})()"
 )
 
 
-async def discover_dialogs_from_tab(ws_url: str) -> list[str]:
-    """Extract visible chat/contact names from an already-open web chat tab via CDP."""
+def parse_discover_payload(raw_value: Any) -> dict[str, Any]:
+    """
+    Parse either a JSON object/list or a double-encoded JSON string (as returned
+    by ``@playwright/mcp`` ``browser_evaluate`` wrapped in Markdown).
+    """
+    if isinstance(raw_value, dict):
+        dialogs = [str(x).strip() for x in (raw_value.get("dialogs") or []) if str(x).strip()]
+        return {
+            "dialogs": list(dict.fromkeys(dialogs)),
+            "needs_login": bool(raw_value.get("needs_login")),
+            "page_title": str(raw_value.get("page_title") or ""),
+            "url": str(raw_value.get("url") or ""),
+        }
+    if isinstance(raw_value, list):
+        return {
+            "dialogs": list(dict.fromkeys(str(x).strip() for x in raw_value if str(x).strip())),
+            "needs_login": False,
+            "page_title": "",
+            "url": "",
+        }
+
+    text = str(raw_value or "").strip()
+    if not text:
+        return {"dialogs": [], "needs_login": False, "page_title": "", "url": ""}
+
+    # Try direct JSON decode first (handles JSON string containing JSON!)
+    candidates: list[str] = [text]
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("{", "[", '"')):
+            candidates.append(stripped)
+    # Also extract outer {...} or [...] slice if embedded in markdown prose
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
+        s_idx = text.find(open_ch)
+        e_idx = text.rfind(close_ch)
+        if s_idx != -1 and e_idx > s_idx:
+            candidates.append(text[s_idx : e_idx + 1])
+
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(obj, str):
+            try:
+                obj = json.loads(obj)
+            except Exception:
+                continue
+        if isinstance(obj, (dict, list)):
+            return parse_discover_payload(obj)
+
+    return {"dialogs": [], "needs_login": False, "page_title": "", "url": ""}
+
+
+async def discover_dialogs_from_tab(ws_url: str) -> dict[str, Any]:
+    """Extract visible chat/contact names + login state from an already-open tab via CDP."""
     async with websockets.connect(
         ws_url, open_timeout=5, close_timeout=3, max_size=4_000_000
     ) as ws:
@@ -145,14 +216,9 @@ async def discover_dialogs_from_tab(ws_url: str) -> list[str]:
             msg = json.loads(raw)
             if msg.get("id") != 2:
                 continue
-            val = (msg.get("result") or {}).get("result", {}).get("value", "[]")
-            try:
-                parsed = json.loads(str(val))
-                if isinstance(parsed, list):
-                    return [str(x).strip() for x in parsed if str(x).strip()]
-            except Exception:
-                return []
-    return []
+            val = (msg.get("result") or {}).get("result", {}).get("value", "{}")
+            return parse_discover_payload(val)
+    return {"dialogs": [], "needs_login": False, "page_title": "", "url": ""}
 
 
 def get_cdp_launch_hint(cdp_port: int = 9222) -> dict[str, Any]:

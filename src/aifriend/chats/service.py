@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from aifriend.chats.browser_cdp import (
     get_cdp_launch_hint,
     launch_browser_with_cdp,
     list_open_browser_tabs,
+    parse_discover_payload,
     read_open_tab_text,
 )
 from aifriend.chats.store import WebChatEntry, WebChatRegistry
@@ -33,6 +35,47 @@ from aifriend.pc_control.confirmations import PendingAction, PendingActionManage
 from aifriend.pc_control.mcp_client import MCPToolHub
 from aifriend.platform import get_platform_adapter
 from aifriend.portable import configure_portable_env
+
+_SNAPSHOT_ITEM_RE = re.compile(
+    r"(?:listitem|row|option|link|button|gridcell)\s+\"([^\"]{2,64})\"",
+    re.IGNORECASE,
+)
+_SNAPSHOT_SKIP_RE = re.compile(
+    r"^(?:поиск|search|настройки|settings|архив|archive|меню|menu|чаты|chats|все чаты|"
+    r"контакты|contacts|звонки|calls|папки|folders|профиль|profile|войти|вход|далее|"
+    r"next|назад|back|закрыть|close|\d{1,2}[:.]\d{2}|\d+|online|в сети|сегодня|вчера)$",
+    re.IGNORECASE,
+)
+_SNAPSHOT_LOGIN_RE = re.compile(
+    r"(?:войти по qr|отсканируйте qr|log in by qr|scan qr|вход по номеру|"
+    r"введите номер телефона|enter your phone|link with phone|связать устройство)",
+    re.IGNORECASE,
+)
+
+
+def extract_dialogs_from_snapshot(snapshot_text: str) -> tuple[list[str], bool]:
+    """Fallback dialog extractor from Playwright accessibility-tree snapshots."""
+    if not snapshot_text:
+        return [], False
+    found: list[str] = []
+    seen: set[str] = set()
+    for m in _SNAPSHOT_ITEM_RE.finditer(snapshot_text):
+        raw = m.group(1).strip()
+        first = raw.splitlines()[0].strip() if raw else ""
+        if not first or len(first) < 2 or len(first) > 64:
+            continue
+        if _SNAPSHOT_SKIP_RE.match(first) or first.startswith(("http://", "https://")):
+            continue
+        key = first.lower()
+        if key not in seen:
+            seen.add(key)
+            found.append(first)
+        if len(found) >= 120:
+            break
+    needs_login = len(found) <= 3 and bool(_SNAPSHOT_LOGIN_RE.search(snapshot_text))
+    if needs_login:
+        return [], True
+    return found, False
 
 
 def _find_chromium_binary() -> str | None:
@@ -283,10 +326,11 @@ class ChatsService:
     async def discover_chat_dialogs(self, chat_ids: list[str]) -> dict[str, Any]:
         """
         Scan the user's open browser (CDP 9222) or portable Playwright MCP profile
-        to list all real dialog/contact names for interactive search & multi-select.
+        to list all real dialog/contact names grouped by messenger with clear diagnostics.
         """
         open_tabs = await list_open_browser_tabs()
         discovered: list[dict[str, str]] = []
+        messengers: list[dict[str, Any]] = []
         sources: dict[str, str] = {}
 
         for cid in chat_ids:
@@ -295,56 +339,110 @@ class ChatsService:
                 continue
             names: list[str] = []
             src = "none"
+            status = "empty"
+            msg_text = ""
+            needs_login = False
 
             # Priority 1: Already-open browser tab (CDP 9222 — zero re-login!)
             tab = find_matching_open_tab(open_tabs, entry.url)
             if tab is not None:
                 try:
-                    names = await discover_dialogs_from_tab(tab.ws_url)
+                    payload = await discover_dialogs_from_tab(tab.ws_url)
+                    names = list(payload.get("dialogs") or [])
+                    needs_login = bool(payload.get("needs_login"))
                     if names:
                         src = "browser_cdp"
-                except Exception:
-                    names = []
+                        status = "ok"
+                        msg_text = f"Считано из открытой вкладки браузера ({len(names)})."
+                    elif needs_login:
+                        src = "browser_cdp"
+                        status = "needs_login"
+                        msg_text = "В открытой вкладке браузера требуется вход (QR / логин)."
+                except Exception as exc:
+                    msg_text = f"CDP: {exc}"
 
             # Priority 2: Portable Playwright MCP profile
-            if not names:
+            if not names and not needs_login:
                 try:
                     await self.mcp_hub.call_server_tool(
                         "playwright", "browser_navigate", {"url": entry.url}
                     )
-                    await asyncio.sleep(2.5)
-                    eval_res = await self.mcp_hub.call_server_tool(
-                        "playwright",
-                        "browser_evaluate",
-                        {"function": f"() => {_DISCOVER_DIALOGS_JS}"},
-                    )
-                    m_json = eval_res.strip()
-                    start_i = m_json.find("[")
-                    end_i = m_json.rfind("]")
-                    if start_i != -1 and end_i > start_i:
-                        parsed = json.loads(m_json[start_i : end_i + 1])
-                        if isinstance(parsed, list):
-                            names = [str(x).strip() for x in parsed if str(x).strip()]
-                            src = "playwright_mcp"
-                except Exception:
-                    pass
+                    for attempt in range(3):
+                        await asyncio.sleep(2.0)
+                        eval_res = await self.mcp_hub.call_server_tool(
+                            "playwright",
+                            "browser_evaluate",
+                            {"function": f"() => {_DISCOVER_DIALOGS_JS}"},
+                        )
+                        payload = parse_discover_payload(eval_res)
+                        names = list(payload.get("dialogs") or [])
+                        needs_login = bool(payload.get("needs_login"))
+                        if names or needs_login:
+                            break
+                        if attempt == 2:
+                            # Fallback to accessibility snapshot if DOM selectors missed SPA items
+                            snap = await self.mcp_hub.call_server_tool(
+                                "playwright", "browser_snapshot", {}
+                            )
+                            snap_names, snap_login = extract_dialogs_from_snapshot(snap)
+                            if snap_names:
+                                names = snap_names
+                            elif snap_login:
+                                needs_login = True
+
+                    if names:
+                        src = "playwright_mcp"
+                        status = "ok"
+                        msg_text = f"Считано через профиль Playwright ({len(names)})."
+                    elif needs_login:
+                        src = "playwright_mcp"
+                        status = "needs_login"
+                        msg_text = (
+                            "Открыта страница входа (QR / телефон). Нажми «🔑 Войти» "
+                            "или подключи свой уже открытый браузер через CDP 9222."
+                        )
+                    else:
+                        status = "empty"
+                        msg_text = (
+                            "Диалоги на странице не найдены — проверь, что в этом "
+                            "мессенджере выполнен вход и список чатов загрузился."
+                        )
+                except Exception as exc:
+                    status = "error"
+                    msg_text = f"Не удалось просканировать через Playwright: {exc}"
 
             if names:
                 self._save_cached_dialogs(cid, names)
             else:
-                names = self.get_cached_dialogs(cid).get(cid, [])
-                if names:
+                cached = self.get_cached_dialogs(cid).get(cid, [])
+                if cached:
+                    names = cached
                     src = "cache"
+                    status = "ok"
+                    msg_text = f"Показан сохранённый список ({len(names)})."
 
             sources[cid] = src
+            messengers.append(
+                {
+                    "chat_id": cid,
+                    "chat_name": entry.name,
+                    "url": entry.url,
+                    "source": src,
+                    "status": status,
+                    "message": msg_text,
+                    "dialogs": names,
+                }
+            )
             for n in names:
                 discovered.append({"chat_id": cid, "chat_name": entry.name, "title": n})
 
         return {
             "ok": True,
             "dialogs": discovered,
+            "messengers": messengers,
             "sources": sources,
             "count": len(discovered),
+            "cdp_connected": bool(open_tabs),
         }
 
     async def _summarize_chat_snapshot(self, chat_name: str, snapshot_text: str) -> str:

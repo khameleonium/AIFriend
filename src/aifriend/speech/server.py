@@ -2136,12 +2136,32 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     async def chats_cached_dialogs() -> dict[str, Any]:
         cached = chats_service.get_cached_dialogs()
         flat: list[dict[str, str]] = []
-        for cid, names in cached.items():
-            entry = chats_service.registry.get(cid)
-            cname = entry.name if entry else cid
+        messengers: list[dict[str, Any]] = []
+        for entry in chats_service.registry.list_chats():
+            names = cached.get(entry.id, [])
+            messengers.append(
+                {
+                    "chat_id": entry.id,
+                    "chat_name": entry.name,
+                    "url": entry.url,
+                    "source": "cache" if names else "none",
+                    "status": "ok" if names else "empty",
+                    "message": (
+                        f"В кэше: {len(names)} чатов."
+                        if names
+                        else "Ещё не сканировался — нажми «🔄 Пересканировать»."
+                    ),
+                    "dialogs": names,
+                }
+            )
             for n in names:
-                flat.append({"chat_id": cid, "chat_name": cname, "title": n})
-        return {"dialogs": flat, "by_chat": cached}
+                flat.append({"chat_id": entry.id, "chat_name": entry.name, "title": n})
+        return {
+            "dialogs": flat,
+            "messengers": messengers,
+            "by_chat": cached,
+            "count": len(flat),
+        }
 
     @app.post("/api/chats/discover")
     async def chats_discover_dialogs(payload: ChatDiscoverPayload) -> dict[str, Any]:

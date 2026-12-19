@@ -703,6 +703,58 @@
     .opt-btn.rec { border-color: rgba(34, 197, 94, 0.55); background: rgba(34, 197, 94, 0.08); }
     .opt-btn .opt-title { font-weight: 600; font-size: 0.86rem; }
     .opt-btn .opt-desc { font-size: 0.77rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
+
+    /* ================= CHAT / MESSENGER PICKER MODAL ================= */
+    #chatPickerModal { z-index: 320; }
+    .chat-picker-card {
+      width: 100%; max-width: 820px; max-height: 88vh;
+      display: flex; flex-direction: column;
+      background: var(--panel); border: 1px solid rgba(59, 130, 246, 0.45);
+      border-radius: var(--radius-lg); padding: 18px 20px; box-shadow: var(--shadow-float);
+    }
+    .chat-picker-scroll {
+      position: relative; flex: 1 1 auto; overflow-y: auto; min-height: 220px; max-height: 52vh;
+      border: 1px solid var(--border); border-radius: var(--radius-md);
+      background: var(--surface-0); padding: 10px 12px; margin: 10px 0;
+      user-select: none;
+    }
+    .chat-picker-group {
+      margin-bottom: 12px; padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .chat-picker-group:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+    .chat-picker-group-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      flex-wrap: wrap; margin-bottom: 8px;
+    }
+    .chat-picker-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 6px;
+    }
+    .chat-picker-item {
+      display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+      border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2);
+      cursor: pointer; font-size: 0.82rem; transition: border-color 0.12s, background 0.12s;
+      overflow: hidden;
+    }
+    .chat-picker-item:hover { border-color: rgba(59, 130, 246, 0.6); }
+    .chat-picker-item.selected {
+      border-color: rgba(34, 197, 94, 0.7); background: rgba(34, 197, 94, 0.14);
+    }
+    .chat-picker-item.marquee-hit {
+      border-color: rgba(59, 130, 246, 0.95); background: rgba(59, 130, 246, 0.22);
+    }
+    .chat-picker-item input[type="checkbox"] {
+      width: 15px; height: 15px; flex: 0 0 auto; margin: 0; cursor: pointer;
+    }
+    .chat-picker-item span {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto;
+    }
+    #chatPickerMarquee {
+      display: none; position: fixed; z-index: 360; pointer-events: none;
+      border: 1.5px solid #60a5fa; background: rgba(59, 130, 246, 0.18);
+      border-radius: 4px;
+    }
   </style>
 </head>
 <body>
@@ -1858,17 +1910,16 @@
 
       <div class="drawer-section">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-          <div class="drawer-section-title" style="margin:0;">🔍 Выбор конкретных чатов из браузера (с поиском)</div>
-          <button type="button" class="chip" onclick="discoverDialogsForRule()">🔍 Считать чаты</button>
+          <div class="drawer-section-title" style="margin:0;">🔍 Выбор конкретных чатов из браузера</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="chip" id="btnScanChatsRule" onclick="discoverDialogsForRule()">🔍 Считать чаты</button>
+            <button type="button" class="primary" id="btnOpenChatPicker" style="padding:5px 11px;font-size:0.78rem;"
+                    onclick="openChatPickerModal()">📋 Выбрать найденные (0)</button>
+          </div>
         </div>
-        <div class="row">
-          <input id="ruleDialogSearch" placeholder="Интерактивный поиск по чатам (поддерживает и RegExp, напр.: ^Жен.*)"
-                 oninput="renderDiscoveredDialogsPicker()" />
-          <button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.78rem;"
-                  onclick="addAllFilteredDialogsToRule()" title="Добавить все найденные в фильтр через запятую">✅ Выбрать найденные</button>
+        <div id="ruleDiscoverStatus" class="small" style="margin-top:4px;line-height:1.45;">
+          Нажми «🔍 Считать чаты», затем «📋 Выбрать найденные», чтобы отметить нужные мессенджеры и чаты галочками или рамкой.
         </div>
-        <div id="ruleDiscoverStatus" class="small" style="margin-top:4px;"></div>
-        <div id="ruleDiscoveredList" class="chips" style="max-height:110px;overflow-y:auto;margin-top:6px;"></div>
       </div>
 
       <div class="drawer-section">
@@ -2005,6 +2056,62 @@
     <div id="memModalStatus" class="small" style="margin-top:8px;"></div>
   </div>
 </div>
+
+<!-- MODAL: INTERACTIVE MESSENGER & CHAT PICKER (CHECKBOXES + SEARCH + MARQUEE BOX) -->
+<div id="chatPickerModal" class="modal-backdrop" onclick="if(event.target===this) closeChatPickerModal()">
+  <div class="chat-picker-card">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem;">📋 Выбор мессенджеров и чатов</h2>
+        <div class="small" style="margin-top:2px;">
+          Отмечай чаты <strong>галочками</strong> или <strong>выделяй рамкой</strong> (зажми ЛКМ и протяни; <code>Alt+рамка</code> снимает выделение).
+        </div>
+      </div>
+      <button type="button" class="ghost" onclick="closeChatPickerModal()">✕</button>
+    </div>
+
+    <div class="row" style="align-items:center;gap:8px;">
+      <input id="chatPickerSearch" style="flex:1 1 260px;"
+             placeholder="🔎 Поиск чатов по любому совпадению символов (напр.: жен, раб, дом)..."
+             oninput="renderChatPickerModal()" />
+      <label class="check-row" style="flex:0 0 auto;margin:0;white-space:nowrap;" title="Включить поиск по регулярным выражениям (RegExp)">
+        <input id="chatPickerUseRegex" type="checkbox" onchange="renderChatPickerModal()" />
+        <span><code>.*</code> RegExp</span>
+      </label>
+      <button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.78rem;"
+              onclick="discoverDialogsForRule(true)">🔄 Пересканировать</button>
+    </div>
+
+    <div class="row" style="align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="chip" onclick="chatPickerSelectAllVisible(true)">☑ Выбрать все видимые</button>
+        <button type="button" class="chip" onclick="chatPickerSelectAllVisible(false)">☐ Снять все</button>
+        <span id="chatPickerCountBadge" class="badge">Выбрано: 0</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <span class="small">Добавить в поле:</span>
+        <select id="chatPickerTargetField" style="width:auto;padding:4px 8px;font-size:0.78rem;">
+          <option value="dialog">💬 Диалоги / чаты</option>
+          <option value="sender">👤 От кого (контакты)</option>
+          <option value="both">💬+👤 В оба поля</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="chatPickerScroll" class="chat-picker-scroll">
+      <div id="chatPickerBody"></div>
+    </div>
+
+    <div id="chatPickerStatus" class="small" style="margin-bottom:8px;"></div>
+
+    <div class="row" style="justify-content:flex-end;gap:8px;">
+      <button type="button" class="secondary" style="flex:0 0 auto;" onclick="closeChatPickerModal()">Отмена</button>
+      <button type="button" class="success" id="btnConfirmChatPicker" style="flex:0 0 auto;"
+              onclick="confirmChatPickerSelection()">✅ ОК — добавить выбранные (0)</button>
+    </div>
+  </div>
+</div>
+<div id="chatPickerMarquee"></div>
 
 <script>
   let currentVramProfile = "live_dialogue";
@@ -4064,71 +4171,361 @@
     inp.focus();
   }
 
+  let cachedDiscoveredMessengers = [];
+  let chatPickerSelectedKeys = new Set(); // key format: `${chat_id}::${title}`
+  let chatPickerMarqueeBound = false;
+
+  function chatPickerItemKey(chatId, title) {
+    return `${chatId}::${title}`;
+  }
+
+  function updateChatPickerTriggerButton() {
+    const btn = document.getElementById("btnOpenChatPicker");
+    if (btn) {
+      btn.textContent = `📋 Выбрать найденные (${cachedDiscoveredDialogs.length})`;
+    }
+  }
+
   async function loadCachedDiscoveredDialogs() {
     try {
       const data = await fetch("/api/chats/dialogs").then(r => r.json());
       cachedDiscoveredDialogs = data.dialogs || [];
-      renderDiscoveredDialogsPicker();
+      cachedDiscoveredMessengers = data.messengers || [];
+      updateChatPickerTriggerButton();
     } catch (e) {}
   }
 
-  async function discoverDialogsForRule() {
+  async function discoverDialogsForRule(fromModal = false) {
     const st = document.getElementById("ruleDiscoverStatus");
+    const modalSt = document.getElementById("chatPickerStatus");
+    const scanBtn = document.getElementById("btnScanChatsRule");
     const cids = getSelectedRuleChatIds();
-    st.textContent = "🔍 Считываю открытые чаты и контакты из браузера (CDP / Playwright)...";
-    const resp = await fetch("/api/chats/discover", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_ids: cids }),
+    const busyMsg = "⏳ Считываю чаты из браузера (сначала открытые вкладки CDP 9222, затем профиль Playwright)...";
+    if (st) st.textContent = busyMsg;
+    if (modalSt && fromModal) modalSt.textContent = busyMsg;
+    if (scanBtn) scanBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/chats/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_ids: cids }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        const errHtml = `<span class="err">${data.detail || "Ошибка сканирования"}</span>`;
+        if (st) st.innerHTML = errHtml;
+        if (modalSt && fromModal) modalSt.innerHTML = errHtml;
+        return;
+      }
+
+      cachedDiscoveredDialogs = data.dialogs || [];
+      cachedDiscoveredMessengers = data.messengers || [];
+      updateChatPickerTriggerButton();
+
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const perLines = cachedDiscoveredMessengers.map(m => {
+        const icon = m.status === "ok" ? "✅" : (m.status === "needs_login" ? "🔑" : "⚠️");
+        const extraBtn = m.status === "needs_login"
+          ? ` <button type="button" class="chip" style="padding:1px 7px;font-size:0.72rem;" onclick="loginWebChat('${esc(m.chat_id)}')">🔑 Войти</button>`
+          : "";
+        return `<div>${icon} <strong>${esc(m.chat_name)}:</strong> ${esc(m.message || ("найдено " + (m.dialogs || []).length))}${extraBtn}</div>`;
+      }).join("");
+
+      const summaryHtml = cachedDiscoveredDialogs.length
+        ? `<div class="ok-msg">✅ Найдено чатов: <strong>${cachedDiscoveredDialogs.length}</strong>. Нажми <strong>«📋 Выбрать найденные»</strong>, чтобы отметить нужные!</div>${perLines}`
+        : `<div>⚠️ Чаты не найдены. ${!data.cdp_connected ? 'Если мессенджеры уже открыты в твоём браузере, подключи его через <strong>CDP 9222</strong> (кнопка «🚀 Запустить браузер с CDP» на вкладке Чаты) или войди через «🔑 Войти».' : ''}</div>${perLines}`;
+
+      if (st) st.innerHTML = summaryHtml;
+      if (modalSt) modalSt.innerHTML = summaryHtml;
+
+      if (fromModal || document.getElementById("chatPickerModal")?.classList.contains("open")) {
+        renderChatPickerModal();
+      }
+    } finally {
+      if (scanBtn) scanBtn.disabled = false;
+    }
+  }
+
+  function openChatPickerModal() {
+    const modal = document.getElementById("chatPickerModal");
+    if (!modal) return;
+    // Pre-select chats that are already present in the rule's filter inputs
+    chatPickerSelectedKeys = new Set();
+    const existingTokens = [
+      ...(document.getElementById("ruleDialogFilter")?.value || "").split(","),
+      ...(document.getElementById("ruleSenderFilter")?.value || "").split(","),
+    ].map(s => s.trim().toLowerCase()).filter(Boolean);
+
+    cachedDiscoveredMessengers.forEach(m => {
+      (m.dialogs || []).forEach(title => {
+        if (existingTokens.includes(String(title).toLowerCase())) {
+          chatPickerSelectedKeys.add(chatPickerItemKey(m.chat_id, title));
+        }
+      });
     });
-    const data = await resp.json();
-    if (!resp.ok) {
-      st.innerHTML = `<span class="err">${data.detail}</span>`;
+
+    // Default target field based on rule mode
+    const mode = document.getElementById("ruleMode")?.value || "digest";
+    const targetSel = document.getElementById("chatPickerTargetField");
+    if (targetSel) {
+      targetSel.value = mode === "watch_person" ? "sender" : "dialog";
+    }
+
+    const searchEl = document.getElementById("chatPickerSearch");
+    if (searchEl) searchEl.value = "";
+    const regexEl = document.getElementById("chatPickerUseRegex");
+    if (regexEl) regexEl.checked = false;
+
+    modal.classList.add("open");
+    bindChatPickerMarquee();
+    renderChatPickerModal();
+    if (searchEl) setTimeout(() => searchEl.focus(), 50);
+  }
+
+  function closeChatPickerModal() {
+    const modal = document.getElementById("chatPickerModal");
+    if (modal) modal.classList.remove("open");
+    const box = document.getElementById("chatPickerMarquee");
+    if (box) box.style.display = "none";
+  }
+
+  function chatPickerMatchesQuery(text, query, useRegex) {
+    if (!query) return true;
+    const val = String(text || "");
+    if (useRegex) {
+      try {
+        return new RegExp(query, "i").test(val);
+      } catch (e) {
+        return val.toLowerCase().includes(query.toLowerCase());
+      }
+    }
+    return val.toLowerCase().includes(query.toLowerCase());
+  }
+
+  function updateChatPickerCounters() {
+    const count = chatPickerSelectedKeys.size;
+    const badge = document.getElementById("chatPickerCountBadge");
+    if (badge) badge.textContent = `Выбрано: ${count}`;
+    const okBtn = document.getElementById("btnConfirmChatPicker");
+    if (okBtn) okBtn.textContent = `✅ ОК — добавить выбранные (${count})`;
+  }
+
+  function toggleChatPickerItem(chatId, title, forceChecked) {
+    const key = chatPickerItemKey(chatId, title);
+    if (typeof forceChecked === "boolean") {
+      if (forceChecked) chatPickerSelectedKeys.add(key);
+      else chatPickerSelectedKeys.delete(key);
+    } else if (chatPickerSelectedKeys.has(key)) {
+      chatPickerSelectedKeys.delete(key);
+    } else {
+      chatPickerSelectedKeys.add(key);
+    }
+    renderChatPickerModal();
+  }
+
+  function toggleChatPickerMessenger(chatId, checked) {
+    const q = (document.getElementById("chatPickerSearch")?.value || "").trim();
+    const useRe = Boolean(document.getElementById("chatPickerUseRegex")?.checked);
+    const group = cachedDiscoveredMessengers.find(m => m.chat_id === chatId);
+    if (!group) return;
+    (group.dialogs || []).forEach(title => {
+      if (!chatPickerMatchesQuery(title, q, useRe) && !chatPickerMatchesQuery(group.chat_name, q, useRe)) {
+        return;
+      }
+      const key = chatPickerItemKey(chatId, title);
+      if (checked) chatPickerSelectedKeys.add(key);
+      else chatPickerSelectedKeys.delete(key);
+    });
+    renderChatPickerModal();
+  }
+
+  function chatPickerSelectAllVisible(checked) {
+    const q = (document.getElementById("chatPickerSearch")?.value || "").trim();
+    const useRe = Boolean(document.getElementById("chatPickerUseRegex")?.checked);
+    if (!checked && !q) {
+      chatPickerSelectedKeys.clear();
+      renderChatPickerModal();
       return;
     }
-    cachedDiscoveredDialogs = data.dialogs || [];
-    st.innerHTML = cachedDiscoveredDialogs.length
-      ? `<span class="ok-msg">✅ Найдено диалогов/контактов: ${cachedDiscoveredDialogs.length}. Кликай по нужным ниже, чтобы добавить в фильтр!</span>`
-      : '<span class="small">Диалоги не найдены — убедись, что ты вошёл в чат (через «🔑 Войти» или открытый браузер CDP 9222).</span>';
-    renderDiscoveredDialogsPicker();
-  }
-
-  function getFilteredDiscoveredDialogs() {
-    const q = (document.getElementById("ruleDialogSearch")?.value || "").trim();
-    if (!q) return cachedDiscoveredDialogs;
-    let re = null;
-    try { re = new RegExp(q, "i"); } catch (e) {}
-    return cachedDiscoveredDialogs.filter(d => {
-      if (re) return re.test(d.title) || re.test(d.chat_name);
-      return d.title.toLowerCase().includes(q.toLowerCase());
+    cachedDiscoveredMessengers.forEach(m => {
+      (m.dialogs || []).forEach(title => {
+        if (!chatPickerMatchesQuery(title, q, useRe) && !chatPickerMatchesQuery(m.chat_name, q, useRe)) {
+          return;
+        }
+        const key = chatPickerItemKey(m.chat_id, title);
+        if (checked) chatPickerSelectedKeys.add(key);
+        else chatPickerSelectedKeys.delete(key);
+      });
     });
+    renderChatPickerModal();
   }
 
-  function renderDiscoveredDialogsPicker() {
-    const host = document.getElementById("ruleDiscoveredList");
-    if (!host) return;
+  function renderChatPickerModal() {
+    const body = document.getElementById("chatPickerBody");
+    if (!body) return;
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    const list = getFilteredDiscoveredDialogs();
-    if (!cachedDiscoveredDialogs.length) {
-      host.innerHTML = '<span class="small">Нажми «🔍 Считать чаты», чтобы увидеть живой список всех диалогов и контактов.</span>';
-      return;
-    }
-    if (!list.length) {
-      host.innerHTML = '<span class="small">По запросу ничего не найдено.</span>';
-      return;
-    }
-    host.innerHTML = list.slice(0, 60).map(d => `
-      <button type="button" class="chip" title="${esc(d.chat_name)}" onclick="appendDialogNameToRule('${esc(d.title)}')">
-        ➕ ${esc(d.title)}
-      </button>`).join("");
+    const q = (document.getElementById("chatPickerSearch")?.value || "").trim();
+    const useRe = Boolean(document.getElementById("chatPickerUseRegex")?.checked);
+
+    const groups = cachedDiscoveredMessengers.length
+      ? cachedDiscoveredMessengers
+      : cachedWebChats.map(c => ({
+          chat_id: c.id,
+          chat_name: c.name,
+          url: c.url,
+          source: "none",
+          status: "empty",
+          message: "Ещё не сканировался — нажми «🔄 Пересканировать».",
+          dialogs: [],
+        }));
+
+    let totalVisible = 0;
+    const html = groups.map(m => {
+      const allDialogs = m.dialogs || [];
+      const messengerNameMatch = chatPickerMatchesQuery(m.chat_name, q, useRe);
+      const visible = allDialogs.filter(title =>
+        messengerNameMatch || chatPickerMatchesQuery(title, q, useRe)
+      );
+      if (q && allDialogs.length > 0 && visible.length === 0) return "";
+      totalVisible += visible.length;
+
+      const selectedInGroup = visible.filter(t => chatPickerSelectedKeys.has(chatPickerItemKey(m.chat_id, t))).length;
+      const allChecked = visible.length > 0 && selectedInGroup === visible.length;
+      const srcBadge = m.source === "browser_cdp" ? "⚡ CDP"
+        : (m.source === "playwright_mcp" ? "🌐 Playwright"
+        : (m.source === "cache" ? "💾 Кэш" : ""));
+
+      const loginAction = m.status === "needs_login"
+        ? `<button type="button" class="chip" onclick="loginWebChat('${esc(m.chat_id)}')">🔑 Войти в ${esc(m.chat_name)}</button>`
+        : "";
+
+      const itemsHtml = visible.length
+        ? `<div class="chat-picker-grid">${visible.map(title => {
+            const key = chatPickerItemKey(m.chat_id, title);
+            const isSel = chatPickerSelectedKeys.has(key);
+            return `<label class="chat-picker-item${isSel ? " selected" : ""}" data-chat-id="${esc(m.chat_id)}" data-title="${esc(title)}">
+              <input type="checkbox" ${isSel ? "checked" : ""} onchange="toggleChatPickerItem(this.closest('.chat-picker-item').dataset.chatId, this.closest('.chat-picker-item').dataset.title, this.checked)" />
+              <span title="${esc(title)}">${esc(title)}</span>
+            </label>`;
+          }).join("")}</div>`
+        : `<div class="small" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;">
+            <span>${esc(m.message || "Чаты не найдены.")}</span>${loginAction}
+          </div>`;
+
+      return `<div class="chat-picker-group">
+        <div class="chat-picker-group-head">
+          <label class="check-row" style="margin:0;font-weight:600;">
+            <input type="checkbox" ${allChecked ? "checked" : ""} ${visible.length ? "" : "disabled"}
+                   onchange="toggleChatPickerMessenger('${esc(m.chat_id)}', this.checked)" />
+            <span>💬 ${esc(m.chat_name)}</span>
+            <span class="small">(${selectedInGroup}/${visible.length})</span>
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${srcBadge ? `<span class="badge">${srcBadge}</span>` : ""}
+            <span class="small">${esc(m.url || "")}</span>
+          </div>
+        </div>
+        ${itemsHtml}
+      </div>`;
+    }).join("");
+
+    body.innerHTML = html || (
+      q
+        ? `<div class="small" style="padding:14px;text-align:center;">По запросу «${esc(q)}» совпадений не найдено.</div>`
+        : `<div class="small" style="padding:14px;text-align:center;">Список пуст. Нажми «🔄 Пересканировать», чтобы считать чаты из браузера.</div>`
+    );
+    updateChatPickerCounters();
   }
 
-  function appendDialogNameToRule(title) {
-    const targetId = (lastRuleFilterInput === "ruleDialogFilter" || lastRuleFilterInput === "ruleSenderFilter")
-      ? lastRuleFilterInput
-      : (document.getElementById("ruleMode").value === "watch_person" ? "ruleSenderFilter" : "ruleDialogFilter");
-    const inp = document.getElementById(targetId);
+  function bindChatPickerMarquee() {
+    if (chatPickerMarqueeBound) return;
+    chatPickerMarqueeBound = true;
+    const area = document.getElementById("chatPickerScroll");
+    const box = document.getElementById("chatPickerMarquee");
+    if (!area || !box) return;
+
+    let dragging = false;
+    let moved = false;
+    let suppressClickUntil = 0;
+    let startX = 0;
+    let startY = 0;
+    let uncheckMode = false;
+
+    area.addEventListener("click", (e) => {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    const getRect = (x1, y1, x2, y2) => ({
+      left: Math.min(x1, x2),
+      top: Math.min(y1, y2),
+      right: Math.max(x1, x2),
+      bottom: Math.max(y1, y2),
+    });
+
+    const intersects = (a, b) => !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+
+    area.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      // Don't hijack direct clicks on checkboxes or buttons
+      if (e.target.closest("input, button, select, a")) return;
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      uncheckMode = Boolean(e.altKey);
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const dx = Math.abs(e.clientX - startX);
+      const dy = Math.abs(e.clientY - startY);
+      if (!moved && dx < 6 && dy < 6) return;
+      moved = true;
+      const r = getRect(startX, startY, e.clientX, e.clientY);
+      box.style.display = "block";
+      box.style.left = `${r.left}px`;
+      box.style.top = `${r.top}px`;
+      box.style.width = `${r.right - r.left}px`;
+      box.style.height = `${r.bottom - r.top}px`;
+
+      area.querySelectorAll(".chat-picker-item").forEach(el => {
+        const ir = el.getBoundingClientRect();
+        el.classList.toggle("marquee-hit", intersects(r, ir));
+      });
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      box.style.display = "none";
+      if (!moved) return;
+      suppressClickUntil = Date.now() + 250;
+
+      const r = getRect(startX, startY, e.clientX, e.clientY);
+      let changed = false;
+      area.querySelectorAll(".chat-picker-item").forEach(el => {
+        el.classList.remove("marquee-hit");
+        if (intersects(r, el.getBoundingClientRect())) {
+          const key = chatPickerItemKey(el.dataset.chatId, el.dataset.title);
+          if (uncheckMode) chatPickerSelectedKeys.delete(key);
+          else chatPickerSelectedKeys.add(key);
+          changed = true;
+        }
+      });
+      if (changed) {
+        renderChatPickerModal();
+      }
+    });
+  }
+
+  function appendDialogNameToField(fieldId, title) {
+    const inp = document.getElementById(fieldId);
     if (!inp) return;
     const parts = inp.value.split(",").map(s => s.trim()).filter(Boolean);
     if (!parts.some(p => p.toLowerCase() === title.toLowerCase())) {
@@ -4137,10 +4534,37 @@
     }
   }
 
-  function addAllFilteredDialogsToRule() {
-    const list = getFilteredDiscoveredDialogs();
-    if (!list.length) return;
-    list.slice(0, 25).forEach(d => appendDialogNameToRule(d.title));
+  function confirmChatPickerSelection() {
+    const target = document.getElementById("chatPickerTargetField")?.value || "dialog";
+    const selectedChatIds = new Set(getSelectedRuleChatIds());
+    const chosenTitles = [];
+
+    chatPickerSelectedKeys.forEach(key => {
+      const idx = key.indexOf("::");
+      if (idx === -1) return;
+      const cid = key.slice(0, idx);
+      const title = key.slice(idx + 2);
+      if (cid) selectedChatIds.add(cid);
+      if (title) chosenTitles.push(title);
+    });
+
+    if (chosenTitles.length) {
+      // Ensure every messenger containing selected chats is checked in the rule
+      renderRuleChatCheckboxes([...selectedChatIds]);
+      chosenTitles.forEach(title => {
+        if (target === "dialog" || target === "both") {
+          appendDialogNameToField("ruleDialogFilter", title);
+        }
+        if (target === "sender" || target === "both") {
+          appendDialogNameToField("ruleSenderFilter", title);
+        }
+      });
+      const st = document.getElementById("ruleDiscoverStatus");
+      if (st) {
+        st.innerHTML = `<span class="ok-msg">✅ В правило добавлено чатов: <strong>${chosenTitles.length}</strong>.</span>`;
+      }
+    }
+    closeChatPickerModal();
   }
 
   function openChatRuleEditor(ruleId) {
@@ -5651,7 +6075,14 @@
 
   window.addEventListener("resize", scheduleUniformHeightSync);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeAllDrawers();
+    if (e.key === "Escape") {
+      const picker = document.getElementById("chatPickerModal");
+      if (picker && picker.classList.contains("open")) {
+        closeChatPickerModal();
+      } else {
+        closeAllDrawers();
+      }
+    }
   });
 
   loadLayoutPrefs();
