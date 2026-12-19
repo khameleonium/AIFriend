@@ -722,6 +722,7 @@
       <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Голос</button>
       <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Музыка</button>
       <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Речь (STT)</button>
+      <button id="tabBtn-chats" class="tab-btn" onclick="switchTab('chats')">💬 Чаты</button>
       <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')">🛠️ Настройка</button>
     </nav>
 
@@ -1190,7 +1191,117 @@
     </div>
   </section>
 
-  <!-- ==================== TAB 5: SETUP & MODELS ==================== -->
+  <!-- ==================== TAB 5: WEB CHATS & OPENJARVIS CHANNELS ==================== -->
+  <section id="tab-chats" class="tab-panel">
+    <div class="block-grid" data-tab="chats">
+      <article class="block-card" data-block-id="chats-web-list" data-block-title="Веб-чаты (Telegram, WhatsApp, свои URL)">
+        <div class="card-head">
+          <h2>🌐 Веб-чаты (постоянный профиль)</h2>
+          <div class="card-tools">
+            <span id="chatsProfileBadge" class="badge">Профиль...</span>
+            <button class="ghost" onclick="refreshChats()" title="Обновить список чатов">↻</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="small" style="margin-bottom:8px;">
+            Нажми <strong>«🔑 Войти»</strong> один раз — откроется портативный браузер (<code>data/browser_profile/</code>), сессия запомнится для чтения и отправки через Playwright MCP.
+          </div>
+          <div id="webChatsList" class="tracks-scroll small" style="max-height:310px;">Загрузка веб-чатов...</div>
+
+          <div class="preset-bar" style="margin-top:12px;margin-bottom:0;">
+            <div class="preset-bar-title">➕ Добавить любой свой веб-чат</div>
+            <div class="row">
+              <div>
+                <label for="newChatName">Название чата</label>
+                <input id="newChatName" placeholder="напр.: Рабочий чат / Slack" />
+              </div>
+              <div>
+                <label for="newChatUrl">Адрес (URL)</label>
+                <input id="newChatUrl" placeholder="https://..." />
+              </div>
+            </div>
+            <div class="row" style="margin-top:8px;">
+              <input id="newChatNotes" placeholder="Заметка (опционально)" />
+              <button class="secondary" style="flex:0 0 auto;" onclick="addWebChat()">➕ Добавить</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="block-card" data-block-id="chats-mcp-io" data-block-title="Чтение и отправка (Playwright MCP)">
+        <div class="card-head">
+          <h2>✉️ Чтение и отправка (MCP)</h2>
+          <div class="card-tools">
+            <span id="chatsPlaywrightBadge" class="badge">Playwright...</span>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="row">
+            <div>
+              <label for="chatActionSelect">Выбранный веб-чат</label>
+              <select id="chatActionSelect"></select>
+            </div>
+            <div>
+              <label for="chatRecipientInput">Получатель / диалог</label>
+              <input id="chatRecipientInput" placeholder="напр.: Иван (или текущий открытый)" />
+            </div>
+          </div>
+          <label for="chatMessageInput">Текст сообщения</label>
+          <textarea id="chatMessageInput" style="min-height:82px;" placeholder="Напиши сообщение — перед отправкой обязательно спрошу подтверждение!"></textarea>
+
+          <div class="row" style="margin-top:10px;">
+            <button onclick="sendWebChatWithConfirm()">🛡️ Запросить отправку</button>
+            <button class="secondary" onclick="readSelectedWebChat()">📖 Прочитать чат (MCP)</button>
+          </div>
+          <div id="chatsPendingBox" class="pending-box"></div>
+          <div id="chatsActionMsg" class="small" style="margin-top:8px;"></div>
+          <div id="chatsReadResult" class="metrics" style="display:none;flex:1;overflow-y:auto;max-height:240px;"></div>
+        </div>
+      </article>
+
+      <article class="block-card" data-block-id="chats-channels" data-block-title="Нативные каналы OpenJarvis">
+        <div class="card-head">
+          <h2>🤖 Каналы OpenJarvis</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="openStorageFolder('data')" title="Открыть портативную папку data/">📂 data/</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="small" style="margin-bottom:10px;">
+            Настройки сохраняются локально в <code>data/openjarvis/config.toml</code> (исключено из Git).
+          </div>
+
+          <div class="preset-bar">
+            <div class="preset-bar-title" style="display:flex;justify-content:space-between;align-items:center;">
+              <span>Telegram Bot (OpenJarvis)</span>
+              <span id="tgChannelBadge" class="badge">выкл</span>
+            </div>
+            <label for="tgBotToken">Токен бота (от @BotFather)</label>
+            <input id="tgBotToken" type="password" placeholder="123456789:AAF..." />
+            <label for="tgAllowedIds">Разрешённые Chat ID (через запятую, опционально)</label>
+            <input id="tgAllowedIds" placeholder="напр.: 123456789" />
+            <div class="row" style="margin-top:8px;">
+              <button class="secondary" onclick="saveTelegramChannel()">💾 Сохранить Telegram Bot</button>
+            </div>
+          </div>
+
+          <div class="preset-bar" style="margin-bottom:0;">
+            <div class="preset-bar-title" style="display:flex;justify-content:space-between;align-items:center;">
+              <span>WhatsApp Baileys Bridge</span>
+              <span id="waChannelBadge" class="badge">выкл</span>
+            </div>
+            <div class="small" style="margin-bottom:8px;">
+              Включает портативный мост OpenJarvis WhatsApp (сессия хранится в <code>data/openjarvis/whatsapp_session/</code>).
+            </div>
+            <button class="secondary" onclick="enableWhatsappChannel()">⚡ Включить WhatsApp Baileys</button>
+          </div>
+          <div id="channelsActionMsg" class="small" style="margin-top:8px;"></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 6: SETUP & MODELS ==================== -->
   <section id="tab-setup" class="tab-panel">
     <div class="block-grid" data-tab="setup">
       <article class="block-card" data-block-id="setup-diag" data-block-title="Диагностика и установка компонентов">
@@ -1714,6 +1825,8 @@
     scheduleUniformHeightSync();
     renderLayoutBlockToggles();
     if (name === "music") refreshMusic();
+    if (name === "chats") refreshChats();
+    if (name === "setup") refreshSetup();
     if (persist) scheduleSaveState();
   }
 
@@ -3381,29 +3494,200 @@
   }
 
   function renderPendingActions(actions) {
-    const box = document.getElementById("hudPendingBox");
-    if (!box) return;
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const list = (actions || []).filter(a => a.status === "pending");
-    if (!list.length) {
-      box.classList.remove("open");
-      box.innerHTML = "";
-      return;
-    }
-    box.classList.add("open");
-    box.innerHTML = `<div style="font-weight:700;color:#fcd34d;">🛡️ Требуется подтверждение действия на ПК (нажми кнопку или скажи вслух «Да» / «Отмена»)</div>` +
+    const html = !list.length ? "" : (
+      `<div style="font-weight:700;color:#fcd34d;">🛡️ Требуется подтверждение действия (нажми кнопку или скажи вслух «Да, разрешить» / «Отмена»)</div>` +
       list.map(a => `
         <div class="pending-item">
           <div style="font-weight:600;margin-bottom:4px;">${esc(a.title_ru)} <span class="badge">${esc(a.tool_name)}</span></div>
-          <div style="font-size:0.88rem;margin-bottom:6px;">${esc(a.prompt_ru)}</div>
+          <div style="font-size:0.86rem;margin-bottom:6px;">${esc(a.prompt_ru)}</div>
           <div class="small" style="margin-bottom:8px;">Параметры: <code>${esc(JSON.stringify(a.args || {}))}</code></div>
           <div class="row" style="gap:8px;">
             <button class="success" style="flex:0 0 auto;" onclick="confirmPcAction('${esc(a.id)}')">✅ Разрешить</button>
             <button class="danger" style="flex:0 0 auto;" onclick="rejectPcAction('${esc(a.id)}')">❌ Отклонить</button>
           </div>
         </div>
-      `).join("");
+      `).join("")
+    );
+    for (const boxId of ["hudPendingBox", "chatsPendingBox"]) {
+      const box = document.getElementById(boxId);
+      if (!box) continue;
+      if (!list.length) {
+        box.classList.remove("open");
+        box.innerHTML = "";
+      } else {
+        box.classList.add("open");
+        box.innerHTML = html;
+      }
+    }
+  }
+
+  let cachedWebChats = [];
+
+  async function refreshChats() {
+    try {
+      const data = await fetch("/api/chats/status").then(r => r.json());
+      cachedWebChats = data.web_chats || [];
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+      const prof = data.browser_profile || {};
+      const pb = document.getElementById("chatsProfileBadge");
+      if (pb) {
+        pb.className = prof.initialized ? "badge ok" : "badge";
+        pb.textContent = prof.initialized
+          ? `Профиль готов (${prof.size_mb} МБ)`
+          : "Профиль ещё пуст";
+      }
+      const pw = data.playwright_mcp || {};
+      const pwb = document.getElementById("chatsPlaywrightBadge");
+      if (pwb) {
+        pwb.className = pw.command_available ? "badge ok" : "badge off";
+        pwb.textContent = pw.command_available ? "Playwright MCP готов" : "Нет npx/Node.js";
+      }
+
+      const listEl = document.getElementById("webChatsList");
+      if (listEl) {
+        listEl.innerHTML = cachedWebChats.length
+          ? cachedWebChats.map(c => `
+            <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong>${esc(c.name)}</strong>
+                <span style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <button class="chip" onclick="loginWebChat('${esc(c.id)}')">🔑 Войти</button>
+                  <button class="chip" onclick="readWebChatById('${esc(c.id)}')">📖 Прочитать</button>
+                  <button class="chip" onclick="deleteWebChat('${esc(c.id)}')" title="Удалить">✕</button>
+                </span>
+              </div>
+              <div class="small" style="font-family:monospace;word-break:break-all;">${esc(c.url)}</div>
+              ${c.notes ? `<div class="small">${esc(c.notes)}</div>` : ""}
+            </div>`).join("")
+          : '<div class="small">Список веб-чатов пуст. Добавь любой URL ниже!</div>';
+      }
+
+      const sel = document.getElementById("chatActionSelect");
+      if (sel) {
+        const prev = sel.value;
+        sel.innerHTML = cachedWebChats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+        if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+      }
+
+      const chs = data.openjarvis_channels || {};
+      const tgB = document.getElementById("tgChannelBadge");
+      if (tgB) {
+        const on = Boolean(chs.telegram && chs.telegram.enabled);
+        tgB.className = on ? "badge ok" : "badge";
+        tgB.textContent = on ? "включён ✅" : "выкл";
+      }
+      const waB = document.getElementById("waChannelBadge");
+      if (waB) {
+        const on = Boolean(chs.whatsapp_baileys && chs.whatsapp_baileys.enabled);
+        waB.className = on ? "badge ok" : "badge";
+        waB.textContent = on ? "включён ✅" : "выкл";
+      }
+      scheduleUniformHeightSync();
+    } catch (e) {}
+  }
+
+  async function addWebChat() {
+    const name = document.getElementById("newChatName").value.trim();
+    const url = document.getElementById("newChatUrl").value.trim();
+    const notes = document.getElementById("newChatNotes").value.trim();
+    const msg = document.getElementById("chatsActionMsg");
+    if (!url) { msg.innerHTML = '<div class="err">Укажи URL веб-чата.</div>'; return; }
+    const resp = await fetch("/api/chats/web", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name || url, url, notes }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+    document.getElementById("newChatName").value = "";
+    document.getElementById("newChatUrl").value = "";
+    document.getElementById("newChatNotes").value = "";
+    msg.innerHTML = `<div class="ok-msg">✅ Веб-чат «${data.chat.name}» добавлен!</div>`;
+    await refreshChats();
+  }
+
+  async function deleteWebChat(chatId) {
+    await fetch(`/api/chats/web/${encodeURIComponent(chatId)}`, { method: "DELETE" });
+    await refreshChats();
+  }
+
+  async function loginWebChat(chatId) {
+    const msg = document.getElementById("chatsActionMsg");
+    msg.textContent = "⏳ Открываю портативный браузер для входа...";
+    const resp = await fetch(`/api/chats/web/${encodeURIComponent(chatId)}/login`, { method: "POST" });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<div class="ok-msg">🔑 ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
+    setTimeout(refreshChats, 3000);
+  }
+
+  async function readWebChatById(chatId) {
+    const msg = document.getElementById("chatsActionMsg");
+    const out = document.getElementById("chatsReadResult");
+    msg.textContent = "⏳ Открываю веб-чат через Playwright MCP и читаю страницу...";
+    const resp = await fetch(`/api/chats/web/${encodeURIComponent(chatId)}/read`, { method: "POST" });
+    const data = await resp.json();
+    if (!resp.ok) {
+      msg.innerHTML = `<div class="err">${data.detail}</div>`;
+      return;
+    }
+    msg.innerHTML = `<div class="ok-msg">📖 Чат «${data.chat.name}» прочитан через Playwright MCP!</div>`;
+    out.style.display = "block";
+    out.textContent = data.summary || data.snapshot_preview || "(пусто)";
+    scheduleUniformHeightSync();
+  }
+
+  async function readSelectedWebChat() {
+    const cid = document.getElementById("chatActionSelect").value;
+    if (cid) await readWebChatById(cid);
+  }
+
+  async function sendWebChatWithConfirm() {
+    const cid = document.getElementById("chatActionSelect").value;
+    const recipient = document.getElementById("chatRecipientInput").value.trim();
+    const text = document.getElementById("chatMessageInput").value.trim();
+    const msg = document.getElementById("chatsActionMsg");
+    if (!cid || !text) {
+      msg.innerHTML = '<div class="err">Выбери чат и введи текст сообщения.</div>';
+      return;
+    }
+    const resp = await fetch(`/api/chats/web/${encodeURIComponent(cid)}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient, text }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+    msg.innerHTML = `<div class="ok-msg">🛡️ ${data.message}</div>`;
+    await refreshVisionAndPcStatus();
+  }
+
+  async function saveTelegramChannel() {
+    const token = document.getElementById("tgBotToken").value.trim();
+    const rawIds = document.getElementById("tgAllowedIds").value.trim();
+    const ids = rawIds ? rawIds.split(",").map(x => x.trim()).filter(Boolean) : null;
+    const msg = document.getElementById("channelsActionMsg");
+    const resp = await fetch("/api/chats/channels/telegram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bot_token: token, allowed_chat_ids: ids }),
+    });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<div class="ok-msg">✅ ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
+    if (resp.ok) document.getElementById("tgBotToken").value = "";
+    await refreshChats();
+  }
+
+  async function enableWhatsappChannel() {
+    const msg = document.getElementById("channelsActionMsg");
+    const resp = await fetch("/api/chats/channels/whatsapp", { method: "POST" });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<div class="ok-msg">✅ ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
+    await refreshChats();
   }
 
   async function confirmPcAction(actionId) {
@@ -4178,6 +4462,41 @@
       title: "Единая высота всех блоков",
       desc: "Выравнивает все видимые блоки на вкладке по высоте самого длинного блока, чтобы сетка выглядела идеально ровной.",
       ex: "Если отключить, каждый блок будет ровно по высоте своего содержимого.",
+    },
+    newChatName: {
+      title: "Название веб-чата",
+      desc: "Имя для быстрого обращения голосом и в списке чатов.",
+      ex: "Например: «Рабочий чат», «Slack», «Форум команды».",
+    },
+    newChatUrl: {
+      title: "Адрес веб-чата (URL)",
+      desc: "Ссылка на любую веб-версию мессенджера или чата. Откроется в постоянном профиле браузера.",
+      ex: "Например: https://web.telegram.org/a/ или https://chat.example.com",
+    },
+    chatActionSelect: {
+      title: "Выбранный веб-чат",
+      desc: "Чат, в который Playwright MCP перейдёт для чтения или отправки сообщения.",
+      ex: "Сначала нажми «🔑 Войти» на этом чате один раз, чтобы сохранить сессию.",
+    },
+    chatRecipientInput: {
+      title: "Получатель / диалог",
+      desc: "Имя собеседника или название диалога (отображается в карточке подтверждения).",
+      ex: "Оставь пустым, если в окне чата уже открыт нужный диалог.",
+    },
+    chatMessageInput: {
+      title: "Текст исходящего сообщения",
+      desc: "Текст, который будет отправлен ТОЛЬКО после твоего явного подтверждения кнопкой или голосом.",
+      ex: "Политика безопасности никогда не отправляет сообщения без твоего согласия.",
+    },
+    tgBotToken: {
+      title: "Токен Telegram-бота (OpenJarvis)",
+      desc: "Секретный токен от @BotFather для нативного канала OpenJarvis. Сохраняется локально в data/openjarvis/config.toml (в .gitignore).",
+      ex: "Формат: 123456789:AAF_xxxxxxxxxxxxxxxxxxxxx",
+    },
+    tgAllowedIds: {
+      title: "Разрешённые Telegram Chat ID",
+      desc: "Белый список ID пользователей/чатов, которым разрешено управлять ассистентом через Telegram-бота.",
+      ex: "Узнать свой ID можно у @userinfobot; несколько ID указываются через запятую.",
     },
   };
 

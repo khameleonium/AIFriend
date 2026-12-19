@@ -1,0 +1,342 @@
+"""Cross-platform Web Chats (Playwright MCP + Persistent Browser Profile) & OpenJarvis Channels."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from aifriend.chats.store import WebChatEntry, WebChatRegistry
+from aifriend.config import Settings
+from aifriend.mcp_hub.channels import (
+    configure_telegram_channel,
+    configure_whatsapp_baileys_channel,
+    get_configured_channels,
+)
+from aifriend.pc_control.confirmations import PendingAction, PendingActionManager
+from aifriend.pc_control.mcp_client import MCPToolHub
+from aifriend.platform import get_platform_adapter
+from aifriend.portable import configure_portable_env
+
+
+def _find_chromium_binary() -> str | None:
+    """Locate a local Chromium/Chrome/Edge binary for instant persistent-profile login."""
+    if sys.platform.startswith("win"):
+        program_files = [
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            os.environ.get("LOCALAPPDATA", ""),
+        ]
+        rel_paths = (
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"Chromium\Application\chrome.exe",
+        )
+        for base in program_files:
+            if not base:
+                continue
+            for rel in rel_paths:
+                cand = Path(base) / rel
+                if cand.is_file():
+                    return str(cand)
+        return shutil.which("chrome") or shutil.which("msedge")
+
+    for name in (
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "brave-browser",
+        "microsoft-edge",
+    ):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+class ChatsService:
+    """Manages saved web chats, persistent browser login, Playwright MCP actions & OpenJarvis."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        mcp_hub: MCPToolHub,
+        confirmations: PendingActionManager,
+    ) -> None:
+        self.settings = settings
+        self.paths = configure_portable_env(settings)
+        self.data_dir = settings.resolve_path(settings.app.data_dir)
+        self.profile_dir = self.paths["browser_profile"]
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self.registry = WebChatRegistry(self.data_dir)
+        self.mcp_hub = mcp_hub
+        self.confirmations = confirmations
+        self.platform = get_platform_adapter()
+
+    def _profile_stats(self) -> dict[str, Any]:
+        exists = self.profile_dir.is_dir()
+        files = 0
+        total_bytes = 0
+        if exists:
+            stack = [self.profile_dir]
+            visited = 0
+            while stack and visited < 2000:
+                cur = stack.pop()
+                try:
+                    for e in cur.iterdir():
+                        visited += 1
+                        if e.is_file():
+                            files += 1
+                            total_bytes += e.stat().st_size
+                        elif e.is_dir() and not e.is_symlink():
+                            stack.append(e)
+                except OSError:
+                    continue
+        return {
+            "path": str(self.profile_dir),
+            "initialized": files > 2,
+            "file_count": files,
+            "size_mb": round(total_bytes / (1024 * 1024), 2),
+        }
+
+    def status_snapshot(self) -> dict[str, Any]:
+        mcp_list = self.mcp_hub.status_snapshot()
+        pw_srv = next((s for s in mcp_list if s["id"] == "playwright"), None)
+        return {
+            "web_chats": [c.to_dict() for c in self.registry.list_chats()],
+            "browser_profile": self._profile_stats(),
+            "chromium_found": bool(_find_chromium_binary()),
+            "playwright_mcp": pw_srv or {
+                "id": "playwright",
+                "enabled": False,
+                "command_available": False,
+                "running": False,
+            },
+            "openjarvis_channels": get_configured_channels(self.settings),
+            "confirm_before_sending": self.settings.mcp.browser_chats.confirm_before_sending,
+        }
+
+    def launch_persistent_browser_login(self, url: str) -> dict[str, Any]:
+        """
+        Open a standalone browser window pinned to portable `data/browser_profile/`
+        so the user signs into Telegram Web / WhatsApp Web / custom web chats once.
+        """
+        target = url.strip()
+        if not target.startswith(("http://", "https://")):
+            target = "https://" + target
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+
+        # Prefer local Chrome/Edge/Chromium with dedicated --user-data-dir for instant launch
+        chromium = _find_chromium_binary()
+        if chromium:
+            cmd = [
+                chromium,
+                f"--user-data-dir={self.profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                target,
+            ]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {
+                "ok": True,
+                "launcher": Path(chromium).name,
+                "url": target,
+                "profile_dir": str(self.profile_dir),
+                "message": (
+                    f"Открыт портативный браузер ({Path(chromium).name}) для {target}. "
+                    "Войдите в чат один раз — сессия сохранится в папке data/browser_profile/!"
+                ),
+            }
+
+        # Fallback: npx playwright open --user-data-dir ...
+        npx_bin = shutil.which(self.platform.npx_executable)
+        if npx_bin:
+            cmd = [
+                npx_bin,
+                "-y",
+                "playwright",
+                "open",
+                "--user-data-dir",
+                str(self.profile_dir),
+                target,
+            ]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {
+                "ok": True,
+                "launcher": "playwright",
+                "url": target,
+                "profile_dir": str(self.profile_dir),
+                "message": (
+                    f"Запущен Playwright-браузер для {target}. "
+                    "Войдите в аккаунт — профиль сохранится автоматически."
+                ),
+            }
+
+        raise RuntimeError(
+            "Не найден ни локальный Chrome/Edge/Chromium, ни npx/Playwright. "
+            "Установите Chrome/Chromium или Node.js LTS."
+        )
+
+    async def read_web_chat_via_mcp(
+        self,
+        chat: WebChatEntry,
+        *,
+        summarize: bool = True,
+    ) -> dict[str, Any]:
+        """Navigate to a web chat via `@playwright/mcp` and capture readable snapshot text."""
+        await self.mcp_hub.call_server_tool("playwright", "browser_navigate", {"url": chat.url})
+        await asyncio.sleep(2.5)
+        raw_snapshot = await self.mcp_hub.call_server_tool("playwright", "browser_snapshot", {})
+        trimmed = raw_snapshot[:8000]
+
+        summary = ""
+        if summarize and trimmed.strip():
+            summary = await self._summarize_chat_snapshot(chat.name, trimmed)
+        return {
+            "ok": True,
+            "chat": chat.to_dict(),
+            "snapshot_preview": trimmed[:2500],
+            "summary": summary or trimmed[:1000],
+        }
+
+    async def _summarize_chat_snapshot(self, chat_name: str, snapshot_text: str) -> str:
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f"{self.settings.ollama.base_url.rstrip('/')}/api/chat",
+                    json={
+                        "model": self.settings.ollama.default_model,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Ты помощник, который читает accessibility-снимок веб-чата. "
+                                    "Кратко на русском (2–4 предложения) перечисли, вошёл ли "
+                                    "пользователь в аккаунт (или требуется QR/вход), и какие "
+                                    "последние диалоги/сообщения видны. Без markdown."
+                                ),
+                            },
+                            {
+                                "role": "user",
+                                "content": f"Веб-чат «{chat_name}»:\n{snapshot_text[:5000]}",
+                            },
+                        ],
+                        "think": False,
+                        "stream": False,
+                        "options": {"temperature": 0.3, "num_predict": 240},
+                    },
+                )
+                if resp.status_code == 200:
+                    return str(resp.json().get("message", {}).get("content", "")).strip()
+        except Exception:
+            pass
+        return ""
+
+    async def queue_send_web_chat_message(
+        self,
+        *,
+        chat: WebChatEntry,
+        recipient: str,
+        text: str,
+        source: str = "chats_ui",
+    ) -> PendingAction:
+        """
+        ALWAYS gate outgoing web chat messages through PendingActionManager
+        so nothing is ever sent without explicit user approval in HUD or by voice.
+        """
+        clean_recipient = recipient.strip() or "текущий диалог"
+        clean_text = text.strip()
+        if not clean_text:
+            raise ValueError("Текст сообщения не может быть пустым.")
+
+        async def _execute_send() -> str:
+            await self.mcp_hub.call_server_tool("playwright", "browser_navigate", {"url": chat.url})
+            await asyncio.sleep(2.5)
+            # Use browser_evaluate to locate active composer / search cleanly across web chats
+            js_payload = json.dumps(
+                {"recipient": recipient.strip(), "text": clean_text}, ensure_ascii=False
+            )
+            eval_script = (
+                "() => {"
+                f"const cfg = {js_payload};"
+                "const boxes = [...document.querySelectorAll("
+                "'div[contenteditable=\"true\"], textarea, input[type=\"text\"]'"
+                ")].filter(el => el.offsetParent !== null);"
+                "if (!boxes.length) return 'Поле ввода не найдено (возможно нужно войти в чат).';"
+                "const target = boxes[boxes.length - 1];"
+                "target.focus();"
+                "if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') {"
+                "  target.value = cfg.text;"
+                "  target.dispatchEvent(new Event('input', {bubbles: true}));"
+                "} else {"
+                "  document.execCommand('insertText', false, cfg.text);"
+                "}"
+                "return 'Текст вставлен в поле ввода чата.';"
+                "}"
+            )
+            res = await self.mcp_hub.call_server_tool(
+                "playwright", "browser_evaluate", {"function": eval_script}
+            )
+            await self.mcp_hub.call_server_tool("playwright", "browser_press_key", {"key": "Enter"})
+            return (
+                f"Сообщение в «{chat.name}» ({clean_recipient}) отправлено через Playwright MCP. "
+                f"{res}"
+            )
+
+        return await self.confirmations.create(
+            tool_name="channel_send",
+            title_ru=f"Отправка сообщения ({chat.name})",
+            prompt_ru=(
+                f"Отправить сообщение в «{chat.name}» для «{clean_recipient}»: "
+                f"«{clean_text[:120]}»? Подтверди голосом или нажми Разрешить."
+            ),
+            args={
+                "chat_id": chat.id,
+                "chat_name": chat.name,
+                "target": clean_recipient,
+                "text": clean_text,
+            },
+            risk="confirm",
+            reason="Outgoing chat message always requires explicit user confirmation.",
+            executor=_execute_send,
+            source=source,
+        )
+
+    def setup_openjarvis_telegram(
+        self, *, bot_token: str, allowed_chat_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        token = bot_token.strip()
+        if not token or ":" not in token:
+            raise ValueError("Некорректный токен Telegram-бота (ожидается формат 123456:ABC-...).")
+        path = configure_telegram_channel(
+            self.settings,
+            bot_token=token,
+            allowed_chat_ids=allowed_chat_ids,
+        )
+        return {
+            "ok": True,
+            "channel": "telegram",
+            "config_path": str(path),
+            "message": (
+                f"Канал OpenJarvis Telegram сохранён в портативный {path.name} "
+                "(в .gitignore, не попадёт в Git)."
+            ),
+        }
+
+    def setup_openjarvis_whatsapp(self) -> dict[str, Any]:
+        path = configure_whatsapp_baileys_channel(self.settings)
+        return {
+            "ok": True,
+            "channel": "whatsapp_baileys",
+            "config_path": str(path),
+            "message": f"Канал OpenJarvis WhatsApp Baileys включён в {path.name}.",
+        }

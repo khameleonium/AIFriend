@@ -391,6 +391,8 @@ class AssistantSession:
                         "studio_change_settings",
                         "studio_open_folder",
                         "studio_clean_temp",
+                        "studio_open_chat",
+                        "studio_send_chat",
                     }:
                         direct_replies.append(res_text)
                     tool_messages.append({"role": "tool", "name": t_name, "content": res_text})

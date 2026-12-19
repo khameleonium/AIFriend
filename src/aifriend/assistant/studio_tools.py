@@ -22,6 +22,7 @@ from aifriend.ui.state_store import ActivityTracker
 from aifriend.vram import MemoryGuardian, OllamaVRAMManager
 
 if TYPE_CHECKING:
+    from aifriend.chats import ChatsService
     from aifriend.speech.stt_engines import STTManager
     from aifriend.speech.tts_engines import TTSManager
 
@@ -76,6 +77,17 @@ _STATUS_CMD_RE = re.compile(
 )
 _OPEN_FOLDER_RE = re.compile(
     r"(?:открой|покажи)\s+(?:папку|каталог)\s+(?:с\s+|для\s+)?(?P<target>музык\w*|трек\w*|голос\w*|модел\w*|кэш\w*|временн\w*|данн\w*)",
+    re.IGNORECASE,
+)
+_OPEN_WEB_CHAT_RE = re.compile(
+    r"(?:открой|запусти)\s+(?:веб[- ]?чат\s+|чат\s+)?"
+    r"(?P<chat>телеграм\s*веб|telegram\s*web|ватсап\s*веб|вотсап\s*веб|whatsapp\s*web|"
+    r"вк\s*мессенджер|vk\s*мессенджер|дискорд\s*веб|discord\s*web)",
+    re.IGNORECASE,
+)
+_READ_WEB_CHAT_RE = re.compile(
+    r"(?:проверь|прочитай|посмотри)\s+(?:что\s+нового\s+в\s+|сообщения\s+в\s+|новые\s+сообщения\s+в\s+)?"
+    r"(?P<chat>телеграм\w*|telegram|ватсап\w*|вотсап\w*|whatsapp|вк|vk|дискорд\w*|discord)",
     re.IGNORECASE,
 )
 
@@ -157,6 +169,14 @@ def detect_explicit_studio_command(text: str) -> tuple[str, dict[str, Any]] | No
             return "studio_open_folder", {"folder_id": "temp_audio"}
         return "studio_open_folder", {"folder_id": "data"}
 
+    m_chat = _OPEN_WEB_CHAT_RE.search(clean)
+    if m_chat:
+        return "studio_open_chat", {"chat_query": m_chat.group("chat").strip()}
+
+    m_read = _READ_WEB_CHAT_RE.search(clean)
+    if m_read:
+        return "studio_read_chat", {"chat_query": m_read.group("chat").strip()}
+
     if _MUSIC_CMD_RE.search(clean):
         dur = parse_duration_from_text(clean, default_sec=120.0)
         instrumental = any(
@@ -221,6 +241,7 @@ class StudioOrchestrator:
         clean_temp_fn: Callable[[], Awaitable[dict[str, Any]]],
         apply_settings_fn: Callable[[dict[str, Any]], dict[str, Any]],
         get_live_settings_fn: Callable[[], dict[str, Any]],
+        chats_service: ChatsService | None = None,
     ) -> None:
         self.settings = settings
         self.templates = templates
@@ -236,6 +257,7 @@ class StudioOrchestrator:
         self.clean_temp_fn = clean_temp_fn
         self.apply_settings_fn = apply_settings_fn
         self.get_live_settings_fn = get_live_settings_fn
+        self.chats_service = chats_service
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _background_active_tasks(self) -> list[dict[str, Any]]:
@@ -438,6 +460,64 @@ class StudioOrchestrator:
                             },
                         },
                         "required": ["file_path"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_open_chat",
+                    "description": (
+                        "Открыть сохранённый веб-чат (Telegram Web, WhatsApp Web, VK, Discord "
+                        "или свой URL) в постоянном портативном профиле браузера."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "chat_query": {
+                                "type": "string",
+                                "description": "Название веб-чата (telegram, whatsapp, vk)",
+                            }
+                        },
+                        "required": ["chat_query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_read_chat",
+                    "description": (
+                        "Прочитать актуальные сообщения/сводку из веб-чата через Playwright MCP."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "chat_query": {
+                                "type": "string",
+                                "description": "Название веб-чата (telegram, whatsapp, vk)",
+                            }
+                        },
+                        "required": ["chat_query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_send_chat",
+                    "description": (
+                        "Отправить сообщение в веб-чат (обязательно создаёт запрос подтверждения "
+                        "в HUD/голосом перед реальной отправкой)."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "chat_query": {"type": "string", "description": "Название веб-чата"},
+                            "recipient": {"type": "string", "description": "Кому отправить"},
+                            "text": {"type": "string", "description": "Текст сообщения"},
+                        },
+                        "required": ["chat_query", "text"],
                     },
                 },
             },
@@ -743,6 +823,50 @@ class StudioOrchestrator:
                 return await self._handle_list_tracks()
             if name == "studio_transcribe_file":
                 return await self._handle_transcribe_file(clean_args)
+            if name == "studio_open_chat":
+                return await self._handle_open_chat(clean_args)
+            if name == "studio_read_chat":
+                return await self._handle_read_chat(clean_args)
+            if name == "studio_send_chat":
+                return await self._handle_send_chat(clean_args)
             return f"Неизвестная команда студии: {tool_name}"
         except Exception as exc:
             return f"Ошибка при выполнении команды студии ({name}): {exc}"
+
+    async def _handle_open_chat(self, args: dict[str, Any]) -> str:
+        if self.chats_service is None:
+            return "Сервис веб-чатов не подключён."
+        query = str(args.get("chat_query") or "").strip()
+        chat = self.chats_service.registry.find_by_query(query)
+        url = chat.url if chat else query
+        res = await asyncio.to_thread(self.chats_service.launch_persistent_browser_login, url)
+        return str(res.get("message") or f"Открыт веб-чат {url}.")
+
+    async def _handle_read_chat(self, args: dict[str, Any]) -> str:
+        if self.chats_service is None:
+            return "Сервис веб-чатов не подключён."
+        query = str(args.get("chat_query") or "").strip()
+        chat = self.chats_service.registry.find_by_query(query)
+        if not chat:
+            names = ", ".join(c.name for c in self.chats_service.registry.list_chats())
+            return f"Веб-чат «{query}» не найден. Доступные чаты: {names}."
+        res = await self.chats_service.read_web_chat_via_mcp(chat, summarize=True)
+        return str(res.get("summary") or f"Снимок чата «{chat.name}» получен.")
+
+    async def _handle_send_chat(self, args: dict[str, Any]) -> str:
+        if self.chats_service is None:
+            return "Сервис веб-чатов не подключён."
+        query = str(args.get("chat_query") or "").strip()
+        chat = self.chats_service.registry.find_by_query(query)
+        if not chat:
+            names = ", ".join(c.name for c in self.chats_service.registry.list_chats())
+            return f"Веб-чат «{query}» не найден. Доступные чаты: {names}."
+        recipient = str(args.get("recipient") or "").strip()
+        text = str(args.get("text") or "").strip()
+        pending = await self.chats_service.queue_send_web_chat_message(
+            chat=chat,
+            recipient=recipient,
+            text=text,
+            source="assistant",
+        )
+        return pending.prompt_ru

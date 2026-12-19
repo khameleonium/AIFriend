@@ -31,6 +31,7 @@ from aifriend.assistant import (
     StudioOrchestrator,
     list_personas,
 )
+from aifriend.chats import ChatsService
 from aifriend.config import Settings, load_settings
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
@@ -242,6 +243,22 @@ class AssistantTemplatesPayload(BaseModel):
 
 class AssistantTemplateResetPayload(BaseModel):
     template_id: str | None = None
+
+
+class WebChatCreatePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    url: str = Field(..., min_length=3, max_length=500)
+    notes: str = ""
+
+
+class WebChatSendPayload(BaseModel):
+    recipient: str = ""
+    text: str = Field(..., min_length=1, max_length=2000)
+
+
+class TelegramChannelPayload(BaseModel):
+    bot_token: str = Field(..., min_length=10)
+    allowed_chat_ids: list[str] | None = None
 
 
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
@@ -1854,6 +1871,11 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             raise ValueError(f"Неизвестный каталог: {folder_id}")
         return await asyncio.to_thread(pc_executor.platform.open_folder, item["path"])
 
+    chats_service = ChatsService(
+        cfg,
+        mcp_hub=mcp_hub,
+        confirmations=pending_actions_mgr,
+    )
     studio_orchestrator = StudioOrchestrator(
         cfg,
         templates=template_store,
@@ -1869,10 +1891,101 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         clean_temp_fn=storage_clean_temp,
         apply_settings_fn=_apply_live_settings_dict,
         get_live_settings_fn=_current_live_settings,
+        chats_service=chats_service,
     )
     assistant_session.studio = studio_orchestrator
     app.state.template_store = template_store
     app.state.studio_orchestrator = studio_orchestrator
+    app.state.chats_service = chats_service
+
+    # ------------------------------------------------------------------
+    # Stage C: Web Chats (Playwright MCP + Persistent Profile) & Channels
+    # ------------------------------------------------------------------
+    @app.get("/api/chats/status")
+    async def chats_status() -> dict[str, Any]:
+        return await asyncio.to_thread(chats_service.status_snapshot)
+
+    @app.post("/api/chats/web")
+    async def chats_add_web(payload: WebChatCreatePayload) -> dict[str, Any]:
+        try:
+            entry = chats_service.registry.add(
+                name=payload.name, url=payload.url, notes=payload.notes
+            )
+            return {"ok": True, "chat": entry.to_dict()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/chats/web/{chat_id}")
+    async def chats_delete_web(chat_id: str) -> dict[str, Any]:
+        if not chats_service.registry.delete(chat_id):
+            raise HTTPException(status_code=404, detail="Веб-чат не найден.")
+        return {"ok": True, "deleted": chat_id}
+
+    @app.post("/api/chats/web/{chat_id}/login")
+    async def chats_login_web(chat_id: str) -> dict[str, Any]:
+        entry = chats_service.registry.get(chat_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Веб-чат не найден.")
+        try:
+            return await asyncio.to_thread(chats_service.launch_persistent_browser_login, entry.url)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/api/chats/web/{chat_id}/read")
+    async def chats_read_web(chat_id: str) -> dict[str, Any]:
+        entry = chats_service.registry.get(chat_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Веб-чат не найден.")
+        act = activity.start(
+            kind="chats",
+            title=f"💬 Чтение веб-чата: {entry.name}",
+            detail="Открываю страницу через Playwright MCP в постоянном профиле...",
+        )
+        act_id = act.id
+        try:
+            res = await chats_service.read_web_chat_via_mcp(entry, summarize=True)
+            activity.succeed(act_id, detail=f"Чат «{entry.name}» прочитан")
+            return res
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(
+                status_code=500,
+                detail=f"Не удалось прочитать веб-чат «{entry.name}» через Playwright MCP: {exc}",
+            ) from exc
+
+    @app.post("/api/chats/web/{chat_id}/send")
+    async def chats_send_web(chat_id: str, payload: WebChatSendPayload) -> dict[str, Any]:
+        entry = chats_service.registry.get(chat_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Веб-чат не найден.")
+        try:
+            pending = await chats_service.queue_send_web_chat_message(
+                chat=entry,
+                recipient=payload.recipient,
+                text=payload.text,
+                source="chats_ui",
+            )
+            return {
+                "status": "pending",
+                "message": pending.prompt_ru,
+                "pending_action": pending.to_dict(),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/chats/channels/telegram")
+    async def chats_setup_telegram(payload: TelegramChannelPayload) -> dict[str, Any]:
+        try:
+            return chats_service.setup_openjarvis_telegram(
+                bot_token=payload.bot_token,
+                allowed_chat_ids=payload.allowed_chat_ids,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/chats/channels/whatsapp")
+    async def chats_setup_whatsapp() -> dict[str, Any]:
+        return chats_service.setup_openjarvis_whatsapp()
 
     @app.get("/api/assistant/templates")
     async def assistant_list_templates() -> dict[str, Any]:
