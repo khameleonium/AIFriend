@@ -227,6 +227,10 @@ class MusicModelSelectPayload(BaseModel):
     restart_server: bool = False
 
 
+class OpenFolderPayload(BaseModel):
+    folder_id: str = Field(..., min_length=1)
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     from aifriend.audio.duplex import list_audio_devices
@@ -1616,5 +1620,184 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             activity.fail(act_id, error=str(exc))
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # Storage Folders & Residual / Temp File Cleanup (Windows + Linux)
+    # ------------------------------------------------------------------
+    def _storage_registry() -> list[dict[str, Any]]:
+        acestep_out = music_client.install_dir / "gradio_outputs"
+        acestep_cache = music_client.install_dir / ".cache"
+        sys_temp = Path(tempfile.gettempdir())
+        return [
+            {
+                "id": "music",
+                "title": "📀 Сгенерированная музыка",
+                "description": "Готовые треки (.mp3/.wav/.flac) и JSON-рецепты из Music Lab.",
+                "path": music_dir,
+            },
+            {
+                "id": "voices",
+                "title": "🧬 Образцы голосов",
+                "description": "Загруженные и записанные образцы голоса для клонирования.",
+                "path": paths["voices_dir"],
+            },
+            {
+                "id": "acestep_outputs",
+                "title": "🧹 Остаточные файлы ACE-Step",
+                "description": "Промежуточные рендеры и кэш ACE-Step (gradio_outputs / .cache).",
+                "path": acestep_out if acestep_out.exists() else acestep_cache,
+            },
+            {
+                "id": "temp_audio",
+                "title": "🗑️ Временная папка ОС (конвертация)",
+                "description": (
+                    "Системная временная папка, куда ACE-Step и конвертер пишут temp-файлы."
+                ),
+                "path": sys_temp,
+                "temp_only": True,
+            },
+            {
+                "id": "models",
+                "title": "🧠 Папка моделей (LLM / TTS / Music)",
+                "description": "Веса Ollama, HuggingFace, PyTorch и ACE-Step 1.5.",
+                "path": cfg.resolve_path(cfg.app.models_dir),
+            },
+            {
+                "id": "data",
+                "title": "🗂️ Данные, конфиги и профиль браузера",
+                "description": "Вся портативная папка data/ (история, пресеты, OpenJarvis, MCP).",
+                "path": data_dir,
+            },
+        ]
+
+    def _quick_folder_stats(path: Path, *, temp_only: bool = False) -> tuple[int, float]:
+        if not path.exists():
+            return 0, 0.0
+        count = 0
+        total_bytes = 0
+        if temp_only:
+            prefixes = ("ctx_audio", "acestep", "aifriend_")
+            try:
+                for entry in path.iterdir():
+                    if entry.is_file() and entry.name.lower().startswith(prefixes):
+                        count += 1
+                        total_bytes += entry.stat().st_size
+            except OSError:
+                pass
+            return count, round(total_bytes / (1024 * 1024), 2)
+
+        stack = [path]
+        visited = 0
+        while stack and visited < 3000:
+            cur = stack.pop()
+            try:
+                for entry in cur.iterdir():
+                    visited += 1
+                    if entry.is_file():
+                        count += 1
+                        total_bytes += entry.stat().st_size
+                    elif entry.is_dir() and not entry.is_symlink():
+                        if entry.name not in {".venv", ".git", "__pycache__", "node_modules"}:
+                            stack.append(entry)
+            except OSError:
+                continue
+        return count, round(total_bytes / (1024 * 1024), 2)
+
+    @app.get("/api/storage/folders")
+    async def storage_list_folders() -> dict[str, Any]:
+        def _collect() -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for item in _storage_registry():
+                p: Path = item["path"]
+                is_tmp = bool(item.get("temp_only"))
+                f_count, size_mb = _quick_folder_stats(p, temp_only=is_tmp)
+                out.append(
+                    {
+                        "id": item["id"],
+                        "title": item["title"],
+                        "description": item["description"],
+                        "path": str(p),
+                        "exists": p.exists(),
+                        "file_count": f_count,
+                        "size_mb": size_mb,
+                    }
+                )
+            return out
+
+        return {"folders": await asyncio.to_thread(_collect)}
+
+    @app.post("/api/storage/open")
+    async def storage_open_folder(payload: OpenFolderPayload) -> dict[str, Any]:
+        lookup = {item["id"]: item for item in _storage_registry()}
+        item = lookup.get(payload.folder_id.strip())
+        if not item:
+            raise HTTPException(
+                status_code=404, detail=f"Неизвестный каталог: {payload.folder_id}"
+            )
+        target: Path = item["path"]
+        try:
+            msg = await asyncio.to_thread(pc_executor.platform.open_folder, target)
+            return {"ok": True, "folder_id": item["id"], "path": str(target), "message": msg}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Не удалось открыть папку: {exc}") from exc
+
+    @app.post("/api/storage/clean-temp")
+    async def storage_clean_temp() -> dict[str, Any]:
+        import time as _time
+
+        def _cleanup() -> tuple[int, float]:
+            removed = 0
+            freed_bytes = 0
+            now = _time.time()
+            # 1. Remove stale temp audio files in OS temp dir (older than 60s)
+            sys_temp = Path(tempfile.gettempdir())
+            prefixes = ("ctx_audio", "acestep", "aifriend_")
+            try:
+                for entry in sys_temp.iterdir():
+                    if not entry.is_file():
+                        continue
+                    if not entry.name.lower().startswith(prefixes):
+                        continue
+                    st = entry.stat()
+                    if now - st.st_mtime < 60:
+                        continue
+                    size = st.st_size
+                    try:
+                        entry.unlink()
+                        removed += 1
+                        freed_bytes += size
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+            # 2. Clean residual ACE-Step gradio_outputs files (older than 60s)
+            gradio_out = music_client.install_dir / "gradio_outputs"
+            if gradio_out.is_dir():
+                for f in gradio_out.rglob("*"):
+                    if not f.is_file():
+                        continue
+                    try:
+                        st = f.stat()
+                        if now - st.st_mtime < 60:
+                            continue
+                        size = st.st_size
+                        f.unlink()
+                        removed += 1
+                        freed_bytes += size
+                    except OSError:
+                        pass
+            return removed, round(freed_bytes / (1024 * 1024), 2)
+
+        count, freed_mb = await asyncio.to_thread(_cleanup)
+        return {
+            "ok": True,
+            "removed_files": count,
+            "freed_mb": freed_mb,
+            "message": (
+                f"Удалено временных файлов: {count} (освобождено {freed_mb} МБ)."
+                if count
+                else "Остаточных временных файлов не найдено — всё чисто!"
+            ),
+        }
 
     return app

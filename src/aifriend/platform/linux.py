@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 from aifriend.platform.base import PlatformAdapter
 
@@ -25,6 +26,17 @@ _LINUX_APP_ALIASES: dict[str, tuple[str, list[str]]] = {
 
 @dataclass(frozen=True)
 class LinuxPlatformAdapter(PlatformAdapter):
+    def open_folder(self, path: Path) -> str:
+        target = path.resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        opener = shutil.which("xdg-open")
+        if not opener:
+            raise RuntimeError("Утилита xdg-open не найдена в системе Linux.")
+        subprocess.Popen(
+            [opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        return f"Открыта папка: {target}"
+
     def list_open_windows(self) -> list[str]:
         if shutil.which("wmctrl"):
             res = subprocess.run(["wmctrl", "-l"], capture_output=True, text=True, timeout=5)

@@ -309,3 +309,29 @@ def test_normalize_audio_transcodes_aac_to_48k_stereo_wav() -> None:
         assert info.samplerate == 48000
         assert info.channels == 2
         assert info.duration >= 0.8
+
+
+def test_storage_folders_list_and_clean_temp_api(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+
+    app = create_speech_app(settings)
+    client = TestClient(app)
+
+    res = client.get("/api/storage/folders")
+    assert res.status_code == 200
+    ids = {f["id"] for f in res.json()["folders"]}
+    assert {"music", "voices", "acestep_outputs", "temp_audio", "models", "data"} <= ids
+
+    # Unknown folder_id is rejected safely (no arbitrary path traversal)
+    bad = client.post("/api/storage/open", json={"folder_id": "../../Windows"})
+    assert bad.status_code == 404
+
+    # Clean-temp runs safely
+    cleaned = client.post("/api/storage/clean-temp")
+    assert cleaned.status_code == 200
+    assert cleaned.json()["ok"] is True

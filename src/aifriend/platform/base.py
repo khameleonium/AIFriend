@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import webbrowser
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,9 @@ class PlatformAdapter:
             target = "https://" + target
         webbrowser.open(target)
         return f"Открыт адрес: {target}"
+
+    def open_folder(self, path: Path) -> str:
+        raise NotImplementedError("open_folder is not implemented for this OS")
 
     def list_open_windows(self) -> list[str]:
         return []

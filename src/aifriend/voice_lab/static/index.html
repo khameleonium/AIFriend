@@ -815,6 +815,9 @@
       <article class="block-card" data-block-id="voice-clone" data-block-title="Клонирование и образцы голоса">
         <div class="card-head">
           <h2>🧬 Образцы голоса (5–15 сек)</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="openStorageFolder('voices')" title="Открыть папку voices/ в проводнике">📂 Папка</button>
+          </div>
         </div>
         <div class="card-body">
           <div class="row">
@@ -1052,7 +1055,9 @@
         <div class="card-head">
           <h2>📀 Галерея треков</h2>
           <div class="card-tools">
-            <button class="ghost" onclick="refreshMusic()">↻ Обновить</button>
+            <button class="ghost" onclick="openStorageFolder('music')" title="Открыть папку с готовыми треками data/music/">📂 Папка</button>
+            <button class="ghost" onclick="openStorageFolder('acestep_outputs')" title="Открыть папку остаточных файлов ACE-Step">🧹 Кэш</button>
+            <button class="ghost" onclick="refreshMusic()" title="Обновить список треков">↻</button>
           </div>
         </div>
         <div class="card-body">
@@ -1230,6 +1235,23 @@
               </div>
             </div>
           </div>
+        </div>
+      </article>
+
+      <article class="block-card" data-block-id="setup-storage" data-block-title="Каталоги, кэш и очистка файлов">
+        <div class="card-head">
+          <h2>📂 Каталоги и очистка</h2>
+          <div class="card-tools">
+            <button class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="cleanTempStorage()">🧹 Очистить временные</button>
+            <button class="ghost" onclick="refreshStorageFolders()" title="Пересчитать размеры папок">↻</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="small" style="margin-bottom:8px;">
+            Открывай рабочие и временные папки в проводнике в 1 клик, чтобы смотреть, переносить или удалять остаточные файлы.
+          </div>
+          <div id="storageActionMsg" class="small"></div>
+          <div id="storageFoldersList" class="small" style="flex:1;overflow-y:auto;max-height:560px;padding-right:4px;">Загрузка папок...</div>
         </div>
       </article>
     </div>
@@ -2140,7 +2162,65 @@
           </div>`;
       }).join("");
       await refreshModelCatalog();
+      await refreshStorageFolders();
     } catch (e) {}
+  }
+
+  async function refreshStorageFolders() {
+    try {
+      const data = await fetch("/api/storage/folders").then(r => r.json());
+      const host = document.getElementById("storageFoldersList");
+      if (!host) return;
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const list = data.folders || [];
+      host.innerHTML = list.map(f => {
+        const sizeLabel = f.size_mb >= 1024
+          ? `${(f.size_mb / 1024).toFixed(2)} ГБ`
+          : `${f.size_mb} МБ`;
+        return `
+          <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:5px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>${esc(f.title)}</strong>
+              <span style="display:flex;align-items:center;gap:6px;">
+                <span class="badge">${f.file_count} ф. · ${sizeLabel}</span>
+                <button class="chip" onclick="openStorageFolder('${esc(f.id)}')">📂 Открыть</button>
+              </span>
+            </div>
+            <div class="small">${esc(f.description)}</div>
+            <div class="small" style="font-family:monospace;word-break:break-all;opacity:0.8;">${esc(f.path)}</div>
+          </div>`;
+      }).join("");
+      scheduleUniformHeightSync();
+    } catch (e) {}
+  }
+
+  async function openStorageFolder(folderId) {
+    const msg = document.getElementById("storageActionMsg");
+    const resp = await fetch("/api/storage/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_id: folderId }),
+    });
+    const data = await resp.json();
+    if (msg) {
+      msg.innerHTML = resp.ok
+        ? `<div class="ok-msg">📂 ${data.message}</div>`
+        : `<div class="err">${data.detail}</div>`;
+    }
+  }
+
+  async function cleanTempStorage() {
+    const msg = document.getElementById("storageActionMsg");
+    if (msg) msg.textContent = "⏳ Ищу и очищаю остаточные временные файлы...";
+    const resp = await fetch("/api/storage/clean-temp", { method: "POST" });
+    const data = await resp.json();
+    if (msg) {
+      msg.innerHTML = resp.ok
+        ? `<div class="ok-msg">🧹 ${data.message}</div>`
+        : `<div class="err">${data.detail}</div>`;
+    }
+    await refreshStorageFolders();
   }
 
   async function refreshModelCatalog() {

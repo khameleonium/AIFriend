@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 from aifriend.platform.base import PlatformAdapter
 
@@ -87,6 +89,12 @@ def _resolve_vk(key: str) -> int | None:
 
 @dataclass(frozen=True)
 class WindowsPlatformAdapter(PlatformAdapter):
+    def open_folder(self, path: Path) -> str:
+        target = path.resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(target))  # type: ignore[attr-defined]
+        return f"Открыта папка: {target}"
+
     def list_open_windows(self) -> list[str]:
         titles: list[str] = []
         try:
