@@ -14,7 +14,11 @@ import httpx
 from aifriend.assistant.personas import get_persona, infer_gender_from_voice
 from aifriend.config import Settings
 from aifriend.jarvis_bridge import JarvisBridge
-from aifriend.pc_control import PCActionExecutor, match_voice_confirmation
+from aifriend.pc_control import (
+    PCActionExecutor,
+    detect_explicit_pc_command,
+    match_voice_confirmation,
+)
 from aifriend.vision import capture_screen, is_vision_request, resolve_vision_model
 
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
@@ -94,9 +98,13 @@ class AssistantSession:
             parts.append(f"Пользователя зовут {self.user_name.strip()}.")
         if self.pc_executor is not None and self.pc_control_enabled:
             parts.append(
-                "У тебя есть инструменты управления ПК (состояние ПК, список окон, буфер обмена, "
-                "открыть сайт, запустить программу, звук, клавиши, команда терминала). "
-                "Вызывай их ТОЛЬКО когда пользователь явно просит сделать или проверить что-то."
+                "КРИТИЧЕСКИ ВАЖНО ПРО УПРАВЛЕНИЕ ПК: У тебя есть реальные инструменты (tools): "
+                "pc_launch_app, pc_open_url, pc_media_control, pc_hotkey, pc_system_info, "
+                "pc_list_windows, pc_clipboard_read, pc_run_shell. "
+                "Ты НЕ умеешь выполнять действия на ПК просто словами! "
+                "Если пользователь просит запустить программу, открыть сайт, изменить звук, "
+                "проверить ПК/окна/буфер или выполнить команду — ОБЯЗАТЕЛЬНО вызови нужный "
+                "инструмент (tool call) и НИКОГДА не отвечай «я запустила» без вызова инструмента."
             )
         if self.custom_instructions.strip():
             parts.append(f"Дополнительные пожелания: {self.custom_instructions.strip()}")
@@ -239,6 +247,24 @@ class AssistantSession:
                     self.history.append({"role": "assistant", "content": reply})
                     yield reply, False
                     return
+
+        # 0.5. Fast deterministic PC command router for direct commands
+        if self.pc_executor is not None and self.pc_control_enabled and not image_base64:
+            explicit = detect_explicit_pc_command(clean_query)
+            if explicit is not None:
+                tool_name, tool_args = explicit
+                outcome = await self.pc_executor.execute_tool(
+                    tool_name, tool_args, source="assistant"
+                )
+                reply = (
+                    outcome.text
+                    if outcome.status in ("pending", "blocked", "error")
+                    else f"Готово! {outcome.text}"
+                )
+                self.history.append({"role": "user", "content": clean_query})
+                self.history.append({"role": "assistant", "content": reply})
+                yield reply, False
+                return
 
         # 1. Vision auto-capture when asked to look at the screen
         effective_image_b64 = image_base64

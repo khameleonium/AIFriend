@@ -7,7 +7,11 @@ from aifriend.pc_control.confirmations import (
     PendingActionManager,
     match_voice_confirmation,
 )
-from aifriend.pc_control.executor import PCActionExecutor, ToolExecOutcome
+from aifriend.pc_control.executor import (
+    PCActionExecutor,
+    ToolExecOutcome,
+    detect_explicit_pc_command,
+)
 from aifriend.pc_control.mcp_client import MCPStdioClient, MCPToolHub, MCPToolInfo
 
 __all__ = [
@@ -18,5 +22,6 @@ __all__ = [
     "PendingAction",
     "PendingActionManager",
     "ToolExecOutcome",
+    "detect_explicit_pc_command",
     "match_voice_confirmation",
 ]

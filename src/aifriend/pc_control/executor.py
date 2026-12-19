@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import platform
+import re
 import shutil
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -47,6 +48,93 @@ _TOOL_TITLES_RU: dict[str, str] = {
     "pc_run_shell": "Команда в терминале",
     "mcp_call": "Внешний MCP-инструмент",
 }
+
+_KNOWN_APP_NAMES_RE = (
+    r"калькулятор|calculator|calc|блокнот|notepad|проводник|explorer|"
+    r"терминал|powershell|cmd|пэинт|paint|диспетчер\s+задач|taskmgr|"
+    r"настройки|браузер|chrome|хром|edge|телеграм|telegram|vscode|vs\s*code"
+)
+_EXPLICIT_LAUNCH_RE = re.compile(
+    rf"^\s*(?:пожалуйста[\s,]+)?(?:запусти|открой|включи|вызови|launch|open)\s+"
+    rf"(?:программу\s+|приложение\s+)?(?P<app>{_KNOWN_APP_NAMES_RE})\s*[.!?,]*\s*$",
+    re.IGNORECASE,
+)
+_EXPLICIT_URL_RE = re.compile(
+    r"^\s*(?:пожалуйста[\s,]+)?(?:открой|запусти|перейди\s+на|open)\s+"
+    r"(?:сайт\s+)?(?P<site>ютуб|youtube|гугл|google|яндекс|yandex|гитхаб|github|https?://\S+|\S+\.(?:com|ru|org|net|io))\s*[.!?,]*\s*$",
+    re.IGNORECASE,
+)
+_SITE_ALIASES: dict[str, str] = {
+    "ютуб": "https://www.youtube.com",
+    "youtube": "https://www.youtube.com",
+    "гугл": "https://www.google.com",
+    "google": "https://www.google.com",
+    "яндекс": "https://ya.ru",
+    "yandex": "https://ya.ru",
+    "гитхаб": "https://github.com",
+    "github": "https://github.com",
+}
+_EXPLICIT_MEDIA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"(?:сделай|ставь|поставь)?\s*(?:погромче|громче|прибавь\s+громкость|увеличь\s+громкость)",
+            re.I,
+        ),
+        "volume_up",
+    ),
+    (
+        re.compile(
+            r"(?:сделай|ставь|поставь)?\s*(?:потише|тише|убавь\s+громкость|уменьши\s+громкость)",
+            re.I,
+        ),
+        "volume_down",
+    ),
+    (re.compile(r"(?:выключи|отключи|убери|включи)\s+звук|\bmute\b", re.I), "mute"),
+    (
+        re.compile(
+            r"^\s*(?:поставь\s+на\s+)?(?:паузу|пауза|плей|продолжи\s+музыку|play\s*pause)\s*[.!]*$",
+            re.I,
+        ),
+        "play_pause",
+    ),
+    (
+        re.compile(r"^\s*(?:следующий\s+трек|следующая\s+песня|next\s+track)\s*[.!]*$", re.I),
+        "next_track",
+    ),
+    (
+        re.compile(
+            r"^\s*(?:предыдущий\s+трек|предыдущая\s+песня|prev\w*\s+track)\s*[.!]*$", re.I
+        ),
+        "prev_track",
+    ),
+)
+
+
+def detect_explicit_pc_command(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Fast deterministic detector for unambiguous direct Russian/English PC commands."""
+    clean = (text or "").strip()
+    if not clean or len(clean) > 100:
+        return None
+    m_app = _EXPLICIT_LAUNCH_RE.match(clean)
+    if m_app:
+        app = m_app.group("app").strip().lower()
+        if app == "хром":
+            app = "chrome"
+        elif app.replace(" ", "") == "vscode":
+            app = "vscode"
+        return "pc_launch_app", {"app_name": app}
+
+    m_url = _EXPLICIT_URL_RE.match(clean)
+    if m_url:
+        raw_site = m_url.group("site").strip().rstrip(".,!?")
+        url = _SITE_ALIASES.get(raw_site.lower(), raw_site)
+        return "pc_open_url", {"url": url}
+
+    for pat, media_act in _EXPLICIT_MEDIA_PATTERNS:
+        if pat.search(clean) and len(clean) <= 45:
+            return "pc_media_control", {"action": media_act}
+
+    return None
 
 
 class PCActionExecutor:

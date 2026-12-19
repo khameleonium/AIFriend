@@ -29,12 +29,58 @@ def test_vision_intent_detection() -> None:
 
 def test_voice_confirmation_matcher() -> None:
     assert match_voice_confirmation("Да") == "approve"
+    assert match_voice_confirmation("Да, разрешить.") == "approve"
+    assert match_voice_confirmation("Да, разрешаю!") == "approve"
     assert match_voice_confirmation("разрешаю!") == "approve"
     assert match_voice_confirmation("Подтверждаю.") == "approve"
     assert match_voice_confirmation("Нет") == "reject"
+    assert match_voice_confirmation("Нет, отмена.") == "reject"
     assert match_voice_confirmation("отмена!") == "reject"
     assert match_voice_confirmation("не надо") == "reject"
     assert match_voice_confirmation("Расскажи про погоду на завтра") is None
+
+
+def test_explicit_pc_command_router_and_voice_approve_flow(monkeypatch) -> None:
+    from aifriend.pc_control import detect_explicit_pc_command
+
+    assert detect_explicit_pc_command("Запусти калькулятор.") == (
+        "pc_launch_app",
+        {"app_name": "калькулятор"},
+    )
+    assert detect_explicit_pc_command("Открой ютуб") == (
+        "pc_open_url",
+        {"url": "https://www.youtube.com"},
+    )
+    assert detect_explicit_pc_command("Сделай потише") == (
+        "pc_media_control",
+        {"action": "volume_down"},
+    )
+    assert detect_explicit_pc_command("Как устроен калькулятор?") is None
+
+    settings = load_settings()
+    mgr = PendingActionManager()
+    executor = PCActionExecutor(settings, confirmations=mgr)
+    launched: list[str] = []
+
+    async def _fake_perform(tool_name: str, args: dict) -> str:
+        launched.append(f"{tool_name}:{args}")
+        return "Запущено приложение: Калькулятор"
+
+    monkeypatch.setattr(executor, "_perform", _fake_perform)
+    session = AssistantSession(settings, pc_executor=executor)
+
+    async def _run() -> None:
+        t1 = await session.ask("Запусти калькулятор.", web_mode="off")
+        assert "калькулятор" in t1.assistant_text.lower()
+        assert mgr.latest_pending() is not None
+        assert not launched
+
+        t2 = await session.ask("Да, разрешить.", web_mode="off")
+        assert "готово" in t2.assistant_text.lower()
+        assert len(launched) == 1
+        assert mgr.latest_pending() is None
+
+    asyncio.run(_run())
 
 
 def test_pc_executor_safety_and_confirmation_flow() -> None:
