@@ -180,7 +180,9 @@ async def test_prefetch_pipeline_synthesizes_next_sentence_during_playback() -> 
     assert events.index("synth:Фраза два.") < events.index("play_end:Фраза один.")
 
 
-async def test_web_search_always_appends_source_links_and_skips_tts_footer() -> None:
+async def test_web_search_always_appends_source_links_and_skips_tts_footer(
+    tmp_path: Path,
+) -> None:
     from aifriend.assistant.session import extract_web_sources
     from aifriend.speech.text_normalizer import clean_text_for_speech
 
@@ -198,7 +200,9 @@ async def test_web_search_always_appends_source_links_and_skips_tts_footer() -> 
     assert sources[0]["url"] == "https://www.python.org/downloads/release/python-3120/"
     assert sources[1]["title"] == "PEP 693 – Schedule"
 
-    session = AssistantSession(Settings())
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    session = AssistantSession(settings)
 
     async def _fake_fetch(_q: str) -> str:
         return sample_search
