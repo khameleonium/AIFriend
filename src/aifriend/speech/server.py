@@ -26,9 +26,11 @@ from pydantic import BaseModel, Field
 
 from aifriend import __version__
 from aifriend.assistant import (
+    LLM_ENGINE_PRESETS,
     AssistantSession,
     AssistantTemplateStore,
     StudioOrchestrator,
+    inspect_ollama_model_specs,
     list_personas,
 )
 from aifriend.chats import ChatAutomationEngine, ChatsService
@@ -307,6 +309,34 @@ class ChatBrowserModePayload(BaseModel):
     show_browser: bool = False
 
 
+class LLMEnginePayload(BaseModel):
+    num_ctx: int | None = Field(default=None, ge=1024, le=131072)
+    num_gpu: int | None = Field(default=None, ge=-1, le=256)
+    num_predict: int | None = Field(default=None, ge=0, le=16384)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.05, le=1.0)
+    top_k: int | None = Field(default=None, ge=1, le=200)
+    repeat_penalty: float | None = Field(default=None, ge=0.8, le=2.0)
+    seed: int | None = None
+    clear_seed: bool = False
+    keep_alive: str | None = None
+    think: bool | None = None
+    max_history: int | None = Field(default=None, ge=4, le=100)
+    persist_history: bool | None = None
+    model: str | None = None
+
+
+class MemoryFactCreatePayload(BaseModel):
+    text: str
+    category: Literal["profile", "preference", "project", "note"] = "note"
+
+
+class MemoryFactUpdatePayload(BaseModel):
+    text: str | None = None
+    category: Literal["profile", "preference", "project", "note"] | None = None
+    enabled: bool | None = None
+
+
 class ChatSchedulerPayload(BaseModel):
     enabled: bool | None = None
     quiet_start: str | None = None
@@ -387,6 +417,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     _saved_show_browser = studio_store.get_state().get("chats_show_browser")
     if isinstance(_saved_show_browser, bool):
         cfg.mcp.browser_chats.headless = not _saved_show_browser
+    _saved_llm_opts = studio_store.get_state().get("llm_options")
+    if isinstance(_saved_llm_opts, dict):
+        assistant_session.apply_llm_options(_saved_llm_opts)
+    assistant_session.restore_persisted_history()
     # Restore persisted Live Assistant settings if saved earlier
     _saved_live = studio_store.get_state().get("live_assistant")
     if isinstance(_saved_live, dict):
@@ -2079,6 +2113,142 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         """Manually trigger full cleanup of models, MCP browsers, and background tasks."""
         res = await _shutdown_all_resources()
         return {"ok": True, **res}
+
+    # ------------------------------------------------------------------
+    # LM-Studio-style LLM Engine Controls & Transparent 2-Tier Memory
+    # ------------------------------------------------------------------
+    @app.get("/api/llm/engine")
+    async def llm_engine_get() -> dict[str, Any]:
+        active_model = assistant_session.model or cfg.ollama.default_model
+        specs = await inspect_ollama_model_specs(
+            cfg.ollama.base_url,
+            active_model,
+            configured_num_ctx=assistant_session.llm_options.num_ctx,
+        )
+        breakdown = assistant_session.get_context_breakdown(
+            cfg.speech_server.tts.default_voice_preset
+        )
+        return {
+            "model": active_model,
+            "options": assistant_session.llm_options.to_dict(),
+            "specs": specs,
+            "presets": list(LLM_ENGINE_PRESETS),
+            "context": breakdown,
+        }
+
+    @app.put("/api/llm/engine")
+    async def llm_engine_update(payload: LLMEnginePayload) -> dict[str, Any]:
+        patch = {
+            k: v
+            for k, v in payload.model_dump(exclude={"clear_seed", "model"}).items()
+            if v is not None
+        }
+        if payload.clear_seed:
+            patch["seed"] = None
+        if payload.model and payload.model.strip():
+            assistant_session.model = payload.model.strip()
+        opts = assistant_session.apply_llm_options(patch)
+        if not opts.persist_history:
+            assistant_session.memory_store.clear_history_file()
+        else:
+            assistant_session._persist_history_if_enabled()
+        studio_store.save_state({"llm_options": opts.to_dict()})
+        active_model = assistant_session.model or cfg.ollama.default_model
+        specs = await inspect_ollama_model_specs(
+            cfg.ollama.base_url,
+            active_model,
+            configured_num_ctx=opts.num_ctx,
+        )
+        breakdown = assistant_session.get_context_breakdown(
+            cfg.speech_server.tts.default_voice_preset
+        )
+        return {
+            "ok": True,
+            "model": active_model,
+            "options": opts.to_dict(),
+            "specs": specs,
+            "context": breakdown,
+        }
+
+    @app.get("/api/memory/facts")
+    async def memory_facts_list() -> dict[str, Any]:
+        facts = [f.to_dict() for f in assistant_session.memory_store.list_facts()]
+        breakdown = assistant_session.get_context_breakdown(
+            cfg.speech_server.tts.default_voice_preset
+        )
+        return {
+            "facts": facts,
+            "count": len(facts),
+            "context": breakdown,
+            "options": assistant_session.llm_options.to_dict(),
+        }
+
+    @app.post("/api/memory/facts")
+    async def memory_facts_add(payload: MemoryFactCreatePayload) -> dict[str, Any]:
+        try:
+            fact = assistant_session.memory_store.add_fact(
+                payload.text, category=payload.category, source="manual"
+            )
+            return {
+                "ok": True,
+                "fact": fact.to_dict(),
+                "context": assistant_session.get_context_breakdown(
+                    cfg.speech_server.tts.default_voice_preset
+                ),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/memory/facts/{fact_id}")
+    async def memory_facts_update(
+        fact_id: str, payload: MemoryFactUpdatePayload
+    ) -> dict[str, Any]:
+        fact = assistant_session.memory_store.update_fact(
+            fact_id,
+            text=payload.text,
+            category=payload.category,
+            enabled=payload.enabled,
+        )
+        if fact is None:
+            raise HTTPException(status_code=404, detail="Факт памяти не найден.")
+        return {
+            "ok": True,
+            "fact": fact.to_dict(),
+            "context": assistant_session.get_context_breakdown(
+                cfg.speech_server.tts.default_voice_preset
+            ),
+        }
+
+    @app.delete("/api/memory/facts/{fact_id}")
+    async def memory_facts_delete(fact_id: str) -> dict[str, Any]:
+        if not assistant_session.memory_store.delete_fact(fact_id):
+            raise HTTPException(status_code=404, detail="Факт памяти не найден.")
+        return {
+            "ok": True,
+            "deleted": fact_id,
+            "context": assistant_session.get_context_breakdown(
+                cfg.speech_server.tts.default_voice_preset
+            ),
+        }
+
+    @app.post("/api/memory/compress")
+    async def memory_compress_history() -> dict[str, Any]:
+        act = activity.start(
+            kind="assistant",
+            title="🗜️ Сжатие истории диалога",
+            detail="Делаю краткую выжимку старых сообщений для освобождения контекста...",
+        )
+        act_id = act.id
+        try:
+            res = await assistant_session.compress_history()
+            activity.succeed(act_id, detail=res["message"])
+            res["context"] = assistant_session.get_context_breakdown(
+                cfg.speech_server.tts.default_voice_preset
+            )
+            return res
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(status_code=500, detail=f"Ошибка сжатия: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Stage C: Web Chats (Playwright MCP + Persistent Profile) & Channels

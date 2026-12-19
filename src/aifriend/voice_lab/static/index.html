@@ -765,6 +765,34 @@
       border: 1.5px solid #60a5fa; background: rgba(59, 130, 246, 0.18);
       border-radius: 4px;
     }
+    .ctx-meter-bar {
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 6px 10px; margin-bottom: 8px; border-radius: 10px;
+      background: var(--surface-0); border: 1px solid var(--border);
+      cursor: pointer; transition: border-color 0.15s;
+    }
+    .ctx-meter-bar:hover { border-color: rgba(59, 130, 246, 0.55); }
+    .ctx-meter-top {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      flex-wrap: wrap; font-size: 0.76rem; color: var(--muted);
+    }
+    .ctx-meter-track {
+      height: 5px; border-radius: 999px; background: rgba(255,255,255,0.06); overflow: hidden;
+    }
+    .ctx-meter-fill {
+      height: 100%; border-radius: 999px; transition: width 0.25s;
+      background: linear-gradient(90deg, #22c55e, #3b82f6);
+    }
+    .ctx-meter-fill.warn { background: linear-gradient(90deg, #f59e0b, #f97316); }
+    .ctx-meter-fill.danger { background: linear-gradient(90deg, #ef4444, #dc2626); }
+    .ctx-stat-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px;
+    }
+    .ctx-stat-box {
+      padding: 7px 9px; border-radius: 9px; background: var(--surface-0);
+      border: 1px solid var(--border); font-size: 0.78rem;
+    }
+    .ctx-stat-box strong { display: block; font-size: 0.92rem; color: var(--text); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -1171,6 +1199,8 @@
             <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
             <button class="secondary" onclick="openDrawer('drawerMicSettings')" title="Открыть настройки микрофона, устройств и речи">⚙️ Микрофон</button>
             <button class="secondary" onclick="openDrawer('drawerPersonaSettings')" title="Открыть выбор роли, голоса и модели ИИ">🎭 Роль</button>
+            <button class="secondary" onclick="openLLMEngineDrawer()" title="Слои GPU, контекстное окно, температура, thinking и keep_alive (как в LM Studio)">🎛️ Движок</button>
+            <button class="secondary" onclick="openMemoryDrawer()" title="Инспектор контекста, сжатие диалога и долгосрочная память фактов">🧠 Память</button>
             <button class="secondary" onclick="openDrawer('drawerTemplates')" title="Настроить заготовки ответов и мини-промпты ассистента">🧩 Шаблоны</button>
           </div>
         </div>
@@ -1186,6 +1216,17 @@
 
           <div class="mic-meter-wrap" title="Уровень микрофона в реальном времени">
             <div id="hudMicMeter" class="mic-meter-bar"></div>
+          </div>
+
+          <div id="liveContextBar" class="ctx-meter-bar" onclick="openMemoryDrawer()"
+               title="Нажми, чтобы открыть Инспектор контекста и Менеджер памяти">
+            <div class="ctx-meter-top">
+              <span id="liveContextText">🧠 Контекст: загрузка...</span>
+              <span id="liveContextMeta">🎮 GPU · 📌 Память</span>
+            </div>
+            <div class="ctx-meter-track">
+              <div id="liveContextFill" class="ctx-meter-fill" style="width:0%"></div>
+            </div>
           </div>
 
           <div id="hudFeed" class="hud-feed">
@@ -2037,6 +2078,177 @@
   </aside>
 </div>
 
+<!-- DRAWER 7: LLM ENGINE SETTINGS (LM STUDIO STYLE) -->
+<div id="drawerLLMEngine" class="drawer-backdrop" onclick="if(event.target===this) closeAllDrawers()">
+  <aside class="drawer-panel" style="max-width:560px;">
+    <div class="drawer-head">
+      <h2>🎛️ Параметры движка LLM (как в LM Studio)</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="drawer-section-title">Паспорт активной модели (из Ollama)</div>
+        <div id="llmSpecsBox" class="small" style="line-height:1.5;">Загружаю характеристики модели...</div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Быстрые профили в 1 клик</div>
+        <div id="llmPresetsRow" class="chips"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Видеокарта (GPU) и контекстное окно</div>
+        <div class="row">
+          <div>
+            <label for="llmNumGpu">Слои на GPU (<code>num_gpu</code>, -1 = Авто)</label>
+            <input id="llmNumGpu" type="number" min="-1" max="256" step="1" value="-1" />
+          </div>
+          <div>
+            <label for="llmNumCtx">Контекстное окно (<code>num_ctx</code>, токенов)</label>
+            <select id="llmNumCtx" onchange="updateLlmKvHint()">
+              <option value="2048">2 048 (супер-экономия VRAM)</option>
+              <option value="4096">4 096 (быстрый диалог)</option>
+              <option value="8192" selected>8 192 (баланс для 11 ГБ GPU)</option>
+              <option value="16384">16 384 (длинный контекст)</option>
+              <option value="32768">32 768 (очень большой, требует много VRAM)</option>
+            </select>
+          </div>
+        </div>
+        <div id="llmKvHint" class="small" style="margin-top:4px;"></div>
+
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label for="llmNumPredict">Макс. длина ответа (<code>num_predict</code>, 0 = Авто)</label>
+            <input id="llmNumPredict" type="number" min="0" max="16384" step="32" value="0" />
+          </div>
+          <div>
+            <label for="llmKeepAlive">Держать в VRAM (<code>keep_alive</code>)</label>
+            <select id="llmKeepAlive">
+              <option value="0">0 — выгружать сразу после ответа</option>
+              <option value="5m">5 минут</option>
+              <option value="10m" selected>10 минут (по умолчанию)</option>
+              <option value="30m">30 минут</option>
+              <option value="-1">Всегда (пока не выгрузишь сам)</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="check-row" style="margin-top:10px;">
+          <input id="llmThink" type="checkbox" />
+          <span>🧠 Включить режим рассуждения (<code>think</code> — для Gemma 4 / Qwen 3)</span>
+        </label>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">Сэмплинг и повторяемость</div>
+        <div class="row">
+          <div>
+            <label for="llmTemp">Температура (<code>temperature</code>)</label>
+            <input id="llmTemp" type="number" min="0" max="2" step="0.05" value="0.7" />
+          </div>
+          <div>
+            <label for="llmTopP">Top-P (<code>top_p</code>)</label>
+            <input id="llmTopP" type="number" min="0.05" max="1" step="0.05" value="0.9" />
+          </div>
+          <div>
+            <label for="llmTopK">Top-K (<code>top_k</code>)</label>
+            <input id="llmTopK" type="number" min="1" max="200" step="1" value="40" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label for="llmRepeatPenalty">Штраф повторов (<code>repeat_penalty</code>)</label>
+            <input id="llmRepeatPenalty" type="number" min="0.8" max="2" step="0.02" value="1.1" />
+          </div>
+          <div>
+            <label for="llmSeed">Seed (пусто = случайный)</label>
+            <input id="llmSeed" type="number" placeholder="случайный" />
+          </div>
+        </div>
+      </div>
+
+      <div id="llmEngineStatus" class="small"></div>
+      <div class="row">
+        <button class="success" onclick="saveLLMEngineSettings()">💾 Применить и сохранить</button>
+        <button class="secondary" onclick="closeAllDrawers()">Закрыть</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- DRAWER 8: MEMORY MANAGER & CONTEXT INSPECTOR -->
+<div id="drawerMemory" class="drawer-backdrop" onclick="if(event.target===this) closeAllDrawers()">
+  <aside class="drawer-panel" style="max-width:600px;">
+    <div class="drawer-head">
+      <h2>🧠 Память ассистента и инспектор контекста</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="drawer-section-title" style="margin:0;">1. Что сейчас в голове у модели (Инспектор контекста)</div>
+          <button type="button" class="chip" onclick="refreshMemoryDrawer()">↻ Обновить</button>
+        </div>
+        <div class="ctx-meter-track" style="height:8px;margin-top:8px;">
+          <div id="memInspectorFill" class="ctx-meter-fill" style="width:0%"></div>
+        </div>
+        <div id="memInspectorSummary" class="small" style="margin-top:6px;">Загрузка...</div>
+        <div id="memInspectorGrid" class="ctx-stat-grid"></div>
+        <div id="memDroppedWarn" class="small" style="margin-top:6px;color:#fbbf24;"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">2. Краткосрочная память (текущий диалог)</div>
+        <div class="row">
+          <div>
+            <label for="memMaxHistory">Глубина переписки (сообщений)</label>
+            <select id="memMaxHistory" onchange="saveMemoryShortTermSettings()">
+              <option value="10">10 сообщений (5 пар)</option>
+              <option value="20" selected>20 сообщений (10 пар)</option>
+              <option value="40">40 сообщений (20 пар)</option>
+              <option value="80">80 сообщений (длинный диалог)</option>
+            </select>
+          </div>
+          <label class="check-row" style="margin-top:20px;">
+            <input id="memPersistHistory" type="checkbox" checked onchange="saveMemoryShortTermSettings()" />
+            <span>💾 Сохранять диалог между перезапусками</span>
+          </label>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button type="button" class="secondary" id="btnCompressHistory" onclick="compressChatHistory()">🗜️ Сжать диалог (авто-выжимка)</button>
+          <button type="button" class="danger" style="flex:0 0 auto;" onclick="clearHudChat().then(()=>refreshMemoryDrawer())">🗑️ Очистить диалог</button>
+        </div>
+        <div id="memCompressStatus" class="small" style="margin-top:6px;"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">3. Долгосрочная память (факты, которые ассистент помнит всегда)</div>
+        <div class="small" style="margin-bottom:6px;">
+          Эти факты автоматически добавляются в контекст каждого диалога. Голосом или в чате можно просто сказать: <code>«Запомни, что ...»</code> или <code>«Забудь про ...»</code>.
+        </div>
+        <div class="row" style="align-items:flex-end;">
+          <div style="flex:1.8;">
+            <label for="newMemoryFactText">Новый факт</label>
+            <input id="newMemoryFactText" placeholder="напр.: У меня RTX 2080 Ti 11 ГБ, отвечаю коротко и по делу"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();addMemoryFact();}" />
+          </div>
+          <div style="flex:0.8;">
+            <label for="newMemoryFactCat">Категория</label>
+            <select id="newMemoryFactCat">
+              <option value="profile">👤 Профиль</option>
+              <option value="preference">⭐ Предпочтение</option>
+              <option value="project">🛠️ Проект</option>
+              <option value="note" selected>📝 Заметка</option>
+            </select>
+          </div>
+          <button type="button" class="primary" style="flex:0 0 auto;padding:8px 12px;" onclick="addMemoryFact()">➕ Запомнить</button>
+        </div>
+        <div id="memoryFactsList" style="margin-top:10px;display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;"></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
 <!-- GLOBAL INTERACTIVE '?' HELP POPOVER -->
 <div id="helpPopover" role="tooltip" aria-hidden="true"></div>
 
@@ -2244,6 +2456,7 @@
     scheduleUniformHeightSync();
     renderLayoutBlockToggles();
     if (name === "music") refreshMusic();
+    if (name === "hud") refreshLiveContextSummary();
     if (name === "chats") refreshChats();
     if (name === "setup") refreshSetup();
     if (persist) scheduleSaveState();
@@ -5529,6 +5742,7 @@
     } finally {
       btn.disabled = false;
       pollActivity();
+      refreshLiveContextSummary();
     }
   }
 
@@ -5536,6 +5750,300 @@
     await fetch("/api/assistant/clear", { method: "POST" });
     document.getElementById("hudFeed").innerHTML =
       '<div class="hud-msg assistant">История диалога очищена. Готов к новому разговору!</div>';
+    refreshLiveContextSummary();
+  }
+
+  // ---- LM-STUDIO ENGINE SETTINGS & TRANSPARENT 2-TIER MEMORY ----
+  let cachedLlmSpecs = null;
+  let cachedLlmPresets = [];
+
+  async function refreshLiveContextSummary() {
+    try {
+      const data = await fetch("/api/llm/engine").then(r => r.json());
+      cachedLlmSpecs = data.specs || null;
+      cachedLlmPresets = data.presets || [];
+      const ctx = data.context || {};
+      const opts = data.options || {};
+      const specs = data.specs || {};
+
+      const pct = Math.min(100, Number(ctx.used_pct || 0));
+      const fill = document.getElementById("liveContextFill");
+      if (fill) {
+        fill.style.width = `${pct}%`;
+        fill.className = `ctx-meter-fill${pct >= 85 ? " danger" : (pct >= 65 ? " warn" : "")}`;
+      }
+      const txt = document.getElementById("liveContextText");
+      if (txt) {
+        const realLast = ctx.last_prompt_eval_count ? ` (факт: ${ctx.last_prompt_eval_count})` : "";
+        txt.textContent = `🧠 Контекст: ~${ctx.total_used_tokens || 0} / ${ctx.num_ctx || 8192} ток. (${pct}%)${realLast}`;
+      }
+      const meta = document.getElementById("liveContextMeta");
+      if (meta) {
+        const layersTot = specs.total_layers ? `/${specs.total_layers}` : "";
+        const gpuLabel = opts.num_gpu === 0
+          ? "CPU"
+          : (opts.num_gpu > 0 ? `${opts.num_gpu}${layersTot} слоёв` : (specs.default_num_gpu ? `Авто (${specs.default_num_gpu}${layersTot})` : `Авто${layersTot ? " (" + specs.total_layers + " сл.)" : ""}`));
+        meta.textContent = `🎮 GPU: ${gpuLabel} · 📌 Память: ${ctx.active_facts_count || 0} ф. · 💬 ${ctx.history_included_messages || 0} сообщ.`;
+      }
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function updateLlmKvHint() {
+    const ctxVal = parseInt(document.getElementById("llmNumCtx")?.value, 10) || 8192;
+    const layers = cachedLlmSpecs?.total_layers || 32;
+    const estMb = Math.round(ctxVal * layers * 0.0022);
+    const maxCtx = cachedLlmSpecs?.max_context_length || 0;
+    const el = document.getElementById("llmKvHint");
+    if (el) {
+      const warn = maxCtx && ctxVal > maxCtx ? ` ⚠️ Превышает лимит модели (${maxCtx})!` : "";
+      el.textContent = `Ориентировочный расход KV-кэша на контекст ${ctxVal}: ~${estMb} МБ VRAM.${warn}`;
+    }
+  }
+
+  async function openLLMEngineDrawer() {
+    openDrawer("drawerLLMEngine");
+    const data = await refreshLiveContextSummary();
+    if (!data) return;
+    const opts = data.options || {};
+    const specs = data.specs || {};
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    const box = document.getElementById("llmSpecsBox");
+    if (box) {
+      if (specs.available) {
+        const caps = (specs.capabilities || []).map(c => `<span class="badge">${esc(c)}</span>`).join(" ");
+        box.innerHTML =
+          `<div><strong>${esc(data.model)}</strong> · ${esc(specs.architecture || "LLM")} · ${esc(specs.parameter_size || "?")} · ${esc(specs.quantization || "?")}</div>` +
+          `<div style="margin-top:4px;">Слоёв модели: <strong>${specs.total_layers || "?"}</strong> · Макс. контекст модели: <strong>${specs.max_context_length || "?"}</strong>` +
+          `${specs.default_num_gpu !== null ? ` · По умолч. в Modelfile: <strong>num_gpu=${specs.default_num_gpu}</strong>` : ""}</div>` +
+          (caps ? `<div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">${caps}</div>` : "");
+      } else {
+        box.innerHTML = `Модель <strong>${esc(data.model)}</strong> — метаданные Ollama недоступны (убедись, что Ollama запущена).`;
+      }
+    }
+
+    const pRow = document.getElementById("llmPresetsRow");
+    if (pRow) {
+      pRow.innerHTML = (data.presets || []).map(p =>
+        `<button type="button" class="chip" title="${esc(p.summary)}" onclick="applyLLMPreset('${esc(p.id)}')">${esc(p.label)}</button>`
+      ).join("");
+    }
+
+    document.getElementById("llmNumGpu").value = String(opts.num_gpu ?? -1);
+    const ctxSel = document.getElementById("llmNumCtx");
+    if (ctxSel) {
+      const targetCtx = String(opts.num_ctx ?? 8192);
+      if (![...ctxSel.options].some(o => o.value === targetCtx)) {
+        const opt = document.createElement("option");
+        opt.value = targetCtx;
+        opt.textContent = targetCtx;
+        ctxSel.appendChild(opt);
+      }
+      ctxSel.value = targetCtx;
+    }
+    document.getElementById("llmNumPredict").value = String(opts.num_predict ?? 0);
+    document.getElementById("llmKeepAlive").value = String(opts.keep_alive || "10m");
+    document.getElementById("llmThink").checked = Boolean(opts.think);
+    document.getElementById("llmTemp").value = String(opts.temperature ?? 0.7);
+    document.getElementById("llmTopP").value = String(opts.top_p ?? 0.9);
+    document.getElementById("llmTopK").value = String(opts.top_k ?? 40);
+    document.getElementById("llmRepeatPenalty").value = String(opts.repeat_penalty ?? 1.1);
+    document.getElementById("llmSeed").value = opts.seed !== null && opts.seed !== undefined ? String(opts.seed) : "";
+    updateLlmKvHint();
+    document.getElementById("llmEngineStatus").textContent = "";
+  }
+
+  function applyLLMPreset(presetId) {
+    const preset = cachedLlmPresets.find(p => p.id === presetId);
+    if (!preset) return;
+    const o = preset.options || {};
+    if (o.num_gpu !== undefined) document.getElementById("llmNumGpu").value = String(o.num_gpu);
+    if (o.num_ctx !== undefined) document.getElementById("llmNumCtx").value = String(o.num_ctx);
+    if (o.num_predict !== undefined) document.getElementById("llmNumPredict").value = String(o.num_predict);
+    if (o.keep_alive !== undefined) document.getElementById("llmKeepAlive").value = String(o.keep_alive);
+    if (o.think !== undefined) document.getElementById("llmThink").checked = Boolean(o.think);
+    if (o.temperature !== undefined) document.getElementById("llmTemp").value = String(o.temperature);
+    if (o.top_p !== undefined) document.getElementById("llmTopP").value = String(o.top_p);
+    if (o.top_k !== undefined) document.getElementById("llmTopK").value = String(o.top_k);
+    if (o.repeat_penalty !== undefined) document.getElementById("llmRepeatPenalty").value = String(o.repeat_penalty);
+    updateLlmKvHint();
+    document.getElementById("llmEngineStatus").innerHTML =
+      `<span class="small">Выбран профиль «${preset.label}» — нажми «💾 Применить и сохранить».</span>`;
+  }
+
+  async function saveLLMEngineSettings() {
+    const st = document.getElementById("llmEngineStatus");
+    const seedRaw = document.getElementById("llmSeed").value.trim();
+    const payload = {
+      num_gpu: parseInt(document.getElementById("llmNumGpu").value, 10),
+      num_ctx: parseInt(document.getElementById("llmNumCtx").value, 10),
+      num_predict: parseInt(document.getElementById("llmNumPredict").value, 10) || 0,
+      keep_alive: document.getElementById("llmKeepAlive").value || "10m",
+      think: document.getElementById("llmThink").checked,
+      temperature: parseFloat(document.getElementById("llmTemp").value),
+      top_p: parseFloat(document.getElementById("llmTopP").value),
+      top_k: parseInt(document.getElementById("llmTopK").value, 10),
+      repeat_penalty: parseFloat(document.getElementById("llmRepeatPenalty").value),
+      seed: seedRaw ? parseInt(seedRaw, 10) : null,
+      clear_seed: !seedRaw,
+    };
+    const resp = await fetch("/api/llm/engine", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      st.innerHTML = '<span class="ok-msg">✅ Параметры движка применены и сохранены!</span>';
+      await refreshLiveContextSummary();
+    } else {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      st.innerHTML = `<span class="err">${err.detail}</span>`;
+    }
+  }
+
+  async function openMemoryDrawer() {
+    openDrawer("drawerMemory");
+    await refreshMemoryDrawer();
+  }
+
+  async function refreshMemoryDrawer() {
+    try {
+      const data = await fetch("/api/memory/facts").then(r => r.json());
+      const ctx = data.context || {};
+      const opts = data.options || {};
+      const facts = data.facts || [];
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+      const pct = Math.min(100, Number(ctx.used_pct || 0));
+      const fill = document.getElementById("memInspectorFill");
+      if (fill) {
+        fill.style.width = `${pct}%`;
+        fill.className = `ctx-meter-fill${pct >= 85 ? " danger" : (pct >= 65 ? " warn" : "")}`;
+      }
+      const sum = document.getElementById("memInspectorSummary");
+      if (sum) {
+        const lastInfo = ctx.last_prompt_eval_count
+          ? ` · Последний реальный запрос Ollama: ${ctx.last_prompt_eval_count} вх. / ${ctx.last_eval_count} вых. ток.`
+          : "";
+        sum.textContent = `Занято ~${ctx.total_used_tokens || 0} из ${ctx.num_ctx || 8192} токенов (${pct}%), свободно ~${ctx.free_tokens || 0} ток.${lastInfo}`;
+      }
+      const grid = document.getElementById("memInspectorGrid");
+      if (grid) {
+        grid.innerHTML = `
+          <div class="ctx-stat-box">🎭 Системный промпт и роль<strong>~${ctx.system_prompt_tokens || 0} ток.</strong></div>
+          <div class="ctx-stat-box">📌 Долгосрочные факты (${ctx.active_facts_count || 0})<strong>~${ctx.memory_facts_tokens || 0} ток.</strong></div>
+          <div class="ctx-stat-box">💬 История диалога (${ctx.history_included_messages || 0} сообщ.)<strong>~${ctx.history_tokens || 0} ток.</strong></div>
+          <div class="ctx-stat-box">🟢 Свободно под ответ<strong>~${ctx.free_tokens || 0} ток.</strong></div>`;
+      }
+      const warn = document.getElementById("memDroppedWarn");
+      if (warn) {
+        warn.textContent = (ctx.history_dropped_messages || 0) > 0
+          ? `⚠️ Старых сообщений за пределами окна истории: ${ctx.history_dropped_messages}. Увеличь глубину или нажми «🗜️ Сжать диалог», чтобы модель сохранила суть!`
+          : "";
+      }
+
+      const mh = document.getElementById("memMaxHistory");
+      if (mh) mh.value = String(opts.max_history || 20);
+      const ph = document.getElementById("memPersistHistory");
+      if (ph) ph.checked = Boolean(opts.persist_history);
+
+      const catIcons = { profile: "👤 Профиль", preference: "⭐ Предпочтение", project: "🛠️ Проект", note: "📝 Заметка" };
+      const listEl = document.getElementById("memoryFactsList");
+      if (listEl) {
+        listEl.innerHTML = facts.length
+          ? facts.map(f => `
+            <div class="engine-item" style="align-items:center;gap:8px;opacity:${f.enabled ? "1" : "0.55"};">
+              <input type="checkbox" ${f.enabled ? "checked" : ""} style="width:15px;height:15px;flex:0 0 auto;margin:0;"
+                     onchange="toggleMemoryFact('${esc(f.id)}', this.checked)" title="Включить/выключить факт" />
+              <div style="flex:1 1 auto;min-width:0;">
+                <div style="font-size:0.83rem;word-break:break-word;">${esc(f.text)}</div>
+                <div class="small">${esc(catIcons[f.category] || f.category)}</div>
+              </div>
+              <button type="button" class="chip" style="padding:2px 7px;" onclick="editMemoryFact('${esc(f.id)}', '${esc(f.text)}')" title="Редактировать">✏️</button>
+              <button type="button" class="chip" style="padding:2px 7px;" onclick="deleteMemoryFact('${esc(f.id)}')" title="Удалить">✕</button>
+            </div>`).join("")
+          : '<div class="small" style="padding:8px 0;">Долгосрочная память пока пуста. Добавь важный факт выше или скажи ассистенту «Запомни, что...».</div>';
+      }
+      await refreshLiveContextSummary();
+    } catch (e) {}
+  }
+
+  async function saveMemoryShortTermSettings() {
+    const payload = {
+      max_history: parseInt(document.getElementById("memMaxHistory").value, 10) || 20,
+      persist_history: document.getElementById("memPersistHistory").checked,
+    };
+    await fetch("/api/llm/engine", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    await refreshMemoryDrawer();
+  }
+
+  async function addMemoryFact() {
+    const inp = document.getElementById("newMemoryFactText");
+    const cat = document.getElementById("newMemoryFactCat")?.value || "note";
+    const text = (inp?.value || "").trim();
+    if (!text) return;
+    const resp = await fetch("/api/memory/facts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, category: cat }),
+    });
+    if (resp.ok) {
+      inp.value = "";
+      await refreshMemoryDrawer();
+    }
+  }
+
+  async function toggleMemoryFact(id, enabled) {
+    await fetch(`/api/memory/facts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    await refreshMemoryDrawer();
+  }
+
+  async function editMemoryFact(id, currentText) {
+    const next = prompt("Отредактируй факт долгосрочной памяти:", currentText);
+    if (next === null || !next.trim()) return;
+    await fetch(`/api/memory/facts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: next.trim() }),
+    });
+    await refreshMemoryDrawer();
+  }
+
+  async function deleteMemoryFact(id) {
+    await fetch(`/api/memory/facts/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await refreshMemoryDrawer();
+  }
+
+  async function compressChatHistory() {
+    const st = document.getElementById("memCompressStatus");
+    const btn = document.getElementById("btnCompressHistory");
+    if (st) st.textContent = "⏳ Сжимаю историю диалога в краткую выжимку...";
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch("/api/memory/compress", { method: "POST" });
+      const data = await resp.json();
+      if (resp.ok) {
+        if (st) st.innerHTML = `<span class="ok-msg">✅ ${data.message}</span>`;
+        await refreshMemoryDrawer();
+      } else {
+        if (st) st.innerHTML = `<span class="err">${data.detail || "Ошибка сжатия"}</span>`;
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function toggleHudOneShotMic() {
@@ -6273,6 +6781,56 @@
       desc: "Позволяет писать гибкие шаблоны поиска вместо точных слов.",
       ex: "• ^Жен.* — всё, что начинается с «Жен» (Женя, Жена, Женский чат)\n• https?://\\S+ — любые ссылки\n• \\b\\d{1,2}:\\d{2}\\b — любое время (14:30)",
     },
+    llmNumGpu: {
+      title: "Слои модели на GPU (num_gpu)",
+      desc: "Сколько трансформер-слоёв нейросети загрузить в видеопамять (VRAM), а остальные — в ОЗУ (CPU).",
+      ex: "• -1 = Авто / все слои (или значение из Modelfile)\n• 0 = полностью на CPU (освобождает GPU для игр)\n• 20–30 = гибридный режим для RTX 2080 Ti 11 ГБ",
+    },
+    llmNumCtx: {
+      title: "Контекстное окно (num_ctx)",
+      desc: "Максимальный объём текста (в токенах), который модель видит за один раз: системный промпт + долгосрочная память + история чата + ответ.",
+      ex: "4096 — экономно; 8192 — оптимальный баланс для 11 ГБ GPU; 16384+ — для длинных разборов (сильнее расходует VRAM на KV-кэш).",
+    },
+    llmNumPredict: {
+      title: "Макс. длина ответа (num_predict)",
+      desc: "Жёсткий лимит токенов на один ответ ассистента.",
+      ex: "0 = Авто (подстраивается под выбранную детальность речи: 220 / 480 / 900 токенов).",
+    },
+    llmKeepAlive: {
+      title: "Время удержания в VRAM (keep_alive)",
+      desc: "Как долго Ollama держит модель загруженной в видеопамяти после последнего ответа.",
+      ex: "0 — выгружать сразу; 10m — удобно для живого общения; -1 — держать постоянно.",
+    },
+    llmTemp: {
+      title: "Температура (temperature)",
+      desc: "Уровень креативности и случайности ответов.",
+      ex: "0.2 — максимально точно и сухо; 0.7 — живой естественный диалог; 1.1+ — высокая креативность.",
+    },
+    llmTopP: {
+      title: "Top-P (Nucleus Sampling)",
+      desc: "Отсекает маловероятные слова, оставляя сумму вероятностей до значения Top-P.",
+      ex: "Обычно 0.85–0.95. Чем ниже, тем предсказуемее формулировки.",
+    },
+    llmTopK: {
+      title: "Top-K",
+      desc: "Ограничивает выбор каждого следующего токена K самыми вероятными вариантами.",
+      ex: "Стандартное значение — 40.",
+    },
+    llmRepeatPenalty: {
+      title: "Штраф за повторы (repeat_penalty)",
+      desc: "Не даёт модели зацикливаться на одних и тех же словах.",
+      ex: "1.05–1.15 — оптимально для русского языка.",
+    },
+    llmSeed: {
+      title: "Seed (зерно генерации)",
+      desc: "Фиксирует генератор случайных чисел для воспроизводимых ответов.",
+      ex: "Оставь пустым для обычных разнообразных ответов.",
+    },
+    memMaxHistory: {
+      title: "Глубина истории диалога",
+      desc: "Сколько последних сообщений текущей беседы передаётся модели в каждом запросе.",
+      ex: "20 сообщений = 10 последних пар «вопрос–ответ». Старые сообщения можно сжать кнопкой «🗜️ Сжать диалог».",
+    },
   };
 
   let helpHideTimer = null;
@@ -6626,6 +7184,7 @@
   installParamHelpIcons();
   setTimeout(syncUniformBlockHeights, 500);
   refreshAll().then(() => {
+    refreshLiveContextSummary();
     const urlTab = new URLSearchParams(window.location.search).get("tab");
     if (urlTab && document.getElementById(`tab-${urlTab}`)) {
       switchTab(urlTab, false);

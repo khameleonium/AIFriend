@@ -6,12 +6,17 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import httpx
 
+from aifriend.assistant.memory import (
+    AssistantMemoryStore,
+    detect_memory_command,
+    estimate_tokens,
+)
 from aifriend.assistant.personas import get_persona, infer_gender_from_voice
 from aifriend.assistant.studio_tools import detect_explicit_studio_command
 from aifriend.config import Settings
@@ -85,6 +90,192 @@ def format_web_sources_block(sources: list[dict[str, str]]) -> str:
 
 
 @dataclass
+class LLMRuntimeOptions:
+    """LM-Studio-style fine-grained Ollama inference & memory parameters."""
+
+    num_ctx: int = 8192
+    num_gpu: int = -1  # -1 = auto / all layers (or Modelfile default), 0 = CPU only, >0 = exact
+    num_predict: int = 0  # 0 = auto from verbosity (220 / 480 / 900)
+    temperature: float = 0.7
+    top_p: float = 0.9
+    top_k: int = 40
+    repeat_penalty: float = 1.1
+    seed: int | None = None
+    keep_alive: str = "10m"
+    think: bool = False
+    max_history: int = 20
+    persist_history: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> LLMRuntimeOptions:
+        seed_raw = raw.get("seed")
+        seed_val: int | None = None
+        if seed_raw not in (None, "", "auto"):
+            try:
+                seed_val = int(seed_raw)
+            except (TypeError, ValueError):
+                seed_val = None
+        return cls(
+            num_ctx=max(1024, min(131072, int(raw.get("num_ctx", 8192)))),
+            num_gpu=max(-1, min(256, int(raw.get("num_gpu", -1)))),
+            num_predict=max(0, min(16384, int(raw.get("num_predict", 0)))),
+            temperature=max(0.0, min(2.0, float(raw.get("temperature", 0.7)))),
+            top_p=max(0.05, min(1.0, float(raw.get("top_p", 0.9)))),
+            top_k=max(1, min(200, int(raw.get("top_k", 40)))),
+            repeat_penalty=max(0.8, min(2.0, float(raw.get("repeat_penalty", 1.1)))),
+            seed=seed_val,
+            keep_alive=str(raw.get("keep_alive") or "10m").strip(),
+            think=bool(raw.get("think", False)),
+            max_history=max(4, min(100, int(raw.get("max_history", 20)))),
+            persist_history=bool(raw.get("persist_history", True)),
+        )
+
+
+LLM_ENGINE_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "fast_eco",
+        "label": "⚡ Быстрый (минимум VRAM)",
+        "summary": "Контекст 4K, короткие ответы, выгрузка через 5 мин — идеально для игр в фоне.",
+        "options": {
+            "num_ctx": 4096,
+            "num_gpu": -1,
+            "num_predict": 256,
+            "temperature": 0.6,
+            "top_p": 0.9,
+            "top_k": 40,
+            "repeat_penalty": 1.1,
+            "keep_alive": "5m",
+            "think": False,
+            "max_history": 14,
+        },
+    },
+    {
+        "id": "balanced_11gb",
+        "label": "⚖️ Баланс (11 ГБ GPU)",
+        "summary": "Оптимально для RTX 2080 Ti: контекст 8K, живые ответы, стабильный запас VRAM.",
+        "options": {
+            "num_ctx": 8192,
+            "num_gpu": -1,
+            "num_predict": 0,
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "top_k": 40,
+            "repeat_penalty": 1.1,
+            "keep_alive": "10m",
+            "think": False,
+            "max_history": 24,
+        },
+    },
+    {
+        "id": "deep_analysis",
+        "label": "🧠 Глубокий анализ (16K)",
+        "summary": "Большое окно 16K, подробные ответы и включённое рассуждение (Thinking).",
+        "options": {
+            "num_ctx": 16384,
+            "num_gpu": -1,
+            "num_predict": 1200,
+            "temperature": 0.5,
+            "top_p": 0.92,
+            "top_k": 50,
+            "repeat_penalty": 1.08,
+            "keep_alive": "15m",
+            "think": True,
+            "max_history": 40,
+        },
+    },
+)
+
+
+def _estimate_kv_cache_mb(num_ctx: int, total_layers: int) -> int:
+    """Rough FP16 KV-cache VRAM estimate (MB) so users understand how num_ctx impacts GPU RAM."""
+    layers = max(16, total_layers or 32)
+    # Typical GQA 8B/E4B model uses ~0.04-0.08 MB per token across all layers
+    return int(round(num_ctx * layers * 0.0022))
+
+
+async def inspect_ollama_model_specs(
+    base_url: str,
+    model_name: str,
+    *,
+    configured_num_ctx: int = 8192,
+) -> dict[str, Any]:
+    """Query Ollama /api/show to get real layer count, max context, quantization & capabilities."""
+    fallback: dict[str, Any] = {
+        "model": model_name,
+        "available": False,
+        "architecture": "",
+        "parameter_size": "",
+        "quantization": "",
+        "total_layers": 0,
+        "max_context_length": 0,
+        "default_num_gpu": None,
+        "default_num_ctx": None,
+        "capabilities": [],
+        "supports_thinking": False,
+        "supports_vision": False,
+        "supports_tools": False,
+        "estimated_kv_cache_mb": _estimate_kv_cache_mb(configured_num_ctx, 32),
+    }
+    if not model_name:
+        return fallback
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(
+                f"{base_url.rstrip('/')}/api/show",
+                json={"name": model_name},
+            )
+            if resp.status_code != 200:
+                return fallback
+            data = resp.json()
+    except Exception:
+        return fallback
+
+    details = data.get("details") or {}
+    model_info = data.get("model_info") or {}
+    params_text = str(data.get("parameters") or "")
+    caps = [str(c) for c in (data.get("capabilities") or [])]
+
+    arch = str(model_info.get("general.architecture") or details.get("family") or "")
+    total_layers = 0
+    max_ctx = 0
+    for k, v in model_info.items():
+        lk = str(k).lower()
+        if lk.endswith(".block_count") and isinstance(v, int) and v > total_layers:
+            total_layers = v
+        if lk.endswith(".context_length") and isinstance(v, int) and v > max_ctx:
+            max_ctx = v
+
+    def_gpu = None
+    def_ctx = None
+    m_gpu = re.search(r"\bnum_gpu\s+(-?\d+)", params_text)
+    if m_gpu:
+        def_gpu = int(m_gpu.group(1))
+    m_ctx = re.search(r"\bnum_ctx\s+(\d+)", params_text)
+    if m_ctx:
+        def_ctx = int(m_ctx.group(1))
+
+    return {
+        "model": model_name,
+        "available": True,
+        "architecture": arch,
+        "parameter_size": str(details.get("parameter_size") or ""),
+        "quantization": str(details.get("quantization_level") or ""),
+        "total_layers": total_layers,
+        "max_context_length": max_ctx,
+        "default_num_gpu": def_gpu,
+        "default_num_ctx": def_ctx,
+        "capabilities": caps,
+        "supports_thinking": "thinking" in caps,
+        "supports_vision": "vision" in caps,
+        "supports_tools": "tools" in caps,
+        "estimated_kv_cache_mb": _estimate_kv_cache_mb(configured_num_ctx, total_layers or 32),
+    }
+
+
+@dataclass
 class ChatTurnResult:
     user_text: str
     assistant_text: str
@@ -95,9 +286,8 @@ class ChatTurnResult:
 
 class AssistantSession:
     """
-    Stateful Russian/multilingual dialogue session backed by local Ollama streaming
-    and OpenJarvis web search. Yields complete sentences as soon as they finish so
-    TTS playback can start in ~1-2 seconds instead of waiting for the full reply.
+    Stateful Russian/multilingual dialogue session backed by local Ollama streaming,
+    OpenJarvis web search, LM-Studio-grade runtime options, and transparent 2-tier memory.
     """
 
     def __init__(
@@ -107,11 +297,19 @@ class AssistantSession:
         max_history: int = 20,
         pc_executor: PCActionExecutor | None = None,
         studio: StudioOrchestrator | None = None,
+        memory_store: AssistantMemoryStore | None = None,
     ) -> None:
         self.settings = settings
         self.max_history = max_history
         self.pc_executor = pc_executor
         self.studio = studio
+        self.memory_store = memory_store or AssistantMemoryStore(
+            settings.resolve_path(settings.app.data_dir)
+        )
+        self.llm_options = LLMRuntimeOptions(
+            max_history=max_history,
+            keep_alive=settings.ollama.keep_alive,
+        )
         self.pc_control_enabled: bool = settings.mcp.desktop_automation.enabled
         self.history: list[dict[str, str]] = []
         self.persona_id: str = "friendly_friend"
@@ -124,10 +322,33 @@ class AssistantSession:
         self.last_screenshot_data_url: str = ""
         self.last_vision_model: str = ""
         self.last_web_sources: list[dict[str, str]] = []
+        self.last_prompt_eval_count: int = 0
+        self.last_eval_count: int = 0
         self._base_persona_text = self._load_persona()
 
-    def build_system_prompt(self, active_voice_id: str = "") -> str:
-        """Assemble live system prompt from role, grammatical gender, verbosity & extras."""
+    def apply_llm_options(self, raw: dict[str, Any]) -> LLMRuntimeOptions:
+        """Update runtime LLM parameters & sync temperature/max_history."""
+        merged = self.llm_options.to_dict()
+        merged.update(raw)
+        self.llm_options = LLMRuntimeOptions.from_dict(merged)
+        self.temperature = self.llm_options.temperature
+        self.max_history = self.llm_options.max_history
+        return self.llm_options
+
+    def restore_persisted_history(self) -> int:
+        if not self.llm_options.persist_history:
+            return 0
+        loaded = self.memory_store.load_history()
+        if loaded:
+            self.history = loaded
+        return len(self.history)
+
+    def _persist_history_if_enabled(self) -> None:
+        if self.llm_options.persist_history:
+            self.memory_store.save_history(self.history)
+
+    def _build_base_system_prompt(self, active_voice_id: str = "") -> str:
+        """Build system prompt WITHOUT the long-term memory facts block (for token breakdown)."""
         persona = get_persona(self.persona_id)
         parts: list[str] = [persona.system_prompt]
 
@@ -171,6 +392,128 @@ class AssistantSession:
             parts.append(f"Дополнительные пожелания: {self.custom_instructions.strip()}")
         return "\n".join(parts)
 
+    def build_system_prompt(self, active_voice_id: str = "") -> str:
+        """Assemble live system prompt including active long-term memory facts."""
+        base = self._build_base_system_prompt(active_voice_id)
+        mem_block = self.memory_store.render_for_prompt()
+        if mem_block:
+            return f"{base}\n\n{mem_block}"
+        return base
+
+    def get_context_breakdown(self, active_voice_id: str = "") -> dict[str, Any]:
+        """Transparent breakdown of what is currently inside the LLM context window."""
+        base_sys = self._build_base_system_prompt(active_voice_id)
+        mem_block = self.memory_store.render_for_prompt()
+        sys_tokens = estimate_tokens(base_sys)
+        mem_tokens = estimate_tokens(mem_block)
+
+        limit = max(2, int(self.llm_options.max_history))
+        active_hist = self.history[-limit:]
+        dropped_count = max(0, len(self.history) - len(active_hist))
+        hist_tokens = sum(estimate_tokens(m.get("content", "")) + 6 for m in active_hist)
+
+        num_ctx = max(1024, int(self.llm_options.num_ctx))
+        total_est = sys_tokens + mem_tokens + hist_tokens
+        free_tokens = max(0, num_ctx - total_est)
+        used_pct = round(min(100.0, (total_est / num_ctx) * 100.0), 1)
+        active_facts = [f for f in self.memory_store.list_facts() if f.enabled]
+
+        return {
+            "num_ctx": num_ctx,
+            "system_prompt_tokens": sys_tokens,
+            "memory_facts_tokens": mem_tokens,
+            "history_tokens": hist_tokens,
+            "total_used_tokens": total_est,
+            "free_tokens": free_tokens,
+            "used_pct": used_pct,
+            "active_facts_count": len(active_facts),
+            "total_facts_count": len(self.memory_store.list_facts()),
+            "history_total_messages": len(self.history),
+            "history_included_messages": len(active_hist),
+            "history_dropped_messages": dropped_count,
+            "max_history": limit,
+            "persist_history": self.llm_options.persist_history,
+            "last_prompt_eval_count": self.last_prompt_eval_count,
+            "last_eval_count": self.last_eval_count,
+            "recent_history_preview": [
+                {
+                    "role": m.get("role", "user"),
+                    "preview": str(m.get("content", ""))[:120],
+                    "tokens": estimate_tokens(m.get("content", "")),
+                }
+                for m in active_hist[-8:]
+            ],
+        }
+
+    async def compress_history(self) -> dict[str, Any]:
+        """Summarize older messages in self.history via local Ollama to free context tokens."""
+        if len(self.history) <= 4:
+            return {
+                "ok": True,
+                "compressed": False,
+                "message": "Диалог ещё совсем короткий (≤ 4 сообщений) — сжимать пока нечего.",
+                "before_messages": len(self.history),
+                "after_messages": len(self.history),
+            }
+
+        older = self.history[:-4]
+        recent = self.history[-4:]
+        transcript = "\n".join(
+            f"{'Пользователь' if m['role'] == 'user' else 'Ассистент'}: {m['content']}"
+            for m in older
+        )[:7000]
+
+        summary_text = ""
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f"{self.settings.ollama.base_url.rstrip('/')}/api/chat",
+                    json={
+                        "model": self.model or self.settings.ollama.default_model,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Сожми историю диалога в краткое резюме (4–6 предложений "
+                                    "на русском): сохрани главные темы, имена, принятые решения и "
+                                    "незавершённые задачи. Без лишней воды."
+                                ),
+                            },
+                            {"role": "user", "content": transcript},
+                        ],
+                        "stream": False,
+                        "think": False,
+                        "options": {"temperature": 0.2, "num_predict": 320},
+                    },
+                )
+                if resp.status_code == 200:
+                    summary_text = str(resp.json().get("message", {}).get("content", "")).strip()
+        except Exception:
+            summary_text = ""
+
+        if not summary_text:
+            # Deterministic offline fallback summary
+            snippets = [f"{m['role']}: {m['content'][:90]}" for m in older[-6:]]
+            summary_text = "Краткий пересказ предыдущих сообщений: " + " | ".join(snippets)
+
+        before_n = len(self.history)
+        self.history = [
+            {
+                "role": "assistant",
+                "content": f"🗜️ [Сжатое резюме предыдущей беседы]: {summary_text}",
+            },
+            *recent,
+        ]
+        self._persist_history_if_enabled()
+        return {
+            "ok": True,
+            "compressed": True,
+            "summary": summary_text,
+            "before_messages": before_n,
+            "after_messages": len(self.history),
+            "message": f"Диалог сжат: {before_n} → {len(self.history)} сообщений.",
+        }
+
     def get_config_dict(self) -> dict[str, Any]:
         return {
             "persona_id": self.persona_id,
@@ -184,6 +527,7 @@ class AssistantSession:
             "confirm_pc_actions": (
                 self.pc_executor.confirm_actions if self.pc_executor is not None else True
             ),
+            "llm_options": self.llm_options.to_dict(),
         }
 
     def _load_persona(self) -> str:
@@ -197,6 +541,7 @@ class AssistantSession:
 
     def clear_history(self) -> None:
         self.history.clear()
+        self.memory_store.clear_history_file()
 
     def should_use_web(self, query: str, mode: str = "auto") -> bool:
         m = (mode or "auto").strip().lower()
@@ -242,6 +587,12 @@ class AssistantSession:
                                 if token:
                                     yield token, []
                                 if chunk.get("done"):
+                                    if isinstance(chunk.get("prompt_eval_count"), int):
+                                        self.last_prompt_eval_count = int(
+                                            chunk["prompt_eval_count"]
+                                        )
+                                    if isinstance(chunk.get("eval_count"), int):
+                                        self.last_eval_count = int(chunk["eval_count"])
                                     break
                         return
                 resp.raise_for_status()
@@ -260,6 +611,10 @@ class AssistantSession:
                     if token:
                         yield token, []
                     if chunk.get("done"):
+                        if isinstance(chunk.get("prompt_eval_count"), int):
+                            self.last_prompt_eval_count = int(chunk["prompt_eval_count"])
+                        if isinstance(chunk.get("eval_count"), int):
+                            self.last_eval_count = int(chunk["eval_count"])
                         break
         if tool_calls:
             yield "", tool_calls
@@ -283,6 +638,26 @@ class AssistantSession:
         self.last_screenshot_data_url = ""
         self.last_vision_model = ""
         self.last_web_sources = []
+
+        # 0a. Explicit long-term memory command («Запомни, что ...» / «Забудь про ...»)
+        mem_cmd = detect_memory_command(clean_query)
+        if mem_cmd is not None:
+            action, body = mem_cmd
+            if action == "remember":
+                fact = self.memory_store.add_fact(body, category="note", source="chat")
+                reply = f"Запомнил! Сохранил в долгосрочную память: «{fact.text}»."
+            else:
+                removed = self.memory_store.forget_matching(body)
+                if removed:
+                    names = "; ".join(f"«{f.text}»" for f in removed[:3])
+                    reply = f"Удалил из долгосрочной памяти ({len(removed)}): {names}."
+                else:
+                    reply = f"В долгосрочной памяти не нашлось записей про «{body}»."
+            self.history.append({"role": "user", "content": clean_query})
+            self.history.append({"role": "assistant", "content": reply})
+            self._persist_history_if_enabled()
+            yield reply, False
+            return
 
         # 0. Check if user is approving/rejecting a pending PC action by voice or chat
         if self.pc_executor is not None:
@@ -395,15 +770,31 @@ class AssistantSession:
         messages.append(user_msg)
 
         url = f"{self.settings.ollama.base_url.rstrip('/')}/api/chat"
-        num_predict = (
+        opts = self.llm_options
+        auto_predict = (
             220 if self.verbosity == "short" else (480 if self.verbosity == "medium" else 900)
         )
+        num_predict = opts.num_predict if opts.num_predict > 0 else auto_predict
+        ollama_opts: dict[str, Any] = {
+            "temperature": float(self.temperature),
+            "num_predict": int(num_predict),
+            "num_ctx": int(opts.num_ctx),
+            "top_p": float(opts.top_p),
+            "top_k": int(opts.top_k),
+            "repeat_penalty": float(opts.repeat_penalty),
+        }
+        if opts.num_gpu >= 0:
+            ollama_opts["num_gpu"] = int(opts.num_gpu)
+        if opts.seed is not None:
+            ollama_opts["seed"] = int(opts.seed)
+
         payload: dict[str, Any] = {
             "model": target_model,
             "messages": messages,
             "stream": True,
-            "think": False,
-            "options": {"temperature": float(self.temperature), "num_predict": num_predict},
+            "think": bool(opts.think),
+            "keep_alive": opts.keep_alive or self.settings.ollama.keep_alive,
+            "options": ollama_opts,
         }
         tools_list: list[dict[str, Any]] = []
         if not effective_image_b64:
@@ -474,8 +865,9 @@ class AssistantSession:
                     "model": target_model,
                     "messages": messages + tool_messages,
                     "stream": True,
-                    "think": False,
-                    "options": {"temperature": float(self.temperature), "num_predict": num_predict},
+                    "think": bool(opts.think),
+                    "keep_alive": opts.keep_alive or self.settings.ollama.keep_alive,
+                    "options": ollama_opts,
                 }
                 async for token, _ in self._stream_ollama_once(url, followup_payload):
                     if token:
@@ -495,8 +887,10 @@ class AssistantSession:
         if full_reply:
             self.history.append({"role": "user", "content": clean_query})
             self.history.append({"role": "assistant", "content": full_reply})
-            if len(self.history) > self.max_history * 2:
-                self.history = self.history[-self.max_history * 2 :]
+            cap = max(40, self.max_history * 2)
+            if len(self.history) > cap:
+                self.history = self.history[-cap:]
+            self._persist_history_if_enabled()
 
     async def stream_sentences(
         self,

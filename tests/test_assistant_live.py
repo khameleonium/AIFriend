@@ -232,3 +232,91 @@ async def test_web_search_always_appends_source_links_and_skips_tts_footer() -> 
     turn2 = await session.ask("ещё про Python 3.12", web_mode="always")
     assert "https://www.python.org/downloads/release/python-3120/" in turn2.assistant_text
     assert "🔗 Источники:" not in turn2.assistant_text
+
+
+async def test_llm_engine_options_and_two_tier_memory_api(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from aifriend.assistant.memory import detect_memory_command
+
+    assert detect_memory_command("Запомни, что у меня RTX 2080 Ti") == (
+        "remember",
+        "у меня RTX 2080 Ti",
+    )
+    assert detect_memory_command("Забудь про RTX 2080") == ("forget", "RTX 2080")
+
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+
+    app = create_speech_app(settings)
+    client = TestClient(app)
+
+    # 1. Inspect & update LM-Studio-style engine options
+    eng0 = client.get("/api/llm/engine")
+    assert eng0.status_code == 200
+    assert len(eng0.json()["presets"]) == 3
+    assert eng0.json()["options"]["num_ctx"] == 8192
+
+    upd = client.put(
+        "/api/llm/engine",
+        json={
+            "num_ctx": 16384,
+            "num_gpu": 24,
+            "num_predict": 512,
+            "temperature": 0.55,
+            "top_p": 0.88,
+            "top_k": 50,
+            "repeat_penalty": 1.12,
+            "seed": 42,
+            "keep_alive": "15m",
+            "think": True,
+            "max_history": 40,
+            "persist_history": True,
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["options"]["num_ctx"] == 16384
+    assert upd.json()["options"]["num_gpu"] == 24
+    assert upd.json()["options"]["seed"] == 42
+
+    # 2. Long-term memory facts CRUD + prompt injection + context breakdown
+    add = client.post(
+        "/api/memory/facts",
+        json={"text": "У меня RTX 2080 Ti 11 ГБ", "category": "profile"},
+    )
+    assert add.status_code == 200
+    fid = add.json()["fact"]["id"]
+    assert add.json()["context"]["active_facts_count"] == 1
+    assert add.json()["context"]["memory_facts_tokens"] > 0
+
+    toggled = client.put(f"/api/memory/facts/{fid}", json={"enabled": False})
+    assert toggled.status_code == 200
+    assert toggled.json()["context"]["active_facts_count"] == 0
+
+    re_on = client.put(f"/api/memory/facts/{fid}", json={"enabled": True})
+    assert re_on.status_code == 200
+    assert re_on.json()["context"]["active_facts_count"] == 1
+
+    # Voice/chat "Запомни, что..." command works directly inside session
+    session = AssistantSession(settings)
+    r1 = await session.ask("Запомни, что я люблю synthwave", web_mode="off")
+    assert "Запомнил" in r1.assistant_text
+    assert "synthwave" in session.build_system_prompt()
+    r2 = await session.ask("Забудь про synthwave", web_mode="off")
+    assert "Удалил" in r2.assistant_text
+
+    # Delete fact cleanly
+    assert client.delete(f"/api/memory/facts/{fid}").status_code == 200
+
+    # Compression handles short history gracefully
+    comp = client.post("/api/memory/compress")
+    assert comp.status_code == 200 and comp.json()["ok"] is True
+
+    # Persisted LLM options survive app restart
+    app2 = create_speech_app(settings)
+    client2 = TestClient(app2)
+    eng2 = client2.get("/api/llm/engine").json()
+    assert eng2["options"]["num_ctx"] == 16384
+    assert eng2["options"]["num_gpu"] == 24
