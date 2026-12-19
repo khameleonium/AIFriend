@@ -35,6 +35,12 @@ from aifriend.music import (
     list_music_styles,
     list_style_categories,
 )
+from aifriend.pc_control import (
+    MCPToolHub,
+    PCActionExecutor,
+    PendingAction,
+    PendingActionManager,
+)
 from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
 from aifriend.setup_center import SetupManager
@@ -44,6 +50,8 @@ from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
 from aifriend.ui.hud_hub import HUDHub
 from aifriend.ui.state_store import ActivityTracker, StudioStateStore
+from aifriend.vision import capture_screen, resolve_vision_model
+from aifriend.vision.screen import inspect_ollama_vision_models
 from aifriend.vram import MemoryGuardian, OllamaVRAMManager, VRAMProfile
 
 _VOICE_LAB_HTML = Path(__file__).resolve().parents[1] / "voice_lab" / "static" / "index.html"
@@ -186,6 +194,28 @@ class AssistantSettingsPayload(BaseModel):
     speak_replies: bool | None = None
     prefetch_pipeline: bool | None = None
     thinking_cue: Literal["none", "chime", "filler"] | None = None
+    pc_control_enabled: bool | None = None
+    confirm_pc_actions: bool | None = None
+
+
+class VisionScreenPayload(BaseModel):
+    prompt: str = "Опиши кратко, что сейчас на моём экране, и чем ты можешь помочь."
+    speak: bool = True
+    speak_target: Literal["browser", "server", "none"] = "browser"
+    model: str | None = None
+    max_side: int = Field(default=1280, ge=480, le=1920)
+
+
+class PCActionPayload(BaseModel):
+    tool_name: str = Field(..., min_length=1)
+    args: dict[str, Any] = Field(default_factory=dict)
+    bypass_confirmation: bool = False
+
+
+class MCPToolCallPayload(BaseModel):
+    tool_name: str = Field(..., min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    bypass_confirmation: bool = False
 
 
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
@@ -212,7 +242,25 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     )
     setup_mgr = SetupManager(cfg)
     setup_errors: dict[str, dict[str, Any]] = {}
-    assistant_session = AssistantSession(cfg)
+
+    async def _on_pending_action_change(act: PendingAction) -> None:
+        hud_hub.pending_actions = [
+            a.to_dict() for a in pending_actions_mgr.list_actions(only_pending=True)
+        ]
+        await hud_hub.broadcast_json(
+            {
+                "type": "pending_action",
+                "action": act.to_dict(),
+                "pending_actions": hud_hub.pending_actions,
+            }
+        )
+
+    pending_actions_mgr = PendingActionManager(on_change=_on_pending_action_change)
+    mcp_hub = MCPToolHub(cfg)
+    pc_executor = PCActionExecutor(
+        cfg, confirmations=pending_actions_mgr, mcp_hub=mcp_hub
+    )
+    assistant_session = AssistantSession(cfg, pc_executor=pc_executor)
     voice_runtime: dict[str, Any] = {
         "loop": None,
         "task": None,
@@ -263,6 +311,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             voice_runtime["prefetch_pipeline"] = _saved_live["prefetch_pipeline"]
         if _saved_live.get("thinking_cue") in {"none", "chime", "filler"}:
             voice_runtime["thinking_cue"] = str(_saved_live["thinking_cue"])
+        if isinstance(_saved_live.get("pc_control_enabled"), bool):
+            assistant_session.pc_control_enabled = _saved_live["pc_control_enabled"]
+        if isinstance(_saved_live.get("confirm_pc_actions"), bool):
+            pc_executor.confirm_actions = _saved_live["confirm_pc_actions"]
     bg_tasks: set[asyncio.Task[Any]] = set()
 
     app = FastAPI(title="AIFriend v2 Audio Studio & Speech Server", version=__version__)
@@ -276,6 +328,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     app.state.music_client = music_client
     app.state.activity = activity
     app.state.studio_store = studio_store
+    app.state.pc_executor = pc_executor
+    app.state.pending_actions = pending_actions_mgr
+    app.state.mcp_hub = mcp_hub
 
     @app.get("/", response_class=HTMLResponse)
     async def voice_lab_ui() -> HTMLResponse:
@@ -810,6 +865,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             voice_runtime["prefetch_pipeline"] = payload.prefetch_pipeline
         if payload.thinking_cue is not None:
             voice_runtime["thinking_cue"] = payload.thinking_cue
+        if payload.pc_control_enabled is not None:
+            assistant_session.pc_control_enabled = payload.pc_control_enabled
+        if payload.confirm_pc_actions is not None:
+            pc_executor.confirm_actions = payload.confirm_pc_actions
 
         # Hot-apply to running voice loop immediately (no mic restart needed!)
         loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
@@ -844,6 +903,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "personas": list_personas(),
             "settings": _current_live_settings(),
             "history": assistant_session.history,
+            "pending_actions": [
+                a.to_dict() for a in pending_actions_mgr.list_actions(only_pending=True)
+            ],
             "devices": list_audio_devices(),
         }
 
@@ -955,6 +1017,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     "assistant_text": reply_text,
                     "used_web_search": False,
                     "audio_base64": None,
+                    "screenshot_data_url": assistant_session.last_screenshot_data_url or None,
+                    "pending_actions": [
+                        a.to_dict() for a in pending_actions_mgr.list_actions(only_pending=True)
+                    ],
                 }
 
             turn = await assistant_session.ask(
@@ -1002,13 +1068,185 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 "user_text": turn.user_text,
                 "assistant_text": turn.assistant_text,
                 "used_web_search": turn.used_web_search,
-                "model": turn.model,
+                "model": assistant_session.last_vision_model or turn.model,
                 "audio_base64": audio_b64,
+                "screenshot_data_url": assistant_session.last_screenshot_data_url or None,
+                "pending_actions": [
+                    a.to_dict() for a in pending_actions_mgr.list_actions(only_pending=True)
+                ],
             }
         except Exception as exc:
             activity.fail(act_id, error=str(exc))
             await hud_hub.publish(VoiceEvent(state="IDLE", detail=f"Ошибка: {exc}"))
             raise HTTPException(status_code=500, detail=f"Ошибка ассистента: {exc}") from exc
+
+    # ------------------------------------------------------------------
+    # Vision («👁️ Посмотри на экран») & PC Control / MCP Confirmation Hub
+    # ------------------------------------------------------------------
+    @app.get("/api/vision/status")
+    async def vision_status() -> dict[str, Any]:
+        inspected = await inspect_ollama_vision_models(cfg.ollama.base_url)
+        selected, vision_models = await resolve_vision_model(
+            cfg, preferred_model=assistant_session.model
+        )
+        return {
+            "ready": selected is not None,
+            "selected_model": selected,
+            "configured_vision_model": cfg.ollama.vision_model,
+            "vision_models": vision_models,
+            "all_models": inspected,
+        }
+
+    @app.post("/api/vision/screen")
+    async def vision_look_at_screen(payload: VisionScreenPayload) -> dict[str, Any]:
+        act = activity.start(
+            kind="vision",
+            title="👁️ Зрение: анализ экрана",
+            detail="Делаю снимок экрана...",
+        )
+        act_id = act.id
+        prompt_text = payload.prompt.strip() or "Опиши кратко, что сейчас на моём экране."
+        try:
+            shot = await asyncio.to_thread(capture_screen, max_side=payload.max_side)
+            await hud_hub.broadcast_json(
+                {
+                    "type": "screenshot",
+                    "screenshot": shot.to_meta_dict(),
+                    "prompt": prompt_text,
+                }
+            )
+            await hud_hub.publish(
+                VoiceEvent(
+                    state="THINKING",
+                    detail=f"Смотрю на экран ({shot.width}×{shot.height})...",
+                    user_text=f"👁️ [Экран] {prompt_text}",
+                )
+            )
+            activity.update(
+                act_id,
+                detail=f"Скриншот {shot.width}×{shot.height} готов — анализ Vision LLM...",
+                progress_pct=35.0,
+            )
+            turn = await assistant_session.ask(
+                prompt_text,
+                web_mode="off",
+                model=payload.model,
+                image_base64=shot.image_base64,
+            )
+            will_speak = payload.speak and payload.speak_target != "none"
+            await hud_hub.publish(
+                VoiceEvent(
+                    state="SPEAKING" if will_speak else "IDLE",
+                    detail=(
+                        "Озвучиваю описание экрана..." if will_speak else "Экран проанализирован"
+                    ),
+                    assistant_text=turn.assistant_text,
+                    assistant_partial=False,
+                )
+            )
+            audio_b64: str | None = None
+            if payload.speak and payload.speak_target == "browser" and turn.assistant_text:
+                activity.update(act_id, detail="Озвучиваю ответ голосом...", progress_pct=80.0)
+                wav_bytes = await _local_synthesize_wav(turn.assistant_text)
+                audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+            elif payload.speak and payload.speak_target == "server" and turn.assistant_text:
+                from aifriend.audio.duplex import play_wav_bytes
+
+                wav_bytes = await _local_synthesize_wav(turn.assistant_text)
+                await asyncio.to_thread(
+                    play_wav_bytes, wav_bytes, device=voice_runtime.get("output_device")
+                )
+
+            await hud_hub.publish(VoiceEvent(state="IDLE", detail="Экран проанализирован"))
+            activity.succeed(act_id, detail="Анализ экрана завершён")
+            return {
+                "prompt": prompt_text,
+                "assistant_text": turn.assistant_text,
+                "model": assistant_session.last_vision_model or turn.model,
+                "screenshot": shot.to_meta_dict(),
+                "audio_base64": audio_b64,
+            }
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            await hud_hub.publish(VoiceEvent(state="IDLE", detail=f"Ошибка зрения: {exc}"))
+            raise HTTPException(status_code=500, detail=f"Ошибка анализа экрана: {exc}") from exc
+
+    @app.get("/api/pc/status")
+    async def pc_control_status() -> dict[str, Any]:
+        return {
+            "enabled": assistant_session.pc_control_enabled,
+            "confirm_actions": pc_executor.confirm_actions,
+            "platform": pc_executor.platform.os_name,
+            "desktop_mcp_hint": pc_executor.platform.desktop_mcp_hint,
+            "tools": [t["function"]["name"] for t in pc_executor.get_ollama_tools()],
+            "pending_actions": [
+                a.to_dict() for a in pending_actions_mgr.list_actions(only_pending=True)
+            ],
+            "recent_actions": [a.to_dict() for a in pending_actions_mgr.list_actions()[:12]],
+            "mcp_servers": mcp_hub.status_snapshot(),
+        }
+
+    @app.post("/api/pc/action")
+    async def pc_run_action(payload: PCActionPayload) -> dict[str, Any]:
+        outcome = await pc_executor.execute_tool(
+            payload.tool_name,
+            payload.args,
+            source="ui",
+            bypass_confirmation=payload.bypass_confirmation,
+        )
+        return outcome.to_dict()
+
+    @app.post("/api/pc/confirm/{action_id}")
+    async def pc_confirm_action(action_id: str) -> dict[str, Any]:
+        try:
+            act = await pending_actions_mgr.approve(action_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        msg = (
+            f"✅ Выполнено ({act.title_ru}): {act.result_text}"
+            if act.status == "executed"
+            else f"⚠️ {act.title_ru}: {act.result_text}"
+        )
+        await hud_hub.publish(
+            VoiceEvent(state="IDLE", detail=msg[:120], assistant_text=msg, assistant_partial=False)
+        )
+        return {"action": act.to_dict()}
+
+    @app.post("/api/pc/reject/{action_id}")
+    async def pc_reject_action(action_id: str) -> dict[str, Any]:
+        try:
+            act = await pending_actions_mgr.reject(action_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        msg = f"❌ Отменено: {act.title_ru}"
+        await hud_hub.publish(
+            VoiceEvent(state="IDLE", detail=msg, assistant_text=msg, assistant_partial=False)
+        )
+        return {"action": act.to_dict()}
+
+    @app.get("/api/mcp/servers/{server_id}/tools")
+    async def mcp_list_tools(server_id: str) -> dict[str, Any]:
+        try:
+            tools = await mcp_hub.list_server_tools(server_id)
+            return {"server_id": server_id, "tools": tools}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Ошибка MCP ({server_id}): {exc}") from exc
+
+    @app.post("/api/mcp/servers/{server_id}/call")
+    async def mcp_call_tool(server_id: str, payload: MCPToolCallPayload) -> dict[str, Any]:
+        outcome = await pc_executor.execute_tool(
+            "mcp_call",
+            {
+                "server_id": server_id,
+                "tool_name": payload.tool_name,
+                "arguments": payload.arguments,
+            },
+            source="mcp_ui",
+            bypass_confirmation=payload.bypass_confirmation,
+        )
+        return outcome.to_dict()
 
     # ------------------------------------------------------------------
     # Music Lab (ACE-Step 1.5 + Ollama AI Lyricist + Track Gallery)

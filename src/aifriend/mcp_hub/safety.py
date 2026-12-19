@@ -19,6 +19,11 @@ _CONFIRM_TOOLS = frozenset(
     {
         "channel_send",
         "shell_exec",
+        "pc_run_shell",
+        "pc_launch_app",
+        "pc_open_url",
+        "pc_media_control",
+        "pc_hotkey",
         "file_write",
         "apply_patch",
         "git_commit",
@@ -55,7 +60,7 @@ class ActionSafetyPolicy:
         name = tool_name.strip().lower()
         args = params or {}
 
-        if name in {"shell_exec", "windows_powershell", "powershell-tool"}:
+        if name in {"shell_exec", "pc_run_shell", "windows_powershell", "powershell-tool"}:
             cmd = str(args.get("command") or args.get("cmd") or "")
             for pat in _BLOCKED_SHELL_PATTERNS:
                 if pat.search(cmd):
@@ -71,6 +76,55 @@ class ActionSafetyPolicy:
                         f"Выполнить команду: «{cmd[:100]}»? Подтверди голосом или в HUD."
                     ),
                 )
+
+        if name == "pc_launch_app" and self.confirm_destructive:
+            app_name = str(args.get("app_name") or args.get("name") or "приложение")
+            return SafetyDecision(
+                risk="confirm",
+                reason=f"Launching application '{app_name}'.",
+                confirmation_prompt_ru=(
+                    f"Запустить приложение «{app_name}»? Подтверди голосом или нажми Разрешить."
+                ),
+            )
+
+        if name == "pc_open_url" and self.confirm_destructive:
+            url = str(args.get("url") or "")
+            return SafetyDecision(
+                risk="confirm",
+                reason=f"Opening URL '{url}'.",
+                confirmation_prompt_ru=(
+                    f"Открыть сайт «{url[:90]}» в браузере? Подтверди голосом или в HUD."
+                ),
+            )
+
+        if name == "pc_media_control" and self.confirm_destructive:
+            act = str(args.get("action") or "")
+            return SafetyDecision(
+                risk="confirm",
+                reason=f"Media/volume action '{act}'.",
+                confirmation_prompt_ru=(
+                    f"Выполнить управление звуком/плеером ({act})? Подтверди в HUD или голосом."
+                ),
+            )
+
+        if name == "pc_hotkey" and self.confirm_destructive:
+            keys = str(args.get("keys") or "")
+            return SafetyDecision(
+                risk="confirm",
+                reason=f"Sending hotkey '{keys}'.",
+                confirmation_prompt_ru=(
+                    f"Нажать сочетание клавиш «{keys}»? Подтверди голосом или в HUD."
+                ),
+            )
+
+        if name.startswith("mcp_") and self.confirm_destructive:
+            return SafetyDecision(
+                risk="confirm",
+                reason=f"External MCP tool '{name}' modifies desktop/browser state.",
+                confirmation_prompt_ru=(
+                    f"Выполнить внешнее MCP-действие «{name}»? Подтверди голосом или в HUD."
+                ),
+            )
 
         if name == "channel_send" or ("send" in name and ("chat" in name or "message" in name)):
             if self.confirm_sending:

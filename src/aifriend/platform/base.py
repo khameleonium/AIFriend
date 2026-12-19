@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import webbrowser
 from dataclasses import dataclass
 
 
@@ -26,6 +27,31 @@ class PlatformAdapter:
 
     def find_executable(self, name: str) -> str | None:
         return shutil.which(name)
+
+    def open_url(self, url: str) -> str:
+        target = url.strip()
+        if not target.startswith(("http://", "https://")):
+            target = "https://" + target
+        webbrowser.open(target)
+        return f"Открыт адрес: {target}"
+
+    def list_open_windows(self) -> list[str]:
+        return []
+
+    def read_clipboard(self) -> str:
+        return ""
+
+    def launch_app(self, app_name: str) -> str:
+        raise NotImplementedError("launch_app is not implemented for this OS")
+
+    def media_control(self, action: str) -> str:
+        raise NotImplementedError("media_control is not implemented for this OS")
+
+    def send_hotkey(self, keys: str) -> str:
+        raise NotImplementedError("send_hotkey is not implemented for this OS")
+
+    def run_shell(self, command: str, *, timeout_sec: int = 15) -> str:
+        raise NotImplementedError("run_shell is not implemented for this OS")
 
 
 def detect_nvidia_gpu() -> GPUInfo | None:

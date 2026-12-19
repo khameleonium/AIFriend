@@ -1,17 +1,124 @@
-"""Linux-specific platform adapter."""
+"""Linux-specific platform adapter (strictly isolated OS operations)."""
 
 from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+from dataclasses import dataclass
 
 from aifriend.platform.base import PlatformAdapter
+
+_LINUX_APP_ALIASES: dict[str, tuple[str, list[str]]] = {
+    "блокнот": ("Текстовый редактор", ["gedit", "kate", "mousepad", "xed"]),
+    "notepad": ("Текстовый редактор", ["gedit", "kate", "mousepad", "xed"]),
+    "калькулятор": ("Калькулятор", ["gnome-calculator", "kcalc", "galculator"]),
+    "calculator": ("Калькулятор", ["gnome-calculator", "kcalc", "galculator"]),
+    "проводник": ("Файловый менеджер", ["xdg-open"]),
+    "explorer": ("Файловый менеджер", ["xdg-open"]),
+    "терминал": ("Терминал", ["x-terminal-emulator", "gnome-terminal", "konsole", "kitty"]),
+    "браузер": ("Браузер", ["xdg-open"]),
+    "browser": ("Браузер", ["xdg-open"]),
+    "vscode": ("VS Code", ["code"]),
+}
+
+
+@dataclass(frozen=True)
+class LinuxPlatformAdapter(PlatformAdapter):
+    def list_open_windows(self) -> list[str]:
+        if shutil.which("wmctrl"):
+            res = subprocess.run(["wmctrl", "-l"], capture_output=True, text=True, timeout=5)
+            if res.returncode == 0:
+                titles = []
+                for line in res.stdout.splitlines():
+                    parts = line.split(None, 3)
+                    if len(parts) == 4 and parts[3].strip():
+                        titles.append(parts[3].strip())
+                return titles[:30]
+        return []
+
+    def read_clipboard(self) -> str:
+        for cmd in (
+            ["wl-paste", "--no-newline"],
+            ["xclip", "-o", "-selection", "clipboard"],
+            ["xsel", "-ob"],
+        ):
+            if shutil.which(cmd[0]):
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=4, check=False)
+                if res.returncode == 0:
+                    return res.stdout.strip()[:4000]
+        return ""
+
+    def launch_app(self, app_name: str) -> str:
+        clean = app_name.strip()
+        key = clean.lower()
+        if key in _LINUX_APP_ALIASES:
+            label, candidates = _LINUX_APP_ALIASES[key]
+            for exe in candidates:
+                found = shutil.which(exe)
+                if found:
+                    args = [found, str(os.path.expanduser("~"))] if exe == "xdg-open" else [found]
+                    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return f"Запущено приложение: {label}"
+        found = shutil.which(clean)
+        if found:
+            subprocess.Popen([found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return f"Запущено приложение: {clean}"
+        raise RuntimeError(f"Приложение «{clean}» не найдено в системе Linux.")
+
+    def media_control(self, action: str) -> str:
+        act = action.strip().lower()
+        if act in ("volume_up", "volume_down", "mute", "volume_mute"):
+            if shutil.which("pactl"):
+                cmd_map = {
+                    "volume_up": ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+10%"],
+                    "volume_down": ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-10%"],
+                    "mute": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+                    "volume_mute": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+                }
+                subprocess.run(cmd_map[act], check=False, timeout=4)
+                return f"Выполнена аудиокоманда: {act}"
+            if shutil.which("amixer"):
+                cmd_map = {
+                    "volume_up": ["amixer", "sset", "Master", "10%+"],
+                    "volume_down": ["amixer", "sset", "Master", "10%-"],
+                    "mute": ["amixer", "sset", "Master", "toggle"],
+                    "volume_mute": ["amixer", "sset", "Master", "toggle"],
+                }
+                subprocess.run(cmd_map[act], check=False, timeout=4)
+                return f"Выполнена аудиокоманда: {act}"
+        if act in ("play_pause", "next_track", "prev_track") and shutil.which("playerctl"):
+            p_map = {"play_pause": "play-pause", "next_track": "next", "prev_track": "previous"}
+            subprocess.run(["playerctl", p_map[act]], check=False, timeout=4)
+            return f"Выполнена медиакоманда: {act}"
+        raise RuntimeError(f"Не найдены утилиты pactl/amixer/playerctl для «{action}».")
+
+    def send_hotkey(self, keys: str) -> str:
+        if shutil.which("xdotool"):
+            subprocess.run(["xdotool", "key", keys], check=False, timeout=4)
+            return f"Нажато сочетание клавиш: {keys}"
+        raise RuntimeError("Для горячих клавиш в Linux установите xdotool (или ydotool).")
+
+    def run_shell(self, command: str, *, timeout_sec: int = 15) -> str:
+        res = subprocess.run(
+            ["bash", "-lc", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+            check=False,
+        )
+        out = (res.stdout or "").strip()
+        err = (res.stderr or "").strip()
+        combined = out if not err else f"{out}\n[stderr]: {err}".strip()
+        return combined[:3000] or f"Команда выполнена (код {res.returncode})."
 
 
 def get_linux_adapter() -> PlatformAdapter:
     session_type = os.environ.get("XDG_SESSION_TYPE", "unknown")
     npx = shutil.which("npx") or "npx"
-    return PlatformAdapter(
+    return LinuxPlatformAdapter(
         os_name=f"linux ({session_type})",
         desktop_mcp_hint="Linux Desktop Adapter (AT-SPI / xdotool / ydotool + Playwright MCP)",
         audio_backend_hint="PipeWire / PulseAudio / ALSA (sounddevice)",

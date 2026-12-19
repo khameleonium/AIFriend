@@ -14,6 +14,8 @@ import httpx
 from aifriend.assistant.personas import get_persona, infer_gender_from_voice
 from aifriend.config import Settings
 from aifriend.jarvis_bridge import JarvisBridge
+from aifriend.pc_control import PCActionExecutor, match_voice_confirmation
+from aifriend.vision import capture_screen, is_vision_request, resolve_vision_model
 
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 _WEB_HINT_RE = re.compile(
@@ -38,9 +40,17 @@ class AssistantSession:
     TTS playback can start in ~1-2 seconds instead of waiting for the full reply.
     """
 
-    def __init__(self, settings: Settings, *, max_history: int = 20) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        max_history: int = 20,
+        pc_executor: PCActionExecutor | None = None,
+    ) -> None:
         self.settings = settings
         self.max_history = max_history
+        self.pc_executor = pc_executor
+        self.pc_control_enabled: bool = settings.mcp.desktop_automation.enabled
         self.history: list[dict[str, str]] = []
         self.persona_id: str = "friendly_friend"
         self.gender: str = "auto"  # "auto" | "male" | "female"
@@ -49,6 +59,8 @@ class AssistantSession:
         self.model: str = settings.ollama.default_model
         self.custom_instructions: str = ""
         self.user_name: str = ""
+        self.last_screenshot_data_url: str = ""
+        self.last_vision_model: str = ""
         self._base_persona_text = self._load_persona()
 
     def build_system_prompt(self, active_voice_id: str = "") -> str:
@@ -80,6 +92,12 @@ class AssistantSession:
         )
         if self.user_name.strip():
             parts.append(f"Пользователя зовут {self.user_name.strip()}.")
+        if self.pc_executor is not None and self.pc_control_enabled:
+            parts.append(
+                "У тебя есть инструменты управления ПК (состояние ПК, список окон, буфер обмена, "
+                "открыть сайт, запустить программу, звук, клавиши, команда терминала). "
+                "Вызывай их ТОЛЬКО когда пользователь явно просит сделать или проверить что-то."
+            )
         if self.custom_instructions.strip():
             parts.append(f"Дополнительные пожелания: {self.custom_instructions.strip()}")
         return "\n".join(parts)
@@ -93,6 +111,10 @@ class AssistantSession:
             "model": self.model,
             "user_name": self.user_name,
             "custom_instructions": self.custom_instructions,
+            "pc_control_enabled": self.pc_control_enabled,
+            "confirm_pc_actions": (
+                self.pc_executor.confirm_actions if self.pc_executor is not None else True
+            ),
         }
 
     def _load_persona(self) -> str:
@@ -124,6 +146,55 @@ class AssistantSession:
             pass
         return ""
 
+    async def _stream_ollama_once(
+        self,
+        url: str,
+        payload: dict[str, Any],
+    ) -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
+        """Stream one Ollama /api/chat pass yielding (token, tool_calls_if_any)."""
+        tool_calls: list[dict[str, Any]] = []
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            async with client.stream("POST", url, json=payload) as resp:
+                if resp.status_code == 400 and "tools" in payload:
+                    body = await resp.aread()
+                    if b"does not support tools" in body.lower():
+                        fallback = dict(payload)
+                        fallback.pop("tools", None)
+                        async with client.stream("POST", url, json=fallback) as resp2:
+                            resp2.raise_for_status()
+                            async for line in resp2.aiter_lines():
+                                if not line:
+                                    continue
+                                try:
+                                    chunk = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                token = str(chunk.get("message", {}).get("content", ""))
+                                if token:
+                                    yield token, []
+                                if chunk.get("done"):
+                                    break
+                        return
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    msg = chunk.get("message") or {}
+                    tcs = msg.get("tool_calls")
+                    if isinstance(tcs, list) and tcs:
+                        tool_calls.extend(tcs)
+                    token = str(msg.get("content", ""))
+                    if token:
+                        yield token, []
+                    if chunk.get("done"):
+                        break
+        if tool_calls:
+            yield "", tool_calls
+
     async def stream_tokens(
         self,
         query: str,
@@ -131,18 +202,75 @@ class AssistantSession:
         web_mode: str = "auto",
         model: str | None = None,
         image_base64: str | None = None,
+        vision_auto: bool = True,
     ) -> AsyncIterator[tuple[str, bool]]:
         """
-        Stream reply tokens from local Ollama.
+        Stream reply tokens from local Ollama with Vision & safe PC Control tool calling.
         Yields ``(token_text, used_web_search)`` and records the completed turn in history.
         """
         clean_query = query.strip()
         if not clean_query:
             return
+        self.last_screenshot_data_url = ""
+        self.last_vision_model = ""
+
+        # 0. Check if user is approving/rejecting a pending PC action by voice or chat
+        if self.pc_executor is not None:
+            pending = self.pc_executor.confirmations.latest_pending()
+            if pending is not None:
+                verdict = match_voice_confirmation(clean_query)
+                if verdict == "approve":
+                    done_act = await self.pc_executor.confirmations.approve(pending.id)
+                    reply = (
+                        f"Готово! {done_act.result_text}"
+                        if done_act.status == "executed"
+                        else f"Не удалось выполнить действие: {done_act.result_text}"
+                    )
+                    self.history.append({"role": "user", "content": clean_query})
+                    self.history.append({"role": "assistant", "content": reply})
+                    yield reply, False
+                    return
+                if verdict == "reject":
+                    await self.pc_executor.confirmations.reject(
+                        pending.id, reason="Отменено голосом или в чате."
+                    )
+                    reply = f"Хорошо, отменил действие «{pending.title_ru}»."
+                    self.history.append({"role": "user", "content": clean_query})
+                    self.history.append({"role": "assistant", "content": reply})
+                    yield reply, False
+                    return
+
+        # 1. Vision auto-capture when asked to look at the screen
+        effective_image_b64 = image_base64
+        if not effective_image_b64 and vision_auto and is_vision_request(clean_query):
+            try:
+                shot = await asyncio.to_thread(capture_screen)
+                effective_image_b64 = shot.image_base64
+                self.last_screenshot_data_url = shot.data_url
+            except Exception as exc:
+                err_reply = f"Не удалось сделать скриншот экрана: {exc}"
+                yield err_reply, False
+                return
+
+        target_model = model or self.model or self.settings.ollama.default_model
+        if effective_image_b64:
+            vision_model, _ = await resolve_vision_model(
+                self.settings, preferred_model=target_model
+            )
+            if not vision_model:
+                no_v = (
+                    "Сейчас в Ollama нет модели со зрением (Vision). "
+                    "Установите модель с поддержкой изображений (gemma4-vision или qwen2.5vl) "
+                    "в Мастере настройки."
+                )
+                yield no_v, False
+                return
+            target_model = vision_model
+            self.last_vision_model = vision_model
 
         used_web = False
         web_context = ""
-        if self.should_use_web(clean_query, web_mode):
+        if not effective_image_b64 and self.should_use_web(clean_query, web_mode):
             web_context = await self._fetch_web_context(clean_query)
             used_web = bool(web_context)
 
@@ -158,42 +286,73 @@ class AssistantSession:
                 f"{web_context}"
             )
         user_msg: dict[str, Any] = {"role": "user", "content": user_content}
-        if image_base64:
-            user_msg["images"] = [image_base64]
+        if effective_image_b64:
+            user_msg["images"] = [effective_image_b64]
         messages.append(user_msg)
 
-        target_model = model or self.model or self.settings.ollama.default_model
         url = f"{self.settings.ollama.base_url.rstrip('/')}/api/chat"
         num_predict = (
             220 if self.verbosity == "short" else (480 if self.verbosity == "medium" else 900)
         )
-        payload = {
+        payload: dict[str, Any] = {
             "model": target_model,
             "messages": messages,
             "stream": True,
             "think": False,
             "options": {"temperature": float(self.temperature), "num_predict": num_predict},
         }
+        if self.pc_executor is not None and self.pc_control_enabled and not effective_image_b64:
+            payload["tools"] = self.pc_executor.get_ollama_tools()
 
         collected: list[str] = []
-        async with (
-            httpx.AsyncClient(timeout=120.0) as client,
-            client.stream("POST", url, json=payload) as resp,
-        ):
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if not line:
-                    continue
-                try:
-                    chunk = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                token = str(chunk.get("message", {}).get("content", ""))
-                if token:
-                    collected.append(token)
-                    yield token, used_web
-                if chunk.get("done"):
-                    break
+        called_tools: list[dict[str, Any]] = []
+        async for token, tcs in self._stream_ollama_once(url, payload):
+            if token:
+                collected.append(token)
+                yield token, used_web
+            if tcs:
+                called_tools.extend(tcs)
+
+        # 2. Execute requested PC tools (with safety & confirmation gating)
+        if called_tools and self.pc_executor is not None:
+            pending_prompts: list[str] = []
+            tool_messages: list[dict[str, Any]] = [
+                {"role": "assistant", "content": "".join(collected), "tool_calls": called_tools}
+            ]
+            for tc in called_tools[:3]:
+                fn = tc.get("function") or {}
+                t_name = str(fn.get("name") or "").strip()
+                raw_args = fn.get("arguments") or {}
+                if isinstance(raw_args, str):
+                    try:
+                        raw_args = json.loads(raw_args)
+                    except json.JSONDecodeError:
+                        raw_args = {}
+                outcome = await self.pc_executor.execute_tool(
+                    t_name, raw_args if isinstance(raw_args, dict) else {}, source="assistant"
+                )
+                if outcome.status == "pending":
+                    pending_prompts.append(outcome.text)
+                tool_messages.append({"role": "tool", "name": t_name, "content": outcome.text})
+
+            if pending_prompts:
+                confirm_text = " ".join(pending_prompts)
+                if collected:
+                    confirm_text = " " + confirm_text
+                collected.append(confirm_text)
+                yield confirm_text, used_web
+            else:
+                followup_payload = {
+                    "model": target_model,
+                    "messages": messages + tool_messages,
+                    "stream": True,
+                    "think": False,
+                    "options": {"temperature": float(self.temperature), "num_predict": num_predict},
+                }
+                async for token, _ in self._stream_ollama_once(url, followup_payload):
+                    if token:
+                        collected.append(token)
+                        yield token, used_web
 
         full_reply = "".join(collected).strip()
         if full_reply:

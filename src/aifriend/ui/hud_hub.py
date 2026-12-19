@@ -24,11 +24,29 @@ class HUDHub:
             "mic_level": 0.0,
         }
         self.history: list[dict[str, Any]] = []
+        self.pending_actions: list[dict[str, Any]] = []
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self._clients.add(ws)
-        await ws.send_json({"type": "snapshot", "event": self.last_event, "history": self.history})
+        await ws.send_json(
+            {
+                "type": "snapshot",
+                "event": self.last_event,
+                "history": self.history,
+                "pending_actions": self.pending_actions,
+            }
+        )
+
+    async def broadcast_json(self, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
 
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
@@ -53,11 +71,4 @@ class HUDHub:
                 )
         self.history = self.history[-30:]
 
-        dead: list[WebSocket] = []
-        for ws in list(self._clients):
-            try:
-                await ws.send_json({"type": "event", "event": payload})
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self._clients.discard(ws)
+        await self.broadcast_json({"type": "event", "event": payload})
