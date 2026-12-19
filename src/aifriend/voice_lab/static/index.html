@@ -211,6 +211,23 @@
       border: 1px solid var(--border); overflow-x: auto; white-space: pre-wrap;
       font-size: 0.74rem; color: #cbd5e1;
     }
+    .mode-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+    @media (max-width: 720px) { .mode-tabs { grid-template-columns: repeat(2, 1fr); } }
+    .mode-btn {
+      padding: 8px 8px; border-radius: 9px; font-size: 0.8rem; font-weight: 600;
+      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+      cursor: pointer; text-align: center;
+    }
+    .mode-btn.active { background: var(--purple); color: #fff; border-color: var(--purple); }
+    .mode-box {
+      padding: 11px 12px; border-radius: 10px; margin-bottom: 12px;
+      background: rgba(139,92,246,.08); border: 1px solid rgba(139,92,246,.32);
+    }
+    .mode-box-title { font-size: 0.84rem; font-weight: 600; color: #ddd6fe; margin-bottom: 6px; }
+    .warn-tip {
+      margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.8rem;
+      background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: #fde68a;
+    }
   </style>
 </head>
 <body>
@@ -369,7 +386,110 @@
             <button id="startMusicBtn" class="purple" onclick="startAceStepServer()">⚡ Запустить сервер ACE-Step 1.5</button>
             <button class="secondary" onclick="refreshMusic()">↻ Обновить статус</button>
           </div>
-          <div id="musicServerMsg" class="small"></div>
+          <div id="musicServerMsg" class="small" style="margin-bottom:10px;"></div>
+
+          <!-- FULL ACE-STEP 1.5 MODE SWITCHER -->
+          <div class="mode-tabs">
+            <button id="modeBtn-create" class="mode-btn active" onclick="setMusicMode('create')">🎵 Создать с нуля</button>
+            <button id="modeBtn-extend" class="mode-btn" onclick="setMusicMode('extend')">⏩ Продолжить трек</button>
+            <button id="modeBtn-repaint" class="mode-btn" onclick="setMusicMode('repaint')">🎨 Перерисовать участок</button>
+            <button id="modeBtn-cover" class="mode-btn" onclick="setMusicMode('cover')">🎭 Кавер / Ремикс</button>
+          </div>
+
+          <!-- SOURCE AUDIO PANEL (for Extend / Repaint / Cover) -->
+          <div id="srcAudioPanel" class="mode-box" style="display:none;">
+            <div class="mode-box-title" id="srcPanelTitle">🎚️ Исходный трек для продолжения / редактирования</div>
+            <div class="row">
+              <div>
+                <label for="musicSrcTrack">Выбрать трек из галереи</label>
+                <select id="musicSrcTrack" onchange="onSrcTrackChanged(); scheduleSaveState();"></select>
+              </div>
+              <div>
+                <label for="musicSrcFile">Или загрузить аудиофайл с ПК (MP3/WAV/FLAC)</label>
+                <input id="musicSrcFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" onchange="onSrcFileChanged()" />
+              </div>
+            </div>
+            <audio id="srcAudioPreview" controls style="display:none;margin-top:8px;"></audio>
+
+            <!-- EXTEND / REPAINT RANGE CONTROLS -->
+            <div id="repaintPanel" style="display:none;margin-top:8px;">
+              <div class="small" id="repaintModeHint" style="margin-bottom:6px;">
+                Совет: слушай исходник в плеере выше, останови в точке сбоя (например 2:25) и жми «⏱ Старт с плеера» — всё до этой секунды сохранится 1-в-1, а дальше модель плавно допишет/перерисует трек!
+              </div>
+              <div class="row">
+                <div>
+                  <label for="musicRepaintStart">От (сек; отриц. = дописать вступление)</label>
+                  <input id="musicRepaintStart" type="number" step="0.5" value="140" oninput="scheduleSaveState()" />
+                </div>
+                <div>
+                  <label for="musicRepaintEnd">До (сек; > длины трека = продление)</label>
+                  <input id="musicRepaintEnd" type="number" step="0.5" value="240" oninput="scheduleSaveState()" />
+                </div>
+                <div>
+                  <label for="musicRepaintMode">Точность сохранения</label>
+                  <select id="musicRepaintMode" onchange="scheduleSaveState()">
+                    <option value="balanced">Balanced (рекомендуется)</option>
+                    <option value="conservative">Conservative (макс. верность)</option>
+                    <option value="aggressive">Aggressive (больше свободы)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="chips" style="margin-top:6px;">
+                <button class="chip" onclick="setRepaintFromPlayer('start')">⏱ Старт = позиция плеера</button>
+                <button class="chip" onclick="setRepaintFromPlayer('end')">⏱ Конец = позиция плеера</button>
+                <button class="chip" onclick="extendQuickDelta(45)">+45с к треку</button>
+                <button class="chip" onclick="extendQuickDelta(90)">+90с к треку</button>
+                <button class="chip" onclick="setRepaintIntro()">⏮ Дописать вступление (-20с..0с)</button>
+              </div>
+              <div class="row">
+                <div>
+                  <label for="musicRepaintStrength">Сила перерисовки: <span id="repaintStrVal">0.55</span></label>
+                  <input id="musicRepaintStrength" type="range" min="0" max="1" step="0.05" value="0.55"
+                         oninput="document.getElementById('repaintStrVal').textContent=this.value; scheduleSaveState();" />
+                </div>
+                <div>
+                  <label for="musicRepaintCrossfade">Склейка границ (сек): <span id="repaintXfVal">0.25</span></label>
+                  <input id="musicRepaintCrossfade" type="range" min="0" max="2" step="0.05" value="0.25"
+                         oninput="document.getElementById('repaintXfVal').textContent=this.value; scheduleSaveState();" />
+                </div>
+              </div>
+            </div>
+
+            <!-- COVER / REMIX CONTROLS -->
+            <div id="coverPanel" style="display:none;margin-top:8px;">
+              <div class="small" style="margin-bottom:6px;">
+                Превращает исходный трек в другой жанр или аранжировку (выбери новый стиль в Библиотеке справа!).
+              </div>
+              <div class="row">
+                <div>
+                  <label for="musicCoverType">Режим кавера</label>
+                  <select id="musicCoverType" onchange="scheduleSaveState()">
+                    <option value="cover">Cover (гибкая смена стиля)</option>
+                    <option value="cover-nofsq">Cover No-FSQ (макс. точность мелодии)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="musicCoverStrength">Верность мелодии: <span id="coverStrVal">0.8</span></label>
+                  <input id="musicCoverStrength" type="range" min="0" max="1" step="0.05" value="0.8"
+                         oninput="document.getElementById('coverStrVal').textContent=this.value; scheduleSaveState();" />
+                </div>
+                <div>
+                  <label for="musicCoverNoise">Близость тембра: <span id="coverNoiseVal">0.2</span></label>
+                  <input id="musicCoverNoise" type="range" min="0" max="1" step="0.05" value="0.2"
+                         oninput="document.getElementById('coverNoiseVal').textContent=this.value; scheduleSaveState();" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- OPTIONAL STYLE REFERENCE AUDIO (for Create mode) -->
+          <div id="refAudioPanel" class="preset-bar" style="margin-bottom:10px;">
+            <div class="preset-bar-title">🎧 Аудио-референс тембра/стиля (опционально — для переноса звучания)</div>
+            <div class="row">
+              <select id="musicRefTrack" onchange="scheduleSaveState()"></select>
+              <input id="musicRefFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" />
+            </div>
+          </div>
 
           <label for="musicIdea">✨ Идея песни в 1 строчку (для авто-сочинения текста через Ollama)</label>
           <div class="row">
@@ -527,10 +647,50 @@
             </div>
           </div>
 
+          <div class="row">
+            <div>
+              <label for="musicFormat">Формат аудио</label>
+              <select id="musicFormat" onchange="scheduleSaveState()">
+                <option value="mp3">MP3 (компактный)</option>
+                <option value="wav">WAV (без потерь)</option>
+                <option value="flac">FLAC (без потерь)</option>
+              </select>
+            </div>
+            <div>
+              <label for="musicBatchSize">Вариантов за раз</label>
+              <select id="musicBatchSize" onchange="scheduleSaveState()">
+                <option value="1">1 трек (быстрее)</option>
+                <option value="2">2 варианта (выбрать лучший)</option>
+              </select>
+            </div>
+            <div>
+              <label for="musicGuidance">Guidance (CFG)</label>
+              <input id="musicGuidance" type="number" min="1.0" max="15.0" step="0.5" value="7.0" oninput="scheduleSaveState()" />
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="musicLmTemp">LM Temperature (креативность)</label>
+              <input id="musicLmTemp" type="number" min="0.1" max="2.0" step="0.05" value="0.85" oninput="scheduleSaveState()" />
+            </div>
+            <div>
+              <label for="musicLmCfg">LM CFG Scale</label>
+              <input id="musicLmCfg" type="number" min="1.0" max="5.0" step="0.2" value="2.0" oninput="scheduleSaveState()" />
+            </div>
+          </div>
+
           <label class="check-row">
-            <input id="musicThinking" type="checkbox" onchange="scheduleSaveState()" />
-            <span>Включить 5Hz LM-планировщик (Thinking — богаче структура, дольше рендер)</span>
+            <input id="musicThinking" type="checkbox" checked onchange="updateLongTrackHint(); scheduleSaveState();" />
+            <span>🧠 Включить 5Hz LM-планировщик (Thinking — держит единый стиль и вокал на все 3–4 минуты, ваш промпт не переписывается!)</span>
           </label>
+          <label class="check-row">
+            <input id="musicUseCotCaption" type="checkbox" onchange="scheduleSaveState()" />
+            <span>Разрешить 5Hz LM дополнять/переписывать описание стиля (CoT Caption)</span>
+          </label>
+          <div id="longTrackHint" class="warn-tip" style="display:none;">
+            ⚠️ Для песен длиннее 2:30 без <strong>5Hz LM (Thinking)</strong> модель может сбиться со стиля или уйти в тишину после ~2:30. Включи <strong>🧠 Thinking</strong> выше или собери длинный трек частями через вкладку <strong>⏩ Продолжить трек</strong>!
+          </div>
 
           <div class="row" style="margin-top: 14px;">
             <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
@@ -609,6 +769,7 @@
   let cachedStyles = [];
   let cachedStyleCategories = [];
   let cachedTracks = [];
+  let activeMusicMode = "create";
   let activeStyleCategory = "all";
   let selectedStyleId = "";
   let savedState = {};
@@ -652,7 +813,22 @@
       musicTimeSig: document.getElementById("musicTimeSig").value,
       musicInferMethod: document.getElementById("musicInferMethod").value,
       musicShift: document.getElementById("musicShift").value,
+      musicFormat: document.getElementById("musicFormat").value,
+      musicBatchSize: document.getElementById("musicBatchSize").value,
+      musicGuidance: document.getElementById("musicGuidance").value,
+      musicLmTemp: document.getElementById("musicLmTemp").value,
+      musicLmCfg: document.getElementById("musicLmCfg").value,
       musicThinking: document.getElementById("musicThinking").checked,
+      musicUseCotCaption: document.getElementById("musicUseCotCaption").checked,
+      activeMusicMode,
+      musicRepaintStart: document.getElementById("musicRepaintStart").value,
+      musicRepaintEnd: document.getElementById("musicRepaintEnd").value,
+      musicRepaintMode: document.getElementById("musicRepaintMode").value,
+      musicRepaintStrength: document.getElementById("musicRepaintStrength").value,
+      musicRepaintCrossfade: document.getElementById("musicRepaintCrossfade").value,
+      musicCoverType: document.getElementById("musicCoverType").value,
+      musicCoverStrength: document.getElementById("musicCoverStrength").value,
+      musicCoverNoise: document.getElementById("musicCoverNoise").value,
     };
   }
 
@@ -703,7 +879,35 @@
     if (st.musicTimeSig !== undefined) document.getElementById("musicTimeSig").value = st.musicTimeSig;
     if (st.musicInferMethod) setVal("musicInferMethod", st.musicInferMethod);
     if (st.musicShift) setVal("musicShift", st.musicShift);
+    if (st.musicFormat) setVal("musicFormat", st.musicFormat);
+    if (st.musicBatchSize) setVal("musicBatchSize", st.musicBatchSize);
+    if (st.musicGuidance) setVal("musicGuidance", st.musicGuidance);
+    if (st.musicLmTemp) setVal("musicLmTemp", st.musicLmTemp);
+    if (st.musicLmCfg) setVal("musicLmCfg", st.musicLmCfg);
     if (st.musicThinking !== undefined) document.getElementById("musicThinking").checked = Boolean(st.musicThinking);
+    if (st.musicUseCotCaption !== undefined) document.getElementById("musicUseCotCaption").checked = Boolean(st.musicUseCotCaption);
+    if (st.musicRepaintStart !== undefined) document.getElementById("musicRepaintStart").value = st.musicRepaintStart;
+    if (st.musicRepaintEnd !== undefined) document.getElementById("musicRepaintEnd").value = st.musicRepaintEnd;
+    if (st.musicRepaintMode) setVal("musicRepaintMode", st.musicRepaintMode);
+    if (st.musicRepaintStrength) {
+      setVal("musicRepaintStrength", st.musicRepaintStrength);
+      document.getElementById("repaintStrVal").textContent = st.musicRepaintStrength;
+    }
+    if (st.musicRepaintCrossfade !== undefined) {
+      document.getElementById("musicRepaintCrossfade").value = st.musicRepaintCrossfade;
+      document.getElementById("repaintXfVal").textContent = st.musicRepaintCrossfade;
+    }
+    if (st.musicCoverType) setVal("musicCoverType", st.musicCoverType);
+    if (st.musicCoverStrength) {
+      setVal("musicCoverStrength", st.musicCoverStrength);
+      document.getElementById("coverStrVal").textContent = st.musicCoverStrength;
+    }
+    if (st.musicCoverNoise !== undefined) {
+      document.getElementById("musicCoverNoise").value = st.musicCoverNoise;
+      document.getElementById("coverNoiseVal").textContent = st.musicCoverNoise;
+    }
+    if (st.activeMusicMode) setMusicMode(st.activeMusicMode, false);
+    updateLongTrackHint();
     if (st.activeTab) switchTab(st.activeTab, false);
   }
 
@@ -1007,6 +1211,142 @@
   function updateMusicDurLabel(sec) {
     const n = Math.round(Number(sec) || 205);
     document.getElementById("musicDurVal").textContent = `${formatMinSec(n)} (${n}с)`;
+    updateLongTrackHint();
+  }
+
+  function updateLongTrackHint() {
+    const hint = document.getElementById("longTrackHint");
+    if (!hint) return;
+    const dur = Number(document.getElementById("musicDur").value || 0);
+    const thinking = document.getElementById("musicThinking").checked;
+    hint.style.display = (activeMusicMode === "create" && dur > 150 && !thinking) ? "block" : "none";
+  }
+
+  function setMusicMode(mode, shouldSave = true) {
+    if (!["create", "extend", "repaint", "cover"].includes(mode)) mode = "create";
+    activeMusicMode = mode;
+    for (const m of ["create", "extend", "repaint", "cover"]) {
+      const btn = document.getElementById(`modeBtn-${m}`);
+      if (btn) btn.classList.toggle("active", m === mode);
+    }
+    document.getElementById("srcAudioPanel").style.display = mode === "create" ? "none" : "block";
+    document.getElementById("refAudioPanel").style.display = mode === "create" ? "block" : "none";
+    document.getElementById("repaintPanel").style.display = (mode === "extend" || mode === "repaint") ? "block" : "none";
+    document.getElementById("coverPanel").style.display = mode === "cover" ? "block" : "none";
+
+    const genBtn = document.getElementById("genMusicBtn");
+    const titles = {
+      create: "🎵 Сгенерировать трек",
+      extend: "⏩ Продолжить трек",
+      repaint: "🎨 Перерисовать выбранный участок",
+      cover: "🎭 Создать кавер / ремикс",
+    };
+    genBtn.textContent = titles[mode];
+    const panelTitle = document.getElementById("srcPanelTitle");
+    if (mode === "extend") panelTitle.textContent = "⏩ Исходный трек для продолжения (Outpaint / Extend)";
+    else if (mode === "repaint") panelTitle.textContent = "🎨 Исходный трек для перерисовки участка (Inpaint)";
+    else if (mode === "cover") panelTitle.textContent = "🎭 Исходный трек для кавера / ремикса (Style Transfer)";
+
+    updateLongTrackHint();
+    if (shouldSave) scheduleSaveState();
+  }
+
+  function onSrcTrackChanged() {
+    const tid = document.getElementById("musicSrcTrack").value;
+    const preview = document.getElementById("srcAudioPreview");
+    if (tid) {
+      preview.src = `/api/music/tracks/${encodeURIComponent(tid)}/audio`;
+      preview.style.display = "block";
+    } else if (!document.getElementById("musicSrcFile").files.length) {
+      preview.style.display = "none";
+    }
+  }
+
+  function onSrcFileChanged() {
+    const f = document.getElementById("musicSrcFile").files[0];
+    const preview = document.getElementById("srcAudioPreview");
+    if (f) {
+      preview.src = URL.createObjectURL(f);
+      preview.style.display = "block";
+      document.getElementById("musicSrcTrack").value = "";
+    }
+  }
+
+  function setRepaintFromPlayer(which) {
+    const preview = document.getElementById("srcAudioPreview");
+    if (!preview || !Number.isFinite(preview.currentTime)) return;
+    const t = Math.round(preview.currentTime * 2) / 2;
+    if (which === "start") {
+      document.getElementById("musicRepaintStart").value = String(t);
+      const endEl = document.getElementById("musicRepaintEnd");
+      if (activeMusicMode === "extend" && Number(endEl.value) <= t) {
+        endEl.value = String(Math.round(t + 60));
+      }
+    } else {
+      document.getElementById("musicRepaintEnd").value = String(t);
+    }
+    scheduleSaveState();
+  }
+
+  function extendQuickDelta(deltaSec) {
+    const preview = document.getElementById("srcAudioPreview");
+    const tid = document.getElementById("musicSrcTrack").value;
+    const tr = cachedTracks.find(x => x.id === tid);
+    const dur = (preview && Number.isFinite(preview.duration) && preview.duration > 0)
+      ? Math.round(preview.duration)
+      : (tr ? Math.round(tr.duration_sec) : 150);
+    const startVal = Math.max(0, dur - 8);
+    document.getElementById("musicRepaintStart").value = String(startVal);
+    document.getElementById("musicRepaintEnd").value = String(dur + deltaSec);
+    scheduleSaveState();
+  }
+
+  function setRepaintIntro() {
+    document.getElementById("musicRepaintStart").value = "-20";
+    document.getElementById("musicRepaintEnd").value = "2";
+    scheduleSaveState();
+  }
+
+  function openTrackInMode(trackId, mode) {
+    const t = cachedTracks.find(x => x.id === trackId);
+    if (!t) return;
+    setMusicMode(mode);
+    document.getElementById("musicSrcTrack").value = trackId;
+    document.getElementById("musicSrcFile").value = "";
+    onSrcTrackChanged();
+
+    const dur = Math.max(15, Math.round(t.duration_sec || 60));
+    if (mode === "extend") {
+      document.getElementById("musicRepaintStart").value = String(Math.max(0, dur - 10));
+      document.getElementById("musicRepaintEnd").value = String(dur + 60);
+      document.getElementById("musicTitle").value = `${t.title} (продолжение)`;
+    } else if (mode === "repaint") {
+      const midStart = Math.round(dur * 0.35);
+      const midEnd = Math.min(dur, midStart + 25);
+      document.getElementById("musicRepaintStart").value = String(midStart);
+      document.getElementById("musicRepaintEnd").value = String(midEnd);
+      document.getElementById("musicTitle").value = `${t.title} (правка)`;
+    } else if (mode === "cover") {
+      document.getElementById("musicTitle").value = `${t.title} (ремикс)`;
+    }
+    if (t.prompt && mode !== "cover") document.getElementById("musicPrompt").value = t.prompt;
+    if (t.lyrics) document.getElementById("musicLyrics").value = t.lyrics;
+    if (t.bpm) document.getElementById("musicBpm").value = String(t.bpm);
+    if (t.key_scale) document.getElementById("musicKeyScale").value = t.key_scale;
+    scheduleSaveState();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function setTrackAsReference(trackId) {
+    const t = cachedTracks.find(x => x.id === trackId);
+    if (!t) return;
+    setMusicMode("create");
+    document.getElementById("musicRefTrack").value = trackId;
+    document.getElementById("musicRefFile").value = "";
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">🎧 Трек «${t.title}» назначен аудио-референсом стиля для новой генерации!</div>`;
+    scheduleSaveState();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function renderStyleLibrary() {
@@ -1151,17 +1491,29 @@
 
     const tracks = tr.tracks || [];
     cachedTracks = tracks;
+    const prevSrc = document.getElementById("musicSrcTrack").value;
+    const prevRef = document.getElementById("musicRefTrack").value;
+    const trackOpts = '<option value="">— Не выбран —</option>' + tracks.map(t =>
+      `<option value="${t.id}">🎵 ${t.title} (${formatMinSec(t.duration_sec)})</option>`
+    ).join("");
+    document.getElementById("musicSrcTrack").innerHTML = trackOpts;
+    document.getElementById("musicRefTrack").innerHTML = trackOpts;
+    if (prevSrc && tracks.some(t => t.id === prevSrc)) document.getElementById("musicSrcTrack").value = prevSrc;
+    if (prevRef && tracks.some(t => t.id === prevRef)) document.getElementById("musicRefTrack").value = prevRef;
+
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     document.getElementById("tracksList").innerHTML = tracks.length
       ? tracks.map(t => {
         const recipeJson = esc(JSON.stringify(t.recipe || t, null, 2));
         const tsLabel = t.time_signature ? (t.time_signature.includes("/") ? t.time_signature : `${t.time_signature}/4`) : "";
+        const modeMap = { repaint: "⏩/🎨 Правка", cover: "🎭 Кавер", "cover-nofsq": "🎭 Точный кавер" };
         const tags = [
+          modeMap[t.task_type] ? `<span class="recipe-tag" style="color:#ddd6fe;">${modeMap[t.task_type]}</span>` : "",
           t.seed !== null && t.seed !== undefined
             ? `<span class="recipe-tag seed" title="Точный seed для повтора">🌱 seed: ${t.seed}</span>`
             : `<span class="recipe-tag">🌱 seed: не задан</span>`,
-          `<span class="recipe-tag">⏱ ${Math.round(t.duration_sec)}с</span>`,
+          `<span class="recipe-tag">⏱ ${formatMinSec(t.duration_sec)}</span>`,
           t.bpm ? `<span class="recipe-tag">🥁 ${t.bpm} BPM</span>` : "",
           t.key_scale ? `<span class="recipe-tag">🎼 ${esc(t.key_scale)}</span>` : "",
           tsLabel ? `<span class="recipe-tag">${esc(tsLabel)}</span>` : "",
@@ -1169,7 +1521,7 @@
           `<span class="recipe-tag">${esc((t.infer_method || "ode").toUpperCase())} · shift ${t.shift ?? 3.0}</span>`,
           `<span class="recipe-tag">🌐 ${esc(t.vocal_language || t.language || "auto")}</span>`,
           t.thinking ? `<span class="recipe-tag">🧠 Thinking</span>` : "",
-          `<span class="recipe-tag">${esc(t.model || "acestep-v15-turbo")}</span>`,
+          `<span class="recipe-tag">${esc((t.audio_format || "mp3").toUpperCase())}</span>`,
         ].filter(Boolean).join("");
         return `
         <div class="track-item">
@@ -1179,15 +1531,19 @@
               <div class="recipe-tags">${tags}</div>
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0;">
-              <a class="tab-btn" style="padding:5px 10px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${esc(t.audio_filename)}" title="Скачать MP3">⬇</a>
+              <a class="tab-btn" style="padding:5px 10px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${esc(t.audio_filename)}" title="Скачать аудио">⬇</a>
               <button class="danger" style="padding:5px 10px;font-size:0.78rem;" onclick="deleteTrack('${t.id}')" title="Удалить">✕</button>
             </div>
           </div>
           <audio controls src="/api/music/tracks/${t.id}/audio"></audio>
           <div class="track-actions">
-            <button onclick="loadTrackRecipe('${t.id}', true)" title="Загрузить все параметры, seed и текст для точного повтора">🔁 Повторить всё</button>
-            <button class="secondary" onclick="loadTrackRecipe('${t.id}', false)" title="Загрузить стиль, seed, BPM и настройки, но оставить свой текст">🧬 Те же параметры (другой текст)</button>
-            <button class="secondary" onclick="copyTrackRecipe('${t.id}')" title="Скопировать JSON-рецепт для резервной копии">📋 Копировать рецепт</button>
+            <button class="purple" onclick="openTrackInMode('${t.id}', 'extend')" title="Продолжить этот трек с выбранной секунды или дописать вступление">⏩ Продолжить</button>
+            <button class="secondary" onclick="openTrackInMode('${t.id}', 'repaint')" title="Перерисовать конкретный участок внутри трека">🎨 Перерисовать</button>
+            <button class="secondary" onclick="openTrackInMode('${t.id}', 'cover')" title="Сделать ремикс/кавер в другом жанре">🎭 Кавер</button>
+            <button class="secondary" onclick="setTrackAsReference('${t.id}')" title="Использовать звучание этого трека как референс для новой песни">🎧 Референс</button>
+            <button onclick="loadTrackRecipe('${t.id}', true)" title="Загрузить все параметры, seed и текст для точного повтора">🔁 Повторить</button>
+            <button class="secondary" onclick="loadTrackRecipe('${t.id}', false)" title="Те же параметры и seed, но другой текст песни">🧬 Другой текст</button>
+            <button class="secondary" onclick="copyTrackRecipe('${t.id}')" title="Скопировать JSON-рецепт для резервной копии">📋 Рецепт</button>
           </div>
           <details class="recipe-details">
             <summary>📄 Промпт, текст и JSON-рецепт</summary>
@@ -1322,27 +1678,64 @@
       const bpmRaw = document.getElementById("musicBpm").value.trim();
       const seedRaw = document.getElementById("musicSeed").value.trim();
       const shiftRaw = parseFloat(document.getElementById("musicShift").value);
-      const resp = await fetch("/api/music/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: document.getElementById("musicTitle").value,
-          prompt: document.getElementById("musicPrompt").value,
-          lyrics: document.getElementById("musicLyrics").value,
-          language: document.getElementById("musicLang").value,
-          duration_sec: parseFloat(document.getElementById("musicDur").value),
-          bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
-          seed: seedRaw !== "" ? parseInt(seedRaw, 10) : null,
-          key_scale: document.getElementById("musicKeyScale").value,
-          time_signature: document.getElementById("musicTimeSig").value,
-          infer_method: document.getElementById("musicInferMethod").value || "ode",
-          shift: Number.isFinite(shiftRaw) ? shiftRaw : 3.0,
-          thinking: document.getElementById("musicThinking").checked,
-          inference_steps: parseInt(document.getElementById("musicSteps").value, 10) || 8,
-          audio_format: "mp3",
-          auto_unload_vram: true,
-        }),
-      });
+      const guidanceRaw = parseFloat(document.getElementById("musicGuidance").value);
+      const lmTempRaw = parseFloat(document.getElementById("musicLmTemp").value);
+      const lmCfgRaw = parseFloat(document.getElementById("musicLmCfg").value);
+
+      let taskType = "text2music";
+      if (activeMusicMode === "extend" || activeMusicMode === "repaint") taskType = "repaint";
+      else if (activeMusicMode === "cover") taskType = document.getElementById("musicCoverType").value || "cover";
+
+      const payloadObj = {
+        title: document.getElementById("musicTitle").value,
+        prompt: document.getElementById("musicPrompt").value,
+        lyrics: document.getElementById("musicLyrics").value,
+        language: document.getElementById("musicLang").value,
+        duration_sec: parseFloat(document.getElementById("musicDur").value),
+        bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
+        seed: seedRaw !== "" ? parseInt(seedRaw, 10) : null,
+        key_scale: document.getElementById("musicKeyScale").value,
+        time_signature: document.getElementById("musicTimeSig").value,
+        infer_method: document.getElementById("musicInferMethod").value || "ode",
+        shift: Number.isFinite(shiftRaw) ? shiftRaw : 3.0,
+        guidance_scale: Number.isFinite(guidanceRaw) ? guidanceRaw : 7.0,
+        lm_temperature: Number.isFinite(lmTempRaw) ? lmTempRaw : 0.85,
+        lm_cfg_scale: Number.isFinite(lmCfgRaw) ? lmCfgRaw : 2.0,
+        batch_size: parseInt(document.getElementById("musicBatchSize").value, 10) || 1,
+        thinking: document.getElementById("musicThinking").checked,
+        use_cot_caption: document.getElementById("musicUseCotCaption").checked,
+        inference_steps: parseInt(document.getElementById("musicSteps").value, 10) || 8,
+        audio_format: document.getElementById("musicFormat").value || "mp3",
+        task_type: taskType,
+        src_track_id: activeMusicMode === "create" ? "" : document.getElementById("musicSrcTrack").value,
+        ref_track_id: activeMusicMode === "create" ? document.getElementById("musicRefTrack").value : "",
+        repainting_start: (taskType === "repaint") ? parseFloat(document.getElementById("musicRepaintStart").value) : null,
+        repainting_end: (taskType === "repaint") ? parseFloat(document.getElementById("musicRepaintEnd").value) : null,
+        repaint_mode: document.getElementById("musicRepaintMode").value || "balanced",
+        repaint_strength: parseFloat(document.getElementById("musicRepaintStrength").value) || 0.55,
+        repaint_wav_crossfade_sec: parseFloat(document.getElementById("musicRepaintCrossfade").value) || 0.25,
+        audio_cover_strength: parseFloat(document.getElementById("musicCoverStrength").value) || 0.8,
+        cover_noise_strength: parseFloat(document.getElementById("musicCoverNoise").value) || 0.2,
+        auto_unload_vram: true,
+      };
+
+      const srcFile = activeMusicMode === "create" ? null : document.getElementById("musicSrcFile").files[0];
+      const refFile = activeMusicMode === "create" ? document.getElementById("musicRefFile").files[0] : null;
+
+      let resp;
+      if (srcFile || refFile) {
+        const fd = new FormData();
+        fd.append("payload_json", JSON.stringify(payloadObj));
+        if (srcFile) fd.append("src_audio_file", srcFile, srcFile.name);
+        if (refFile) fd.append("ref_audio_file", refFile, refFile.name);
+        resp = await fetch("/api/music/generate", { method: "POST", body: fd });
+      } else {
+        resp = await fetch("/api/music/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payloadObj),
+        });
+      }
       const data = await resp.json();
       if (!resp.ok) {
         status.innerHTML = `<div class="err">${data.detail}</div>`;

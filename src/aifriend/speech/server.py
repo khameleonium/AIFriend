@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
@@ -75,16 +85,32 @@ class MusicGeneratePayload(BaseModel):
     prompt: str = Field(..., min_length=1)
     lyrics: str = ""
     language: str = "auto"
-    duration_sec: float = Field(default=45.0, ge=10.0, le=300.0)
+    duration_sec: float = Field(default=205.0, ge=10.0, le=600.0)
     bpm: int | None = Field(default=None, ge=30, le=300)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     key_scale: str = ""
     time_signature: str = ""
     shift: float = Field(default=3.0, ge=1.0, le=5.0)
     infer_method: Literal["ode", "sde"] = "ode"
-    thinking: bool = False
+    thinking: bool = True
+    use_cot_caption: bool = False
     inference_steps: int = Field(default=8, ge=4, le=64)
+    guidance_scale: float = Field(default=7.0, ge=1.0, le=15.0)
+    batch_size: int = Field(default=1, ge=1, le=2)
+    lm_temperature: float = Field(default=0.85, ge=0.1, le=2.0)
+    lm_cfg_scale: float = Field(default=2.0, ge=1.0, le=5.0)
     audio_format: Literal["mp3", "wav", "flac"] = "mp3"
+    task_type: Literal["text2music", "repaint", "cover", "cover-nofsq"] = "text2music"
+    src_track_id: str = ""
+    ref_track_id: str = ""
+    repainting_start: float | None = None
+    repainting_end: float | None = None
+    repaint_mode: Literal["conservative", "balanced", "aggressive"] = "balanced"
+    repaint_strength: float = Field(default=0.5, ge=0.0, le=1.0)
+    repaint_wav_crossfade_sec: float = Field(default=0.25, ge=0.0, le=5.0)
+    repaint_latent_crossfade_frames: int = Field(default=10, ge=0, le=100)
+    audio_cover_strength: float = Field(default=0.8, ge=0.0, le=1.0)
+    cover_noise_strength: float = Field(default=0.2, ge=0.0, le=1.0)
     auto_unload_vram: bool = True
 
 
@@ -468,10 +494,16 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     )
                     continue
                 if st == "succeeded":
-                    track = res.get("track") or {}
+                    tracks = res.get("tracks") or []
+                    track = res.get("track") or (tracks[0] if tracks else {})
+                    detail_msg = (
+                        f"Готово {len(tracks)} варианта трека «{title}» — сохранены в галерее!"
+                        if len(tracks) > 1
+                        else f"Трек «{track.get('title', title)}» готов и сохранён в галерее!"
+                    )
                     activity.succeed(
                         task_id,
-                        detail=f"Трек «{track.get('title', title)}» готов и сохранён в галерее!",
+                        detail=detail_msg,
                         result_ref=str(track.get("id") or ""),
                     )
                     return
@@ -540,7 +572,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=msg) from exc
 
     @app.post("/api/music/generate")
-    async def music_generate(payload: MusicGeneratePayload) -> dict[str, Any]:
+    async def music_generate(request: Request) -> dict[str, Any]:
         if not await music_client.is_running():
             raise HTTPException(
                 status_code=503,
@@ -549,6 +581,59 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     "Нажми «Запустить сервер ACE-Step 1.5» и дождись статуса ГОТОВ."
                 ),
             )
+
+        ctype = (request.headers.get("content-type") or "").lower()
+        src_audio_bytes: bytes | None = None
+        src_audio_filename = "src.mp3"
+        ref_audio_bytes: bytes | None = None
+        ref_audio_filename = "ref.mp3"
+
+        try:
+            if ctype.startswith("multipart/form-data"):
+                form = await request.form()
+                raw_json = str(form.get("payload_json") or "{}")
+                payload = MusicGeneratePayload.model_validate(json.loads(raw_json))
+                src_up = form.get("src_audio_file")
+                if src_up is not None and hasattr(src_up, "read"):
+                    data_bytes = await src_up.read()
+                    if data_bytes:
+                        src_audio_bytes = data_bytes
+                        src_audio_filename = getattr(src_up, "filename", None) or "src.mp3"
+                ref_up = form.get("ref_audio_file")
+                if ref_up is not None and hasattr(ref_up, "read"):
+                    data_bytes = await ref_up.read()
+                    if data_bytes:
+                        ref_audio_bytes = data_bytes
+                        ref_audio_filename = getattr(ref_up, "filename", None) or "ref.mp3"
+            else:
+                payload = MusicGeneratePayload.model_validate(await request.json())
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Некорректные параметры: {exc}") from exc
+
+        # Resolve gallery track IDs if user selected existing tracks instead of uploading files
+        if src_audio_bytes is None and payload.src_track_id.strip():
+            src_path = music_gallery.get_audio_path(payload.src_track_id.strip())
+            if src_path is None:
+                raise HTTPException(status_code=404, detail="Исходный трек из галереи не найден.")
+            src_audio_bytes = src_path.read_bytes()
+            src_audio_filename = src_path.name
+
+        if ref_audio_bytes is None and payload.ref_track_id.strip():
+            ref_path = music_gallery.get_audio_path(payload.ref_track_id.strip())
+            if ref_path is None:
+                raise HTTPException(status_code=404, detail="Референсный трек не найден.")
+            ref_audio_bytes = ref_path.read_bytes()
+            ref_audio_filename = ref_path.name
+
+        if payload.task_type in {"repaint", "cover", "cover-nofsq"} and not src_audio_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Для режимов «Продолжить трек», «Перерисовать участок» и «Кавер/Ремикс» "
+                    "выбери исходный трек из галереи или загрузи аудиофайл."
+                ),
+            )
+
         if payload.auto_unload_vram:
             tts_mgr.unload_all()
             await vram_mgr.switch_profile("voice_lab")
@@ -566,19 +651,44 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 shift=payload.shift,
                 infer_method=payload.infer_method,
                 thinking=payload.thinking,
+                use_cot_caption=payload.use_cot_caption,
                 inference_steps=payload.inference_steps,
+                guidance_scale=payload.guidance_scale,
+                batch_size=payload.batch_size,
+                lm_temperature=payload.lm_temperature,
+                lm_cfg_scale=payload.lm_cfg_scale,
                 audio_format=payload.audio_format,
+                task_type=payload.task_type,
+                repainting_start=payload.repainting_start,
+                repainting_end=payload.repainting_end,
+                repaint_mode=payload.repaint_mode,
+                repaint_strength=payload.repaint_strength,
+                repaint_wav_crossfade_sec=payload.repaint_wav_crossfade_sec,
+                repaint_latent_crossfade_frames=payload.repaint_latent_crossfade_frames,
+                audio_cover_strength=payload.audio_cover_strength,
+                cover_noise_strength=payload.cover_noise_strength,
+                src_audio_bytes=src_audio_bytes,
+                src_audio_filename=src_audio_filename,
+                ref_audio_bytes=ref_audio_bytes,
+                ref_audio_filename=ref_audio_filename,
             )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Ошибка запуска ACE-Step: {exc}") from exc
 
         task_id = submitted["task_id"]
         used_seed = submitted.get("seed")
+        mode_labels = {
+            "text2music": "Музыка",
+            "repaint": "Продолжение/Перерисовка",
+            "cover": "Кавер/Ремикс",
+            "cover-nofsq": "Точный Кавер",
+        }
+        mode_tag = mode_labels.get(payload.task_type, "Музыка")
         label = payload.title.strip() or payload.prompt[:40].strip()
         activity.start(
             kind="music",
             title=(
-                f"Музыка: «{label}» "
+                f"{mode_tag}: «{label}» "
                 f"({payload.language}, {int(payload.duration_sec)}с, seed={used_seed})"
             ),
             detail="Задача отправлена в ACE-Step 1.5 (работает в фоне даже при смене вкладки)...",

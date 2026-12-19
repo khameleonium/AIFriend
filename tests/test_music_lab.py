@@ -28,18 +28,50 @@ def test_acestep_payload_supports_optional_languages(tmp_path: Path, monkeypatch
     client = AceStepClient(settings)
 
     auto_en = client.build_release_payload(
-        prompt="synthwave", lyrics="hello world", language="auto"
+        prompt="synthwave", lyrics="hello world", language="auto", thinking=False
     )
     assert auto_en["vocal_language"] == "en"
     assert auto_en["use_cot_caption"] is False
     assert auto_en["use_cot_language"] is False
 
+    # Even with thinking=True, user prompt is NOT overwritten unless use_cot_caption=True
     auto_ru = client.build_release_payload(
         prompt="synthwave", lyrics="Огни витрин в стекле машин", language="auto", thinking=True
     )
     assert auto_ru["vocal_language"] == "ru"
-    assert auto_ru["use_cot_caption"] is True
-    assert auto_ru["use_cot_language"] is True
+    assert auto_ru["thinking"] is True
+    assert auto_ru["use_cot_caption"] is False
+    assert auto_ru["use_cot_language"] is False
+
+    # Extend / Repaint payload disables LM thinking and includes boundary controls
+    ext_p = client.build_release_payload(
+        prompt="synthwave",
+        lyrics="продолжение",
+        task_type="repaint",
+        repainting_start=140.0,
+        repainting_end=240.0,
+        repaint_mode="balanced",
+        repaint_strength=0.6,
+        repaint_wav_crossfade_sec=0.3,
+        thinking=True,
+    )
+    assert ext_p["task_type"] == "repaint"
+    assert ext_p["thinking"] is False
+    assert ext_p["repainting_start"] == 140.0
+    assert ext_p["repainting_end"] == 240.0
+    assert ext_p["repaint_wav_crossfade_sec"] == 0.3
+
+    # Cover / Remix payload
+    cov_p = client.build_release_payload(
+        prompt="acoustic guitar ballad",
+        task_type="cover-nofsq",
+        audio_cover_strength=0.85,
+        cover_noise_strength=0.15,
+        batch_size=2,
+    )
+    assert cov_p["task_type"] == "cover-nofsq"
+    assert cov_p["audio_cover_strength"] == 0.85
+    assert cov_p["batch_size"] == 2
 
     ru_p = client.build_release_payload(prompt="rock", lyrics="привет", language="ru")
     assert ru_p["vocal_language"] == "ru"

@@ -56,20 +56,58 @@ def detect_vocal_language(lyrics: str, prompt: str = "") -> str:
     return "en"
 
 
-def _parse_acestep_result_item(raw_res: Any) -> dict[str, Any]:
-    """Safely parse ACE-Step's ``result`` field (JSON array string or list)."""
+def _parse_acestep_result_items(raw_res: Any) -> list[dict[str, Any]]:
+    """Safely parse ACE-Step's ``result`` field into a list of result dicts."""
     if isinstance(raw_res, str):
         try:
             parsed = json.loads(raw_res)
         except json.JSONDecodeError:
-            return {"error": raw_res} if raw_res.strip() else {}
+            return [{"error": raw_res}] if raw_res.strip() else []
     else:
         parsed = raw_res
-    if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
-        return parsed[0]
+    if isinstance(parsed, list):
+        return [x for x in parsed if isinstance(x, dict)]
     if isinstance(parsed, dict):
-        return parsed
-    return {}
+        return [parsed]
+    return []
+
+
+def _parse_acestep_result_item(raw_res: Any) -> dict[str, Any]:
+    """Safely parse the first item of ACE-Step's ``result`` field."""
+    items = _parse_acestep_result_items(raw_res)
+    return items[0] if items else {}
+
+
+def _safe_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(float(str(val).strip()))
+    except (ValueError, TypeError):
+        return None
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(str(val).strip())
+        return num if num > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _probe_audio_duration(audio_path: Path, fallback: float) -> float:
+    """Read actual audio duration from saved file so Extend/Repaint shows real length."""
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(audio_path))
+        if info.duration and info.duration > 0:
+            return round(float(info.duration), 2)
+    except Exception:
+        pass
+    return fallback
 
 
 @dataclass
@@ -93,13 +131,21 @@ class MusicTrack:
     infer_method: str = "ode"
     vocal_language: str = ""
     audio_format: str = "mp3"
+    task_type: str = "text2music"
+    guidance_scale: float = 7.0
+    repainting_start: float | None = None
+    repainting_end: float | None = None
+    repaint_mode: str = ""
+    repaint_strength: float | None = None
+    audio_cover_strength: float | None = None
+    cover_noise_strength: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     def recipe_dict(self) -> dict[str, Any]:
         """Minimal reproducible generation recipe for backup or remixing."""
-        return {
+        data: dict[str, Any] = {
             "title": self.title,
             "prompt": self.prompt,
             "lyrics": self.lyrics,
@@ -111,11 +157,27 @@ class MusicTrack:
             "key_scale": self.key_scale,
             "time_signature": self.time_signature,
             "inference_steps": self.inference_steps,
+            "guidance_scale": self.guidance_scale,
             "shift": self.shift,
             "infer_method": self.infer_method,
             "thinking": self.thinking,
+            "audio_format": self.audio_format,
+            "task_type": self.task_type,
             "model": self.model,
         }
+        if self.repainting_start is not None:
+            data["repainting_start"] = self.repainting_start
+        if self.repainting_end is not None:
+            data["repainting_end"] = self.repainting_end
+        if self.repaint_mode:
+            data["repaint_mode"] = self.repaint_mode
+        if self.repaint_strength is not None:
+            data["repaint_strength"] = self.repaint_strength
+        if self.audio_cover_strength is not None:
+            data["audio_cover_strength"] = self.audio_cover_strength
+        if self.cover_noise_strength is not None:
+            data["cover_noise_strength"] = self.cover_noise_strength
+        return data
 
 
 _TRACK_FIELD_NAMES = {f.name for f in fields(MusicTrack)}
@@ -183,11 +245,21 @@ class MusicTrackGallery:
         shift: float = 3.0,
         infer_method: str = "ode",
         vocal_language: str = "",
+        task_type: str = "text2music",
+        guidance_scale: float = 7.0,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        repaint_mode: str = "",
+        repaint_strength: float | None = None,
+        audio_cover_strength: float | None = None,
+        cover_noise_strength: float | None = None,
     ) -> MusicTrack:
         track_id = f"song_{int(time.time())}_{uuid.uuid4().hex[:6]}"
         clean_ext = ext if ext.startswith(".") else f".{ext}"
         audio_filename = f"{track_id}{clean_ext}"
-        (self.music_dir / audio_filename).write_bytes(audio_bytes)
+        audio_path = self.music_dir / audio_filename
+        audio_path.write_bytes(audio_bytes)
+        real_duration = _probe_audio_duration(audio_path, duration_sec)
 
         track = MusicTrack(
             id=track_id,
@@ -195,7 +267,7 @@ class MusicTrackGallery:
             prompt=prompt,
             lyrics=lyrics,
             language=language,
-            duration_sec=duration_sec,
+            duration_sec=real_duration,
             bpm=bpm,
             audio_filename=audio_filename,
             created_at=time.time(),
@@ -209,6 +281,14 @@ class MusicTrackGallery:
             infer_method=infer_method,
             vocal_language=vocal_language,
             audio_format=clean_ext.lstrip("."),
+            task_type=task_type,
+            guidance_scale=guidance_scale,
+            repainting_start=repainting_start,
+            repainting_end=repainting_end,
+            repaint_mode=repaint_mode,
+            repaint_strength=repaint_strength,
+            audio_cover_strength=audio_cover_strength,
+            cover_noise_strength=cover_noise_strength,
         )
         (self.music_dir / f"{track_id}.json").write_text(
             json.dumps(track.to_dict(), ensure_ascii=False, indent=2),
@@ -328,18 +408,32 @@ class AceStepClient:
         prompt: str,
         lyrics: str = "",
         language: str = "auto",
-        duration_sec: float = 45.0,
+        duration_sec: float = 205.0,
         bpm: int | None = None,
         seed: int | None = None,
         key_scale: str = "",
         time_signature: str = "",
         shift: float = 3.0,
         infer_method: str = "ode",
-        thinking: bool = False,
+        thinking: bool = True,
+        use_cot_caption: bool = False,
         inference_steps: int = 8,
+        guidance_scale: float = 7.0,
+        batch_size: int = 1,
         audio_format: str = "mp3",
+        task_type: str = "text2music",
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        repaint_mode: str = "balanced",
+        repaint_strength: float = 0.5,
+        repaint_wav_crossfade_sec: float = 0.25,
+        repaint_latent_crossfade_frames: int = 10,
+        audio_cover_strength: float = 0.8,
+        cover_noise_strength: float = 0.2,
+        lm_temperature: float = 0.85,
+        lm_cfg_scale: float = 2.0,
     ) -> dict[str, Any]:
-        """Build a deterministic ACE-Step 1.5 `/release_task` payload."""
+        """Build a deterministic ACE-Step 1.5 `/release_task` payload for all supported modes."""
         lang = (language or "auto").strip().lower()
         resolved_seed = (
             int(seed)
@@ -349,21 +443,32 @@ class AceStepClient:
         method = infer_method.strip().lower() if infer_method else "ode"
         if method not in {"ode", "sde"}:
             method = "ode"
+        t_type = (task_type or "text2music").strip().lower()
+        if t_type not in {"text2music", "repaint", "cover", "cover-nofsq"}:
+            t_type = "text2music"
+
+        # Direct audio-conditioned tasks (repaint/cover) run directly on DiT without LM codes
+        effective_thinking = bool(thinking) and t_type == "text2music"
 
         payload: dict[str, Any] = {
+            "task_type": t_type,
             "prompt": prompt.strip(),
             "lyrics": lyrics.strip(),
             "audio_duration": float(duration_sec),
             "inference_steps": int(inference_steps),
-            "batch_size": 1,
+            "guidance_scale": float(guidance_scale),
+            "batch_size": max(1, min(4, int(batch_size))),
             "audio_format": audio_format,
             "use_random_seed": False,
             "seed": resolved_seed,
             "shift": float(shift),
             "infer_method": method,
-            "thinking": bool(thinking),
-            "use_cot_caption": bool(thinking),
-            "use_cot_metas": bool(thinking),
+            "thinking": effective_thinking,
+            # Keep user's chosen style intact unless explicitly opted into CoT caption rewrite
+            "use_cot_caption": bool(use_cot_caption) and effective_thinking,
+            "use_cot_metas": effective_thinking,
+            "lm_temperature": float(lm_temperature),
+            "lm_cfg_scale": float(lm_cfg_scale),
             "lm_backend": "pt",
         }
         if bpm is not None and 30 <= bpm <= 300:
@@ -373,13 +478,32 @@ class AceStepClient:
         if time_signature and time_signature.strip():
             payload["time_signature"] = time_signature.strip()
 
+        if t_type == "repaint":
+            payload["repainting_start"] = (
+                float(repainting_start) if repainting_start is not None else 0.0
+            )
+            if repainting_end is not None and float(repainting_end) > 0:
+                payload["repainting_end"] = float(repainting_end)
+            valid_modes = {"conservative", "balanced", "aggressive"}
+            payload["repaint_mode"] = repaint_mode if repaint_mode in valid_modes else "balanced"
+            payload["repaint_strength"] = max(0.0, min(1.0, float(repaint_strength)))
+            payload["repaint_wav_crossfade_sec"] = max(
+                0.0, min(5.0, float(repaint_wav_crossfade_sec))
+            )
+            payload["repaint_latent_crossfade_frames"] = max(
+                0, min(100, int(repaint_latent_crossfade_frames))
+            )
+        elif t_type in {"cover", "cover-nofsq"}:
+            payload["audio_cover_strength"] = max(0.0, min(1.0, float(audio_cover_strength)))
+            payload["cover_noise_strength"] = max(0.0, min(1.0, float(cover_noise_strength)))
+
         if lang == "instrumental":
             payload["lyrics"] = "[Instrumental]"
             payload["vocal_language"] = "unknown"
             payload["use_cot_language"] = False
         elif lang == "auto":
             payload["vocal_language"] = detect_vocal_language(lyrics, prompt)
-            payload["use_cot_language"] = bool(thinking)
+            payload["use_cot_language"] = False
         else:
             payload["vocal_language"] = lang
             payload["use_cot_language"] = False
@@ -393,16 +517,34 @@ class AceStepClient:
         prompt: str,
         lyrics: str = "",
         language: str = "auto",
-        duration_sec: float = 45.0,
+        duration_sec: float = 205.0,
         bpm: int | None = None,
         seed: int | None = None,
         key_scale: str = "",
         time_signature: str = "",
         shift: float = 3.0,
         infer_method: str = "ode",
-        thinking: bool = False,
+        thinking: bool = True,
+        use_cot_caption: bool = False,
         inference_steps: int = 8,
+        guidance_scale: float = 7.0,
+        batch_size: int = 1,
         audio_format: str = "mp3",
+        task_type: str = "text2music",
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        repaint_mode: str = "balanced",
+        repaint_strength: float = 0.5,
+        repaint_wav_crossfade_sec: float = 0.25,
+        repaint_latent_crossfade_frames: int = 10,
+        audio_cover_strength: float = 0.8,
+        cover_noise_strength: float = 0.2,
+        lm_temperature: float = 0.85,
+        lm_cfg_scale: float = 2.0,
+        src_audio_bytes: bytes | None = None,
+        src_audio_filename: str = "src.mp3",
+        ref_audio_bytes: bytes | None = None,
+        ref_audio_filename: str = "ref.mp3",
     ) -> dict[str, Any]:
         payload = self.build_release_payload(
             prompt=prompt,
@@ -416,11 +558,50 @@ class AceStepClient:
             shift=shift,
             infer_method=infer_method,
             thinking=thinking,
+            use_cot_caption=use_cot_caption,
             inference_steps=inference_steps,
+            guidance_scale=guidance_scale,
+            batch_size=batch_size,
             audio_format=audio_format,
+            task_type=task_type,
+            repainting_start=repainting_start,
+            repainting_end=repainting_end,
+            repaint_mode=repaint_mode,
+            repaint_strength=repaint_strength,
+            repaint_wav_crossfade_sec=repaint_wav_crossfade_sec,
+            repaint_latent_crossfade_frames=repaint_latent_crossfade_frames,
+            audio_cover_strength=audio_cover_strength,
+            cover_noise_strength=cover_noise_strength,
+            lm_temperature=lm_temperature,
+            lm_cfg_scale=lm_cfg_scale,
         )
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(f"{self.base_url}/release_task", json=payload)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            if src_audio_bytes or ref_audio_bytes:
+                form_data = {
+                    k: (str(v).lower() if isinstance(v, bool) else str(v))
+                    for k, v in payload.items()
+                    if v is not None
+                }
+                files: dict[str, tuple[str, bytes, str]] = {}
+                if src_audio_bytes:
+                    files["src_audio"] = (
+                        src_audio_filename,
+                        src_audio_bytes,
+                        "application/octet-stream",
+                    )
+                if ref_audio_bytes:
+                    files["ref_audio"] = (
+                        ref_audio_filename,
+                        ref_audio_bytes,
+                        "application/octet-stream",
+                    )
+                resp = await client.post(
+                    f"{self.base_url}/release_task",
+                    data=form_data,
+                    files=files,
+                )
+            else:
+                resp = await client.post(f"{self.base_url}/release_task", json=payload)
             resp.raise_for_status()
             body = resp.json()
 
@@ -442,14 +623,23 @@ class AceStepClient:
             "time_signature": time_signature.strip(),
             "shift": float(payload["shift"]),
             "infer_method": str(payload["infer_method"]),
-            "thinking": bool(thinking),
+            "thinking": bool(payload["thinking"]),
             "inference_steps": int(inference_steps),
+            "guidance_scale": float(guidance_scale),
             "audio_format": audio_format,
+            "task_type": str(payload["task_type"]),
+            "repainting_start": payload.get("repainting_start"),
+            "repainting_end": payload.get("repainting_end"),
+            "repaint_mode": str(payload.get("repaint_mode") or ""),
+            "repaint_strength": payload.get("repaint_strength"),
+            "audio_cover_strength": payload.get("audio_cover_strength"),
+            "cover_noise_strength": payload.get("cover_noise_strength"),
         }
         return {
             "task_id": task_id,
             "status": data.get("status", "queued"),
             "seed": int(payload["seed"]),
+            "task_type": str(payload["task_type"]),
         }
 
     async def poll_task(
@@ -499,39 +689,82 @@ class AceStepClient:
                 "error": str(err_msg).strip(),
             }
 
-        # status == 1 -> succeeded! Parse result JSON string and download audio to gallery
-        file_url = str(first.get("file") or "")
-        if not file_url:
+        # status == 1 -> succeeded! Save ALL generated batch items into gallery
+        result_items = _parse_acestep_result_items(item.get("result"))
+        valid_items = [r for r in result_items if r.get("file")]
+        if not valid_items:
             return {"task_id": task_id, "status": "failed", "error": "Empty audio path in result"}
 
-        full_url = file_url if file_url.startswith("http") else f"{self.base_url}{file_url}"
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            audio_resp = await client.get(full_url)
-            audio_resp.raise_for_status()
-            audio_bytes = audio_resp.content
-
         meta = self._pending_meta.pop(task_id, {})
-        metas = first.get("metas") or {}
-        track = gallery.save_track(
-            audio_bytes=audio_bytes,
-            ext=str(meta.get("audio_format") or "mp3"),
-            title=str(meta.get("title") or meta.get("prompt") or "AI Track"),
-            prompt=str(meta.get("prompt") or first.get("prompt") or ""),
-            lyrics=str(meta.get("lyrics") or first.get("lyrics") or ""),
-            language=str(meta.get("language") or "auto"),
-            duration_sec=float(metas.get("duration") or meta.get("duration_sec") or 0.0),
-            bpm=int(metas["bpm"]) if metas.get("bpm") else meta.get("bpm"),
-            model=str(first.get("dit_model") or "acestep-v15-turbo"),
-            seed=meta.get("seed"),
-            inference_steps=int(meta.get("inference_steps") or 8),
-            thinking=bool(meta.get("thinking", False)),
-            key_scale=str(meta.get("key_scale") or metas.get("keyscale") or ""),
-            time_signature=str(meta.get("time_signature") or metas.get("timesignature") or ""),
-            shift=float(meta.get("shift") or 3.0),
-            infer_method=str(meta.get("infer_method") or "ode"),
-            vocal_language=str(meta.get("vocal_language") or ""),
-        )
-        return {"task_id": task_id, "status": "succeeded", "track": track.to_dict()}
+        saved_tracks: list[dict[str, Any]] = []
+        base_title = str(meta.get("title") or meta.get("prompt") or "AI Track")
+        base_seed = meta.get("seed")
+
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            for idx, entry in enumerate(valid_items):
+                file_url = str(entry.get("file") or "")
+                full_url = file_url if file_url.startswith("http") else f"{self.base_url}{file_url}"
+                audio_resp = await client.get(full_url)
+                audio_resp.raise_for_status()
+                audio_bytes = audio_resp.content
+
+                metas = entry.get("metas") or {}
+                item_title = (
+                    f"{base_title} (вар. {idx + 1})" if len(valid_items) > 1 else base_title
+                )
+                item_seed = (
+                    int(base_seed) + idx
+                    if isinstance(base_seed, int) and len(valid_items) > 1
+                    else base_seed
+                )
+                fallback_dur = (
+                    _safe_float(meta.get("repainting_end"))
+                    or _safe_float(metas.get("duration"))
+                    or _safe_float(meta.get("duration_sec"))
+                    or 0.0
+                )
+                resolved_bpm = _safe_int(metas.get("bpm")) or _safe_int(meta.get("bpm"))
+                resolved_key = str(meta.get("key_scale") or metas.get("keyscale") or "")
+                if resolved_key.upper() == "N/A":
+                    resolved_key = ""
+                resolved_ts = str(meta.get("time_signature") or metas.get("timesignature") or "")
+                if resolved_ts.upper() == "N/A":
+                    resolved_ts = ""
+                track = gallery.save_track(
+                    audio_bytes=audio_bytes,
+                    ext=str(meta.get("audio_format") or "mp3"),
+                    title=item_title,
+                    prompt=str(meta.get("prompt") or entry.get("prompt") or ""),
+                    lyrics=str(meta.get("lyrics") or entry.get("lyrics") or ""),
+                    language=str(meta.get("language") or "auto"),
+                    duration_sec=fallback_dur,
+                    bpm=resolved_bpm,
+                    model=str(entry.get("dit_model") or "acestep-v15-turbo"),
+                    seed=item_seed,
+                    inference_steps=int(meta.get("inference_steps") or 8),
+                    thinking=bool(meta.get("thinking", False)),
+                    key_scale=resolved_key,
+                    time_signature=resolved_ts,
+                    shift=float(meta.get("shift") or 3.0),
+                    infer_method=str(meta.get("infer_method") or "ode"),
+                    vocal_language=str(meta.get("vocal_language") or ""),
+                    task_type=str(meta.get("task_type") or "text2music"),
+                    guidance_scale=float(meta.get("guidance_scale") or 7.0),
+                    repainting_start=meta.get("repainting_start"),
+                    repainting_end=meta.get("repainting_end"),
+                    repaint_mode=str(meta.get("repaint_mode") or ""),
+                    repaint_strength=meta.get("repaint_strength"),
+                    audio_cover_strength=meta.get("audio_cover_strength"),
+                    cover_noise_strength=meta.get("cover_noise_strength"),
+                )
+                saved_tracks.append(track.to_dict())
+
+        return {
+            "task_id": task_id,
+            "status": "succeeded",
+            "track": saved_tracks[0],
+            "tracks": saved_tracks,
+        }
 
 
 async def generate_song_lyrics_with_ollama(
