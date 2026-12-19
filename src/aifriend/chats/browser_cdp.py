@@ -274,19 +274,77 @@ async def discover_dialogs_from_tab(ws_url: str) -> dict[str, Any]:
     return {"dialogs": [], "needs_login": False, "page_title": "", "url": ""}
 
 
-def build_discover_participants_js(dialog_name: str) -> str:
+def build_discover_participants_js(
+    dialog_name: str,
+    *,
+    time_window: str = "today",
+    since_ts: float = 0.0,
+) -> str:
     """
-    Build an async JS snippet that clicks the target group chat ``dialog_name``,
-    reads message authors (scrolling up slightly through recent history) and, if
-    available, inspects the group header/members panel to list participant names.
+    Build an async JS snippet that opens ``dialog_name`` (auto-scrolling virtualized
+    sidebars if needed), scrolls up through messages until the requested ``time_window``
+    boundary (``since_last`` | ``today`` | ``24h`` | ``3d`` | ``7d`` | ``last_100``),
+    and collects both message authors and the exact time-filtered messages text.
     """
     target_json = json.dumps((dialog_name or "").strip(), ensure_ascii=False)
+    window_json = json.dumps((time_window or "today").strip().lower())
+    since_ms = int(max(0.0, float(since_ts or 0.0)) * 1000)
     return (
         "(async () => {"
         f"  const target = ({target_json}).toLowerCase();"
+        f"  const timeWindow = {window_json};"
+        f"  const sinceMs = {since_ms};"
         "  const sleep = ms => new Promise(r => setTimeout(r, ms));"
         "  const found = new Set();"
         "  let openedDialog = '';"
+        "  const now = new Date();"
+        "  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();"
+        "  let cutoffMs = todayStart;"
+        "  if (timeWindow === '24h') cutoffMs = Date.now() - 86400000;"
+        "  else if (timeWindow === '3d') cutoffMs = Date.now() - 3 * 86400000;"
+        "  else if (timeWindow === '7d') cutoffMs = Date.now() - 7 * 86400000;"
+        "  else if (timeWindow === 'since_last') {"
+        "    cutoffMs = sinceMs > 0 ? sinceMs : (Date.now() - 86400000);"
+        "  }"
+        "  else if (timeWindow === 'last_100') cutoffMs = 0;"
+        "  const RU_MONTHS = {"
+        "    'янв':0,'фев':1,'мар':2,'апр':3,'май':4,'мая':4,'июн':5,"
+        "    'июл':6,'авг':7,'сен':8,'окт':9,'ноя':10,'дек':11,"
+        "    'jan':0,'feb':1,'mar':2,'apr':3,'may':4,'jun':5,"
+        "    'jul':6,'aug':7,'sep':8,'oct':9,'nov':10,'dec':11"
+        "  };"
+        "  const parseDateHeaderMs = (txt) => {"
+        "    const s = (txt || '').trim().toLowerCase();"
+        "    if (!s || s.length > 42) return null;"
+        "    if (/^(сегодня|today)$/i.test(s)) return todayStart;"
+        "    if (/^(вчера|yesterday)$/i.test(s)) return todayStart - 86400000;"
+        "    const mDot = s.match(/^(\\d{1,2})[./](\\d{1,2})[./](\\d{2,4})$/);"
+        "    if (mDot) {"
+        "      let y = parseInt(mDot[3], 10); if (y < 100) y += 2000;"
+        "      return new Date(y, parseInt(mDot[2], 10) - 1, parseInt(mDot[1], 10)).getTime();"
+        "    }"
+        "    const mWord = s.match(/^(\\d{1,2})\\s+([а-яa-z]+)(?:\\s+(\\d{4}))?/i);"
+        "    if (mWord) {"
+        "      const mk = mWord[2].slice(0, 3);"
+        "      if (mk in RU_MONTHS) {"
+        "        let y = mWord[3] ? parseInt(mWord[3], 10) : now.getFullYear();"
+        "        const d = new Date(y, RU_MONTHS[mk], parseInt(mWord[1], 10));"
+        "        if (!mWord[3] && d.getTime() > Date.now() + 86400000) d.setFullYear(y - 1);"
+        "        return d.getTime();"
+        "      }"
+        "    }"
+        "    const mEng = s.match(/^([a-z]+)\\s+(\\d{1,2})(?:,?\\s+(\\d{4}))?/i);"
+        "    if (mEng) {"
+        "      const mk = mEng[1].slice(0, 3);"
+        "      if (mk in RU_MONTHS) {"
+        "        let y = mEng[3] ? parseInt(mEng[3], 10) : now.getFullYear();"
+        "        const d = new Date(y, RU_MONTHS[mk], parseInt(mEng[2], 10));"
+        "        if (!mEng[3] && d.getTime() > Date.now() + 86400000) d.setFullYear(y - 1);"
+        "        return d.getTime();"
+        "      }"
+        "    }"
+        "    return null;"
+        "  };"
         "  if (target) {"
         "    const clickSels = ["
         "      '.chatlist-chat', '.ListItem', '[data-testid=\"cell-frame-container\"]',"
@@ -349,9 +407,10 @@ def build_discover_participants_js(dialog_name: str) -> str:
         "  const skipRe = /^(поиск|search|настройки|settings|архив|archive|меню|menu|чаты|chats|"
         "контакты|звонки|участники|members|подписчики|subscribers|информация|info|закрыть|close|"
         "переслано|forwarded|вы|you|вчера|сегодня|yesterday|today|online|"
-        "в сети|был\\(а\\)|last seen|"
-        "\\d{1,2}[:.]\\d{2}|\\d+)$/i;"
-        "  const collectAuthors = () => {"
+        "в сети|был\\(а\\)|last seen|\\d{1,2}[:.]\\d{2}|\\d+)$/i;"
+        "  const collectedMsgs = new Map();"
+        "  let oldestSeenMs = Infinity;"
+        "  const collectStep = () => {"
         "    const winMid = window.innerWidth * 0.22;"
         "    for (const s of authorSels) {"
         "      document.querySelectorAll(s).forEach(el => {"
@@ -364,6 +423,41 @@ def build_discover_participants_js(dialog_name: str) -> str:
         "          .find(x => x.length >= 2 && x.length <= 64 && !skipRe.test(x));"
         "        if (!line || skipRe.test(line) || /^https?:\\/\\//i.test(line)) return;"
         "        found.add(line);"
+        "      });"
+        "    }"
+        "    const daySels = '.sticky-date, .date-group-title, .bubbles-date-group .service, "
+        "[data-testid=\"msg-day\"], [class*=\"date-divider\"], [class*=\"sticky-date\"]';"
+        "    document.querySelectorAll(daySels).forEach(el => {"
+        "      const ms = parseDateHeaderMs(el.innerText || '');"
+        "      if (ms !== null && ms < oldestSeenMs) oldestSeenMs = ms;"
+        "    });"
+        "    const msgSels = '[data-message-id], .Message, .bubble[data-mid], "
+        "[data-testid=\"msg-container\"], [class*=\"message-list-item\"]';"
+        "    let curDayMs = null;"
+        "    const mainRoot = document.querySelector("
+        "      '.MessageList, .bubbles, main, [role=\"main\"]'"
+        "    );"
+        "    if (mainRoot) {"
+        "      mainRoot.querySelectorAll(daySels + ', ' + msgSels).forEach(el => {"
+        "        if (el.matches(daySels)) {"
+        "          const dms = parseDateHeaderMs(el.innerText || '');"
+        "          if (dms !== null) curDayMs = dms;"
+        "          return;"
+        "        }"
+        "        const tsAttr = el.getAttribute('data-timestamp') || el.getAttribute('data-ts');"
+        "        let msgMs = curDayMs;"
+        "        if (tsAttr && /^\\d{9,13}$/.test(tsAttr)) {"
+        "          const n = parseInt(tsAttr, 10);"
+        "          msgMs = n < 1e11 ? n * 1000 : n;"
+        "          if (msgMs < oldestSeenMs) oldestSeenMs = msgMs;"
+        "        }"
+        "        const txt = (el.innerText || '').trim();"
+        "        if (!txt || txt.length < 2) return;"
+        "        const key = el.getAttribute('data-message-id') || el.getAttribute('data-mid')"
+        "          || txt.slice(0, 80);"
+        "        if (!collectedMsgs.has(key)) {"
+        "          collectedMsgs.set(key, { text: txt, ms: msgMs });"
+        "        }"
         "      });"
         "    }"
         "  };"
@@ -387,27 +481,45 @@ def build_discover_participants_js(dialog_name: str) -> str:
         "    });"
         "    return best;"
         "  };"
-        "  collectAuthors();"
+        "  collectStep();"
         "  const sc = findMsgScroller();"
         "  if (sc) {"
         "    const orig = sc.scrollTop;"
-        "    const step = Math.max(320, Math.floor(sc.clientHeight * 0.85));"
-        "    for (let i = 0; i < 8 && found.size < 250; i++) {"
+        "    const step = Math.max(340, Math.floor(sc.clientHeight * 0.85));"
+        "    const maxSteps = timeWindow === '7d' ? 32 : (timeWindow === '3d' ? 24 : 18);"
+        "    for (let i = 0; i < maxSteps && collectedMsgs.size < 280; i++) {"
+        "      if (cutoffMs > 0 && oldestSeenMs < cutoffMs - 86400000) break;"
+        "      if (timeWindow === 'last_100' && collectedMsgs.size >= 100) break;"
         "      const prev = sc.scrollTop;"
         "      sc.scrollTop = Math.max(0, prev - step);"
-        "      await sleep(220);"
-        "      collectAuthors();"
+        "      await sleep(230);"
+        "      collectStep();"
         "      if (sc.scrollTop === prev) break;"
         "    }"
         "    sc.scrollTop = orig;"
         "  }"
-        "  const mainEl = document.querySelector('.MessageList, .bubbles, main, [role=\"main\"]');"
-        "  const messagesText = mainEl ? (mainEl.innerText || '').slice(-8000) : '';"
+        "  const kept = [];"
+        "  for (const item of collectedMsgs.values()) {"
+        "    if (cutoffMs > 0 && item.ms !== null && item.ms < cutoffMs) continue;"
+        "    kept.push(item.text);"
+        "  }"
+        "  let messagesText = '';"
+        "  if (kept.length > 0) {"
+        "    const slice = timeWindow === 'last_100' ? kept.slice(-100) : kept;"
+        "    messagesText = slice.join('\\n---\\n').slice(-16000);"
+        "  } else {"
+        "    const mainEl = document.querySelector("
+        "      '.MessageList, .bubbles, main, [role=\"main\"]'"
+        "    );"
+        "    messagesText = mainEl ? (mainEl.innerText || '').slice(-10000) : '';"
+        "  }"
         "  return JSON.stringify({"
         "    opened_dialog: openedDialog,"
         "    found_dialog: Boolean(openedDialog),"
         "    participants: [...found].slice(0, 300),"
-        "    messages_excerpt: messagesText"
+        "    messages_excerpt: messagesText,"
+        "    collected_count: kept.length,"
+        "    time_window: timeWindow"
         "  });"
         "})()"
     )
@@ -423,10 +535,19 @@ def parse_participants_payload(raw_value: Any) -> dict[str, Any]:
             "found_dialog": bool(raw_value.get("found_dialog", bool(opened))),
             "participants": list(dict.fromkeys(items)),
             "messages_excerpt": str(raw_value.get("messages_excerpt") or ""),
+            "collected_count": int(raw_value.get("collected_count") or 0),
+            "time_window": str(raw_value.get("time_window") or "today"),
         }
     text = str(raw_value or "").strip()
     if not text:
-        return {"opened_dialog": "", "participants": [], "messages_excerpt": ""}
+        return {
+            "opened_dialog": "",
+            "found_dialog": False,
+            "participants": [],
+            "messages_excerpt": "",
+            "collected_count": 0,
+            "time_window": "today",
+        }
 
     candidates: list[str] = [text]
     for line in text.splitlines():
@@ -450,12 +571,27 @@ def parse_participants_payload(raw_value: Any) -> dict[str, Any]:
                 continue
         if isinstance(obj, dict):
             return parse_participants_payload(obj)
-    return {"opened_dialog": "", "participants": [], "messages_excerpt": ""}
+    return {
+        "opened_dialog": "",
+        "found_dialog": False,
+        "participants": [],
+        "messages_excerpt": "",
+        "collected_count": 0,
+        "time_window": "today",
+    }
 
 
-async def discover_participants_from_tab(ws_url: str, dialog_name: str) -> dict[str, Any]:
-    """Open ``dialog_name`` inside an already-open tab via CDP and collect participant names."""
-    expr = build_discover_participants_js(dialog_name)
+async def discover_participants_from_tab(
+    ws_url: str,
+    dialog_name: str,
+    *,
+    time_window: str = "today",
+    since_ts: float = 0.0,
+) -> dict[str, Any]:
+    """Open ``dialog_name`` inside a tab via CDP and collect time-filtered messages/authors."""
+    expr = build_discover_participants_js(
+        dialog_name, time_window=time_window, since_ts=since_ts
+    )
     async with websockets.connect(
         ws_url, open_timeout=5, close_timeout=3, max_size=8_000_000
     ) as ws:
@@ -465,14 +601,21 @@ async def discover_participants_from_tab(ws_url: str, dialog_name: str) -> dict[
             "params": {"expression": expr, "returnByValue": True, "awaitPromise": True},
         }
         await ws.send(json.dumps(req))
-        for _ in range(25):
+        for _ in range(30):
             raw = await ws.recv()
             msg = json.loads(raw)
             if msg.get("id") != 3:
                 continue
             val = (msg.get("result") or {}).get("result", {}).get("value", "{}")
             return parse_participants_payload(val)
-    return {"opened_dialog": dialog_name, "participants": [], "messages_excerpt": ""}
+    return {
+        "opened_dialog": dialog_name,
+        "found_dialog": False,
+        "participants": [],
+        "messages_excerpt": "",
+        "collected_count": 0,
+        "time_window": time_window,
+    }
 
 
 def get_cdp_launch_hint(cdp_port: int = 9222) -> dict[str, Any]:

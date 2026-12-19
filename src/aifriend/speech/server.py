@@ -288,6 +288,7 @@ class ChatRulePayload(BaseModel):
     match_logic: Literal["and", "or"] = "and"
     interval_minutes: int = Field(default=30, ge=0, le=1440)
     daily_time: str = ""
+    time_window: Literal["since_last", "today", "24h", "3d", "7d", "last_100"] = "today"
     action_notify_hud: bool = True
     action_ai_digest: bool = True
     sort_prompt: str = ""

@@ -52,6 +52,7 @@ class ChatRule:
     match_logic: Literal["and", "or"] = "and"
     interval_minutes: int = 30  # 0 = manual/daily only; >=5 = periodic check
     daily_time: str = ""  # e.g. "21:00"
+    time_window: Literal["since_last", "today", "24h", "3d", "7d", "last_100"] = "today"
     action_notify_hud: bool = True
     action_ai_digest: bool = True
     sort_prompt: str = DEFAULT_SORT_PROMPT
@@ -98,6 +99,10 @@ class ChatRule:
         logic = str(raw.get("match_logic") or "and").strip().lower()
         if logic not in ("and", "or"):
             logic = "and"
+        default_tw = "today" if mode == "digest" else "since_last"
+        tw = str(raw.get("time_window") or default_tw).strip().lower()
+        if tw not in ("since_last", "today", "24h", "3d", "7d", "last_100"):
+            tw = default_tw
         return cls(
             id=str(raw.get("id") or f"rule_{uuid.uuid4().hex[:8]}"),
             name=str(raw.get("name") or "Новое правило").strip(),
@@ -112,6 +117,7 @@ class ChatRule:
             match_logic=logic,  # type: ignore[arg-type]
             interval_minutes=interval,
             daily_time=str(raw.get("daily_time") or "").strip(),
+            time_window=tw,  # type: ignore[arg-type]
             action_notify_hud=bool(raw.get("action_notify_hud", True)),
             action_ai_digest=bool(raw.get("action_ai_digest", True)),
             sort_prompt=str(raw.get("sort_prompt") or DEFAULT_SORT_PROMPT).strip(),
@@ -390,13 +396,14 @@ class ChatAutomationEngine:
                             {
                                 "role": "user",
                                 "content": (
-                                    f"Чат «{chat_name}» (правило: {rule.name}):\n{text[:6000]}"
+                                    f"Чат «{chat_name}» (правило: {rule.name}, "
+                                    f"период: {rule.time_window}):\n{text[:12000]}"
                                 ),
                             },
                         ],
                         "think": False,
                         "stream": False,
-                        "options": {"temperature": 0.35, "num_predict": 420},
+                        "options": {"temperature": 0.35, "num_predict": 560},
                     },
                 )
                 if resp.status_code == 200:
@@ -445,12 +452,20 @@ class ChatAutomationEngine:
                     for dlg_name in target_dialogs[:5]:
                         try:
                             p_res = await self.chats_service.discover_dialog_participants(
-                                ch_entry.id, dlg_name
+                                ch_entry.id,
+                                dlg_name,
+                                time_window=rule.time_window,
+                                since_ts=rule.last_checked_at,
                             )
                             excerpt = str(p_res.get("messages_excerpt") or "").strip()
                             d_title = str(p_res.get("dialog_name") or dlg_name).strip()
+                            cnt = int(p_res.get("collected_count") or 0)
+                            cnt_tag = f" · {cnt} сообщ." if cnt > 0 else ""
                             if excerpt and d_title:
-                                parts.append(f"=== {ch_entry.name} / {d_title} ===\n{excerpt}")
+                                parts.append(
+                                    f"=== {ch_entry.name} / {d_title} "
+                                    f"({rule.time_window}{cnt_tag}) ===\n{excerpt}"
+                                )
                         except Exception as exc:
                             parts.append(
                                 f"=== {ch_entry.name} / {dlg_name} (ошибка чтения: {exc}) ==="

@@ -263,6 +263,7 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
             "use_regex": True,
             "match_logic": "or",
             "interval_minutes": 15,
+            "time_window": "24h",
             "action_notify_hud": True,
             "action_ai_digest": False,
         },
@@ -270,6 +271,7 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     assert multi.status_code == 200
     mid = multi.json()["rule"]["id"]
     assert multi.json()["rule"]["chat_ids"] == ["max_web", "telegram_web", "whatsapp_web"]
+    assert multi.json()["rule"]["time_window"] == "24h"
     h_re = client.post(
         f"/api/chats/rules/{mid}/run",
         json={"sample_text": "Женя: привет, я скоро буду!"},

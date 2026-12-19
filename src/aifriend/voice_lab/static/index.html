@@ -607,13 +607,19 @@
     .cat-chip.active { background: var(--purple); color: #fff; border-color: var(--purple); }
     .style-list, .tracks-scroll {
       flex: 1 1 360px;
-      min-height: 260px;
-      max-height: 540px;
+      min-height: 240px;
+      max-height: var(--list-max-h, clamp(360px, 52vh, 660px));
       overflow-y: auto;
+      resize: vertical;
       display: flex;
       flex-direction: column;
       gap: 8px;
       padding-right: 4px;
+    }
+    .style-list.list-expanded, .tracks-scroll.list-expanded {
+      max-height: none !important;
+      overflow-y: visible;
+      resize: none;
     }
     .style-card {
       padding: 10px 12px; border-radius: 11px;
@@ -1143,6 +1149,7 @@
           <h2>📚 Библиотека стилей <span id="styleCountBadge" class="badge">...</span></h2>
           <div class="card-tools">
             <button class="ghost" onclick="mixRandomStyles()">🎲 Случайный микс</button>
+            <button type="button" class="ghost" onclick="toggleListExpand('styleLibraryList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
         </div>
         <div class="card-body">
@@ -1158,6 +1165,7 @@
           <div class="card-tools">
             <button class="ghost" onclick="openStorageFolder('music')" title="Открыть папку с готовыми треками data/music/">📂 Папка</button>
             <button class="ghost" onclick="openStorageFolder('acestep_outputs')" title="Открыть папку остаточных файлов ACE-Step">🧹 Кэш</button>
+            <button type="button" class="ghost" onclick="toggleListExpand('tracksList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshMusic()" title="Обновить список треков">↻</button>
           </div>
         </div>
@@ -1327,6 +1335,7 @@
             <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
             <button class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
             <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')">⏹ Стоп</button>
+            <button type="button" class="ghost" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
         </div>
         <div class="card-body">
@@ -1355,7 +1364,10 @@
           </div>
 
           <div id="chatRulesActionMsg" class="small" style="margin-bottom:6px;"></div>
-          <div id="chatRulesList" class="tracks-scroll small" style="max-height:430px;">Загрузка правил...</div>
+          <input id="chatRulesFilterInput" style="margin-bottom:8px;padding:6px 10px;font-size:0.8rem;"
+                 placeholder="🔎 Быстрый поиск по правилам (название, чат, контакт)..."
+                 oninput="renderFilteredChatRules()" />
+          <div id="chatRulesList" class="tracks-scroll small">Загрузка правил...</div>
         </div>
       </article>
 
@@ -1363,12 +1375,13 @@
         <div class="card-head">
           <h2>📰 Лента выжимок и событий</h2>
           <div class="card-tools">
+            <button type="button" class="ghost" onclick="toggleListExpand('chatEventsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshChatRules()" title="Обновить ленту">↻</button>
             <button class="ghost" onclick="clearChatEvents()" title="Очистить историю событий">🧹 Очистить</button>
           </div>
         </div>
         <div class="card-body">
-          <div id="chatEventsList" class="tracks-scroll small" style="max-height:500px;">
+          <div id="chatEventsList" class="tracks-scroll small">
             Пока нет сохранённых выжимок и событий. Нажми «🧪 Тест» на любом правиле слева или «📰 Дайджест»!
           </div>
         </div>
@@ -1379,6 +1392,7 @@
           <h2>🌐 Веб-чаты (профиль)</h2>
           <div class="card-tools">
             <span id="chatsProfileBadge" class="badge">Профиль...</span>
+            <button type="button" class="ghost" onclick="toggleListExpand('webChatsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshChats()" title="Обновить список чатов">↻</button>
           </div>
         </div>
@@ -1401,7 +1415,10 @@
             </label>
           </div>
 
-          <div id="webChatsList" class="tracks-scroll small" style="max-height:260px;">Загрузка веб-чатов...</div>
+          <input id="webChatsFilterInput" style="margin-bottom:8px;padding:6px 10px;font-size:0.8rem;"
+                 placeholder="🔎 Быстрый поиск по мессенджерам и URL..."
+                 oninput="renderFilteredWebChats()" />
+          <div id="webChatsList" class="tracks-scroll small">Загрузка веб-чатов...</div>
 
           <div class="preset-bar" style="margin-top:12px;margin-bottom:0;">
             <div class="preset-bar-title">➕ Добавить любой свой веб-чат</div>
@@ -1894,6 +1911,14 @@
           <option value="24">Просторно (24 px)</option>
         </select>
 
+        <label for="layoutListHeight">Высота прокручиваемых списков (правила, чаты, треки)</label>
+        <select id="layoutListHeight" onchange="updateLayoutFromControls()">
+          <option value="320px">Компактная (320 px)</option>
+          <option value="auto" selected>Стандартная (адаптивно ~52% экрана)</option>
+          <option value="720px">Просторная (720 px)</option>
+          <option value="none">Без ограничения (показывать все списки целиком)</option>
+        </select>
+
         <label class="check-row">
           <input id="layoutUniformHeight" type="checkbox" checked onchange="updateLayoutFromControls()" />
           <span>Единая высота всех блоков (по самому высокому)</span>
@@ -2030,7 +2055,7 @@
       </div>
 
       <div class="drawer-section">
-        <div class="drawer-section-title">3. КОГДА ПРОВЕРЯТЬ (чтобы не грузить ПК)</div>
+        <div class="drawer-section-title">3. КОГДА И ЗА КАКОЙ ПЕРИОД ПРОВЕРЯТЬ</div>
         <div class="row">
           <div>
             <label for="ruleIntervalMin">Интервал проверки</label>
@@ -2049,6 +2074,15 @@
             <input id="ruleDailyTime" type="time" />
           </div>
         </div>
+        <label for="ruleTimeWindow" style="margin-top:8px;">📅 За какой период скрипт собирает сообщения (0 токенов на сбор)</label>
+        <select id="ruleTimeWindow">
+          <option value="today" selected>За сегодня (с 00:00 до текущего момента)</option>
+          <option value="since_last">С последней проверки (только новые сообщения)</option>
+          <option value="24h">За последние 24 часа</option>
+          <option value="3d">За последние 3 дня</option>
+          <option value="7d">За последние 7 дней</option>
+          <option value="last_100">Последние 100 сообщений (без привязки к дате)</option>
+        </select>
       </div>
 
       <div class="drawer-section">
@@ -4289,24 +4323,7 @@
         pwb.textContent = pw.command_available ? "Playwright MCP готов" : "Нет npx/Node.js";
       }
 
-      const listEl = document.getElementById("webChatsList");
-      if (listEl) {
-        listEl.innerHTML = cachedWebChats.length
-          ? cachedWebChats.map(c => `
-            <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                <strong>${esc(c.name)}</strong>
-                <span style="display:flex;gap:5px;flex-wrap:wrap;">
-                  <button class="chip" onclick="loginWebChat('${esc(c.id)}')">🔑 Войти</button>
-                  <button class="chip" onclick="readWebChatById('${esc(c.id)}')">📖 Прочитать</button>
-                  <button class="chip" onclick="deleteWebChat('${esc(c.id)}')" title="Удалить">✕</button>
-                </span>
-              </div>
-              <div class="small" style="font-family:monospace;word-break:break-all;">${esc(c.url)}</div>
-              ${c.notes ? `<div class="small">${esc(c.notes)}</div>` : ""}
-            </div>`).join("")
-          : '<div class="small">Список веб-чатов пуст. Добавь любой URL ниже!</div>';
-      }
+      renderFilteredWebChats();
 
       const sel = document.getElementById("chatActionSelect");
       if (sel) {
@@ -4442,46 +4459,7 @@
         }).join(", ");
       };
 
-      const rulesHost = document.getElementById("chatRulesList");
-      if (rulesHost) {
-        rulesHost.innerHTML = cachedChatRules.length
-          ? cachedChatRules.map(r => {
-            const schedTxt = r.daily_time
-              ? `ежедневно в ${r.daily_time}`
-              : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
-            const conds = [];
-            if (r.dialog_filter) conds.push(`диалоги: «${r.dialog_filter}»`);
-            if (r.sender_filter) conds.push(`от: «${r.sender_filter}»`);
-            if ((r.keywords || []).length) conds.push(`фразы: ${r.keywords.join(", ")}`);
-            const acts = [];
-            if (r.action_ai_digest) acts.push("🧠 ИИ-сортировка");
-            if (r.action_notify_hud) acts.push("🔔 HUD");
-            if (r.action_shell_cmd) acts.push("🖥️ Скрипт");
-            if (r.action_reply_text) acts.push("✉️ Ответ");
-            return `
-              <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <strong>${esc(r.name)}</strong>
-                  <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-                    <span class="badge">${modeLabels[r.mode] || r.mode}</span>
-                    ${r.use_regex ? '<span class="badge">.* RegExp</span>' : ""}
-                    <span class="badge ${r.enabled ? "ok" : ""}">${r.enabled ? "ВКЛ" : "ВЫКЛ"}</span>
-                  </span>
-                </div>
-                <div class="small">Мессенджеры: <strong>${esc(chatNamesOf(r))}</strong> · Расписание: <strong>${esc(schedTxt)}</strong></div>
-                ${conds.length ? `<div class="small">Если (${(r.match_logic || "and").toUpperCase()}): ${esc(conds.join(" · "))}</div>` : ""}
-                <div class="small">То: ${esc(acts.join(" · ") || "только лог")}</div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
-                  <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')">🧪 Тест</button>
-                  <button class="chip" onclick="runChatRuleNow('${esc(r.id)}')">▶ Проверить сейчас</button>
-                  <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')">✏️ Изменить</button>
-                  <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить">✕</button>
-                </div>
-              </div>`;
-          }).join("")
-          : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы выбрать готовый шаблон или создать свой сценарий!</div>';
-      }
+      renderFilteredChatRules();
 
       const evs = data.events || [];
       const evHost = document.getElementById("chatEventsList");
@@ -5393,6 +5371,119 @@
     closeParticipantPickerModal();
   }
 
+  const TIME_WINDOW_LABELS = {
+    today: "📅 За сегодня",
+    since_last: "📅 С посл. проверки",
+    "24h": "📅 За 24ч",
+    "3d": "📅 За 3 дня",
+    "7d": "📅 За 7 дней",
+    last_100: "📅 Посл. 100 сообщ.",
+  };
+
+  function toggleListExpand(elId, btn) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const expanded = el.classList.toggle("list-expanded");
+    if (btn) {
+      btn.textContent = expanded ? "⤡" : "⤢";
+      btn.title = expanded ? "Вернуть прокрутку списка" : "Развернуть список без ограничения высоты";
+    }
+    scheduleUniformHeightSync();
+  }
+
+  function renderFilteredWebChats() {
+    const listEl = document.getElementById("webChatsList");
+    if (!listEl) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const q = (document.getElementById("webChatsFilterInput")?.value || "").trim().toLowerCase();
+    const items = q
+      ? cachedWebChats.filter(c =>
+          `${c.name || ""} ${c.url || ""} ${c.notes || ""}`.toLowerCase().includes(q)
+        )
+      : cachedWebChats;
+    listEl.innerHTML = items.length
+      ? items.map(c => `
+        <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${esc(c.name)}</strong>
+            <span style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="chip" onclick="loginWebChat('${esc(c.id)}')">🔑 Войти</button>
+              <button class="chip" onclick="readWebChatById('${esc(c.id)}')">📖 Прочитать</button>
+              <button class="chip" onclick="deleteWebChat('${esc(c.id)}')" title="Удалить">✕</button>
+            </span>
+          </div>
+          <div class="small" style="font-family:monospace;word-break:break-all;">${esc(c.url)}</div>
+          ${c.notes ? `<div class="small">${esc(c.notes)}</div>` : ""}
+        </div>`).join("")
+      : (q ? '<div class="small">По фильтру ничего не найдено.</div>' : '<div class="small">Список веб-чатов пуст. Добавь любой URL ниже!</div>');
+  }
+
+  function renderFilteredChatRules() {
+    const rulesHost = document.getElementById("chatRulesList");
+    if (!rulesHost) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const modeLabels = {
+      digest: "📰 Выжимка",
+      watch_person: "👤 Слежение",
+      trigger: "⚡ Триггер",
+    };
+    const chatNamesOf = (r) => {
+      const ids = (r.chat_ids && r.chat_ids.length) ? r.chat_ids : [r.chat_id];
+      return ids.map(cid => {
+        const found = cachedWebChats.find(c => c.id === cid);
+        return found ? found.name : cid;
+      }).join(", ");
+    };
+    const q = (document.getElementById("chatRulesFilterInput")?.value || "").trim().toLowerCase();
+    const items = q
+      ? cachedChatRules.filter(r =>
+          `${r.name || ""} ${r.dialog_filter || ""} ${r.sender_filter || ""} ${(r.keywords || []).join(" ")} ${chatNamesOf(r)}`
+            .toLowerCase().includes(q)
+        )
+      : cachedChatRules;
+    rulesHost.innerHTML = items.length
+      ? items.map(r => {
+        const schedTxt = r.daily_time
+          ? `ежедневно в ${r.daily_time}`
+          : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
+        const twLbl = TIME_WINDOW_LABELS[r.time_window || "today"] || "📅 За сегодня";
+        const conds = [];
+        if (r.dialog_filter) conds.push(`диалоги: «${r.dialog_filter}»`);
+        if (r.sender_filter) conds.push(`от: «${r.sender_filter}»`);
+        if ((r.keywords || []).length) conds.push(`фразы: ${r.keywords.join(", ")}`);
+        const acts = [];
+        if (r.action_ai_digest) acts.push("🧠 ИИ-сортировка");
+        if (r.action_notify_hud) acts.push("🔔 HUD");
+        if (r.action_shell_cmd) acts.push("🖥️ Скрипт");
+        if (r.action_reply_text) acts.push("✉️ Ответ");
+        return `
+          <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${esc(r.name)}</strong>
+              <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                <span class="badge">${modeLabels[r.mode] || r.mode}</span>
+                <span class="badge">${twLbl}</span>
+                ${r.use_regex ? '<span class="badge">.* RegExp</span>' : ""}
+                <span class="badge ${r.enabled ? "ok" : ""}">${r.enabled ? "ВКЛ" : "ВЫКЛ"}</span>
+              </span>
+            </div>
+            <div class="small">Мессенджеры: <strong>${esc(chatNamesOf(r))}</strong> · Расписание: <strong>${esc(schedTxt)}</strong></div>
+            ${conds.length ? `<div class="small">Если (${(r.match_logic || "and").toUpperCase()}): ${esc(conds.join(" · "))}</div>` : ""}
+            <div class="small">То: ${esc(acts.join(" · ") || "только лог")}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
+              <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')">🧪 Тест</button>
+              <button class="chip" onclick="runChatRuleNow('${esc(r.id)}')">▶ Проверить сейчас</button>
+              <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')">✏️ Изменить</button>
+              <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить">✕</button>
+            </div>
+          </div>`;
+      }).join("")
+      : (q ? '<div class="small">По фильтру правил не найдено.</div>' : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы выбрать готовый шаблон или создать свой сценарий!</div>');
+  }
+
   function openChatRuleEditor(ruleId) {
     const existing = ruleId ? cachedChatRules.find(r => r.id === ruleId) : null;
     document.getElementById("ruleDrawerTitle").textContent = existing ? "✏️ Редактировать правило" : "⚡ Новое правило для чатов";
@@ -5407,6 +5498,7 @@
     document.getElementById("ruleMatchLogic").value = existing ? (existing.match_logic || "and") : "and";
     document.getElementById("ruleIntervalMin").value = existing ? String(existing.interval_minutes ?? 30) : "30";
     document.getElementById("ruleDailyTime").value = existing ? (existing.daily_time || "") : "";
+    document.getElementById("ruleTimeWindow").value = existing ? (existing.time_window || (existing.mode === "digest" ? "today" : "since_last")) : "today";
     document.getElementById("ruleActNotify").checked = existing ? Boolean(existing.action_notify_hud) : true;
     document.getElementById("ruleActDigest").checked = existing ? Boolean(existing.action_ai_digest) : true;
     document.getElementById("ruleSortPrompt").value = existing ? (existing.sort_prompt || defaultChatSortPrompt) : defaultChatSortPrompt;
@@ -5440,6 +5532,7 @@
       match_logic: document.getElementById("ruleMatchLogic").value || "and",
       interval_minutes: parseInt(document.getElementById("ruleIntervalMin").value, 10) || 0,
       daily_time: document.getElementById("ruleDailyTime").value || "",
+      time_window: document.getElementById("ruleTimeWindow").value || "today",
       action_notify_hud: document.getElementById("ruleActNotify").checked,
       action_ai_digest: document.getElementById("ruleActDigest").checked,
       sort_prompt: document.getElementById("ruleSortPrompt").value.trim(),
@@ -6921,6 +7014,16 @@
       desc: "Сколько последних сообщений текущей беседы передаётся модели в каждом запросе.",
       ex: "20 сообщений = 10 последних пар «вопрос–ответ». Старые сообщения можно сжать кнопкой «🗜️ Сжать диалог».",
     },
+    ruleTimeWindow: {
+      title: "Период сбора сообщений скриптом",
+      desc: "Определяет, насколько глубоко вверх пролистает чат наш JS-скрипт по разделителям дат («Сегодня», «Вчера», датам) перед фильтрацией и выжимкой.",
+      ex: "• За сегодня — идеально для вечернего дайджеста.\n• С последней проверки — для слежения за важными контактами без повторов.\nВесь сбор выполняется чистым скриптом (0 токенов ИИ).",
+    },
+    layoutListHeight: {
+      title: "Высота прокручиваемых списков",
+      desc: "Единая высота для всех списков с прокруткой в студии: правила чатов, мессенджеры, лента событий, библиотека стилей и треки.",
+      ex: "Можно выбрать «Без ограничения», потянуть любой список за нижний угол мышкой или нажать кнопку ⤢ в шапке нужного блока.",
+    },
   };
 
   let helpHideTimer = null;
@@ -7028,6 +7131,7 @@
     blockWidth: 560,
     containerWidth: 1320,
     gap: 18,
+    listHeight: "auto",
     uniformHeight: true,
     hiddenBlocks: {},
   };
@@ -7145,6 +7249,8 @@
     layoutPrefs.blockWidth = parseInt(document.getElementById("layoutBlockWidth").value, 10) || 560;
     layoutPrefs.containerWidth = parseInt(document.getElementById("layoutContainerWidth").value, 10) || 1320;
     layoutPrefs.gap = parseInt(document.getElementById("layoutGap").value, 10) || 18;
+    const lhSel = document.getElementById("layoutListHeight");
+    if (lhSel) layoutPrefs.listHeight = lhSel.value || "auto";
     layoutPrefs.uniformHeight = Boolean(document.getElementById("layoutUniformHeight").checked);
     applyLayoutPrefs(true);
   }
@@ -7219,6 +7325,13 @@
     root.style.setProperty("--grid-gap", `${layoutPrefs.gap}px`);
     const cw = layoutPrefs.containerWidth >= 1920 ? "100%" : `${layoutPrefs.containerWidth}px`;
     root.style.setProperty("--container-max", cw);
+    const lhVal = layoutPrefs.listHeight || "auto";
+    root.style.setProperty(
+      "--list-max-h",
+      lhVal === "auto" ? "clamp(360px, 52vh, 660px)" : lhVal
+    );
+    const lhSel = document.getElementById("layoutListHeight");
+    if (lhSel) lhSel.value = lhVal;
 
     document.body.classList.remove("cols-1", "cols-2", "cols-3");
     if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {

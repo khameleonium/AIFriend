@@ -501,11 +501,16 @@ class ChatsService:
         )
 
     async def discover_dialog_participants(
-        self, chat_id: str, dialog_name: str
+        self,
+        chat_id: str,
+        dialog_name: str,
+        *,
+        time_window: str = "today",
+        since_ts: float = 0.0,
     ) -> dict[str, Any]:
         """
-        Open a specific group chat (e.g. 'Школьный чат') inside ``chat_id`` via CDP 9222
-        or silent Playwright MCP and extract visible message authors / participants.
+        Open a specific group chat (e.g. 'Школьный чат' or 'Defold Chat') inside ``chat_id``
+        via CDP 9222 or silent Playwright MCP and extract participants + time-filtered messages.
         """
         entry = self.registry.get(chat_id)
         if not entry:
@@ -515,6 +520,7 @@ class ChatsService:
         participants: list[str] = []
         messages_excerpt = ""
         opened_dialog = clean_dialog
+        collected_count = 0
         src = "none"
         status = "empty"
         msg_text = ""
@@ -523,12 +529,15 @@ class ChatsService:
         tab = find_matching_open_tab(open_tabs, entry.url)
         if tab is not None:
             try:
-                payload = await discover_participants_from_tab(tab.ws_url, clean_dialog)
+                payload = await discover_participants_from_tab(
+                    tab.ws_url, clean_dialog, time_window=time_window, since_ts=since_ts
+                )
                 found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
                 if found_dlg:
                     participants = list(payload.get("participants") or [])
                     messages_excerpt = str(payload.get("messages_excerpt") or "")
                     opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                    collected_count = int(payload.get("collected_count") or 0)
                     if participants or messages_excerpt:
                         src = "browser_cdp"
                         status = "ok"
@@ -543,7 +552,9 @@ class ChatsService:
                     "playwright", "browser_navigate", {"url": entry.url}
                 )
                 await asyncio.sleep(2.5)
-                js_expr = build_discover_participants_js(clean_dialog)
+                js_expr = build_discover_participants_js(
+                    clean_dialog, time_window=time_window, since_ts=since_ts
+                )
                 eval_res = await self.mcp_hub.call_server_tool(
                     "playwright",
                     "browser_evaluate",
@@ -555,6 +566,7 @@ class ChatsService:
                     participants = list(payload.get("participants") or [])
                     messages_excerpt = str(payload.get("messages_excerpt") or "")
                     opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                    collected_count = int(payload.get("collected_count") or 0)
                 if found_dlg and participants:
                     src = "playwright_mcp"
                     status = "ok"
@@ -594,6 +606,8 @@ class ChatsService:
             "dialog_name": opened_dialog or clean_dialog,
             "participants": participants,
             "messages_excerpt": messages_excerpt,
+            "collected_count": collected_count,
+            "time_window": time_window,
             "source": src,
             "status": status,
             "message": msg_text,
