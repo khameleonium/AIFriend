@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from aifriend.assistant.personas import get_persona, infer_gender_from_voice
 from aifriend.config import Settings
 from aifriend.jarvis_bridge import JarvisBridge
 
@@ -41,7 +42,58 @@ class AssistantSession:
         self.settings = settings
         self.max_history = max_history
         self.history: list[dict[str, str]] = []
-        self._system_prompt = self._load_persona()
+        self.persona_id: str = "friendly_friend"
+        self.gender: str = "auto"  # "auto" | "male" | "female"
+        self.verbosity: str = "short"  # "short" | "medium" | "detailed"
+        self.temperature: float = 0.7
+        self.model: str = settings.ollama.default_model
+        self.custom_instructions: str = ""
+        self.user_name: str = ""
+        self._base_persona_text = self._load_persona()
+
+    def build_system_prompt(self, active_voice_id: str = "") -> str:
+        """Assemble live system prompt from role, grammatical gender, verbosity & extras."""
+        persona = get_persona(self.persona_id)
+        parts: list[str] = [persona.system_prompt]
+
+        resolved_gender = (
+            infer_gender_from_voice(active_voice_id) if self.gender == "auto" else self.gender
+        )
+        if resolved_gender == "female":
+            parts.append(
+                "Говори о себе в женском роде (например: «я поняла», «я готова», «я помогла»)."
+            )
+        elif resolved_gender == "male":
+            parts.append(
+                "Говори о себе в мужском роде (например: «я понял», «я готов», «я помог»)."
+            )
+
+        verbosity_rules = {
+            "short": "Отвечай очень кратко и живо: 1–2 предложения, удобно для восприятия на слух.",
+            "medium": "Отвечай сбалансированно: 2–4 понятных предложения по делу.",
+            "detailed": "Отвечай развёрнуто и подробно, если вопрос этого требует.",
+        }
+        parts.append(verbosity_rules.get(self.verbosity, verbosity_rules["short"]))
+        parts.append(
+            "Избегай markdown-разметки (звёздочек, решёток, таблиц и длинных URL), "
+            "потому что твой ответ сразу озвучивается голосом."
+        )
+        if self.user_name.strip():
+            parts.append(f"Пользователя зовут {self.user_name.strip()}.")
+        if self.custom_instructions.strip():
+            parts.append(f"Дополнительные пожелания: {self.custom_instructions.strip()}")
+        return "\n".join(parts)
+
+    def get_config_dict(self) -> dict[str, Any]:
+        return {
+            "persona_id": self.persona_id,
+            "gender": self.gender,
+            "verbosity": self.verbosity,
+            "temperature": self.temperature,
+            "model": self.model,
+            "user_name": self.user_name,
+            "custom_instructions": self.custom_instructions,
+        }
 
     def _load_persona(self) -> str:
         path = self.settings.resolve_path(self.settings.app.persona_path)
@@ -94,7 +146,8 @@ class AssistantSession:
             web_context = await self._fetch_web_context(clean_query)
             used_web = bool(web_context)
 
-        messages: list[dict[str, Any]] = [{"role": "system", "content": self._system_prompt}]
+        sys_prompt = self.build_system_prompt(self.settings.speech_server.tts.default_voice_preset)
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
         messages.extend(self.history[-self.max_history :])
 
         user_content = clean_query
@@ -109,14 +162,17 @@ class AssistantSession:
             user_msg["images"] = [image_base64]
         messages.append(user_msg)
 
-        target_model = model or self.settings.ollama.default_model
+        target_model = model or self.model or self.settings.ollama.default_model
         url = f"{self.settings.ollama.base_url.rstrip('/')}/api/chat"
+        num_predict = (
+            220 if self.verbosity == "short" else (480 if self.verbosity == "medium" else 900)
+        )
         payload = {
             "model": target_model,
             "messages": messages,
             "stream": True,
             "think": False,
-            "options": {"temperature": 0.7, "num_predict": 512},
+            "options": {"temperature": float(self.temperature), "num_predict": num_predict},
         }
 
         collected: list[str] = []

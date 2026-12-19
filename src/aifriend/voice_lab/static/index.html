@@ -848,10 +848,84 @@
 
       <div>
         <div class="card">
-          <h2>🎙️ Пульт живого микрофона (Full-Duplex)</h2>
-          <div class="small" style="margin-bottom:10px;">
-            Непрерывное прослушивание через локальный микрофон (Silero VAD + GigaAM v3 + Ollama + потоковая озвучка по предложениям + перебивание голосом).
+          <h2>🎭 Роль, голос и характер ассистента</h2>
+          <div class="small" style="margin-bottom:8px;">
+            Все изменения применяются мгновенно — даже во время запущенного микрофона!
           </div>
+
+          <label for="hudPersonaSelect">Роль (персона) ассистента</label>
+          <select id="hudPersonaSelect" onchange="onHudPersonaChanged()"></select>
+          <div id="hudPersonaDesc" class="small" style="margin-top:4px;color:#93c5fd;"></div>
+
+          <div class="row">
+            <div>
+              <label for="hudTtsEngine">Движок голоса (TTS)</label>
+              <select id="hudTtsEngine" onchange="populateHudVoices(); saveLiveSettings();"></select>
+            </div>
+            <div>
+              <label for="hudVoiceSelect">Голос ассистента (👨/👩/🧬)</label>
+              <select id="hudVoiceSelect" onchange="saveLiveSettings()"></select>
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="hudGender">Пол (род в речи ассистента)</label>
+              <select id="hudGender" onchange="saveLiveSettings()">
+                <option value="auto">Авто (по выбранному голосу)</option>
+                <option value="male">👨 Мужской (я понял / готов)</option>
+                <option value="female">👩 Женский (я поняла / готова)</option>
+              </select>
+            </div>
+            <div>
+              <label for="hudSpeechSpeed">Скорость речи: <span id="hudSpeedVal">1.0</span>x</label>
+              <input id="hudSpeechSpeed" type="range" min="0.7" max="1.4" step="0.05" value="1.0"
+                     oninput="document.getElementById('hudSpeedVal').textContent=this.value;"
+                     onchange="saveLiveSettings()" />
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:8px;">
+            <button class="secondary" style="flex:0 0 auto;padding:6px 12px;font-size:0.8rem;" onclick="previewHudVoice()">🔊 Проверить голос</button>
+            <input id="hudVoiceStyle" placeholder="Стиль голоса (для Qwen3-TTS, опционально)" onchange="saveLiveSettings()" />
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="hudOllamaModel">🧠 Модель ИИ (Ollama)</label>
+              <select id="hudOllamaModel" onchange="saveLiveSettings()"></select>
+            </div>
+            <div>
+              <label for="hudVerbosity">Длина ответов</label>
+              <select id="hudVerbosity" onchange="saveLiveSettings()">
+                <option value="short">Короткие (1–2 фразы, для голоса)</option>
+                <option value="medium">Средние (2–4 предложения)</option>
+                <option value="detailed">Подробные (развёрнуто)</option>
+              </select>
+            </div>
+            <div>
+              <label for="hudTemp">Креативность: <span id="hudTempVal">0.7</span></label>
+              <input id="hudTemp" type="range" min="0.1" max="1.2" step="0.05" value="0.7"
+                     oninput="document.getElementById('hudTempVal').textContent=this.value;"
+                     onchange="saveLiveSettings()" />
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="hudUserName">Как к тебе обращаться</label>
+              <input id="hudUserName" placeholder="например: Алексей" onchange="saveLiveSettings()" />
+            </div>
+            <div>
+              <label for="hudCustomInstr">Доп. инструкции (свои правила)</label>
+              <input id="hudCustomInstr" placeholder="например: отвечай с примерами из игр" onchange="saveLiveSettings()" />
+            </div>
+          </div>
+          <div id="hudSettingsSavedMsg" class="small" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <h2>🎙️ Пульт живого микрофона (Full-Duplex)</h2>
           <div class="row" style="margin-bottom: 10px;">
             <button id="hudStartVoiceBtn" class="success" onclick="startLiveVoice()">🎙️ Запустить микрофон</button>
             <button id="hudStopVoiceBtn" class="danger" onclick="stopLiveVoice()" disabled>⏹ Остановить</button>
@@ -867,7 +941,7 @@
           <div class="row">
             <div>
               <label for="hudWebMode">🌐 Веб-поиск (DuckDuckGo)</label>
-              <select id="hudWebMode" onchange="scheduleSaveState()">
+              <select id="hudWebMode" onchange="saveLiveSettings(); scheduleSaveState();">
                 <option value="auto">Авто (по смыслу вопроса)</option>
                 <option value="always">Всегда искать в вебе</option>
                 <option value="off">Выкл (только локальная LLM)</option>
@@ -875,7 +949,7 @@
             </div>
             <div>
               <label for="hudSpeakTarget">🔊 Озвучка ответов чата</label>
-              <select id="hudSpeakTarget" onchange="scheduleSaveState()">
+              <select id="hudSpeakTarget" onchange="saveLiveSettings(); scheduleSaveState();">
                 <option value="browser">В браузере (плеер)</option>
                 <option value="server">Потоково на колонках ПК</option>
                 <option value="none">Без озвучки (только текст)</option>
@@ -883,8 +957,19 @@
             </div>
           </div>
 
+          <div class="row">
+            <div style="flex:1.5;">
+              <label for="hudWakeWordsInput">Ключевые слова (через запятую)</label>
+              <input id="hudWakeWordsInput" placeholder="джарвис, друг, ассистент" onchange="saveLiveSettings()" />
+            </div>
+            <div>
+              <label for="hudFollowupSec">Окно диалога (сек)</label>
+              <input id="hudFollowupSec" type="number" min="3" max="60" value="15" onchange="saveLiveSettings()" />
+            </div>
+          </div>
+
           <label class="check-row">
-            <input id="hudWakeWord" type="checkbox" onchange="scheduleSaveState()" />
+            <input id="hudWakeWord" type="checkbox" onchange="saveLiveSettings(); scheduleSaveState();" />
             <span id="hudWakeWordsLabel">Ждать ключевое слово перед ответом (Джарвис / Друг / Ассистент)</span>
           </label>
           <div id="hudVoiceMsg" class="small" style="margin-top:8px;"></div>
@@ -2288,10 +2373,163 @@
   }
 
   let hudMicCtx = null, hudMicStream = null, hudMicProc = null, hudMicBufs = [], hudMicRec = false;
+  let cachedPersonas = [];
+
+  function populateHudVoices(preferredVoice = null) {
+    const engineId = document.getElementById("hudTtsEngine").value;
+    const engineObj = cachedTtsEngines.find(e => e.id === engineId);
+    const voiceSel = document.getElementById("hudVoiceSelect");
+    const prev = preferredVoice || voiceSel.value || activeVoiceFromServer;
+    const parts = [];
+    if (engineObj && engineObj.supports_cloning && cachedUserVoices.length) {
+      parts.push(`<optgroup label="🧬 Мои клонированные голоса">${
+        cachedUserVoices.map(x => `<option value="${x.id}">🧬 ${x.name}</option>`).join("")
+      }</optgroup>`);
+    }
+    const builtins = (engineObj && engineObj.builtin_voices && engineObj.builtin_voices.length)
+      ? engineObj.builtin_voices
+      : [{ id: "default", name: "По умолчанию" }];
+    parts.push(`<optgroup label="🎙️ Готовые голоса (${engineObj ? engineObj.name : engineId})">${
+      builtins.map(b => {
+        const gIcon = b.gender === "female" ? "👩 " : (b.gender === "male" ? "👨 " : "");
+        return `<option value="${b.id}">${gIcon}${b.name}</option>`;
+      }).join("")
+    }</optgroup>`);
+    voiceSel.innerHTML = parts.join("");
+    if ([...voiceSel.options].some(o => o.value === prev)) {
+      voiceSel.value = prev;
+    }
+  }
+
+  function onHudPersonaChanged() {
+    const pid = document.getElementById("hudPersonaSelect").value;
+    const p = cachedPersonas.find(x => x.id === pid);
+    if (p) {
+      document.getElementById("hudPersonaDesc").textContent = p.description;
+      document.getElementById("hudVerbosity").value = p.default_verbosity || "short";
+      document.getElementById("hudTemp").value = String(p.default_temperature ?? 0.7);
+      document.getElementById("hudTempVal").textContent = String(p.default_temperature ?? 0.7);
+    }
+    saveLiveSettings();
+  }
+
+  async function saveLiveSettings() {
+    const wakeRaw = document.getElementById("hudWakeWordsInput").value || "";
+    const wakeList = wakeRaw.split(",").map(w => w.trim()).filter(Boolean);
+    const payload = {
+      tts_engine: document.getElementById("hudTtsEngine").value,
+      voice_id: document.getElementById("hudVoiceSelect").value,
+      speech_speed: parseFloat(document.getElementById("hudSpeechSpeed").value) || 1.0,
+      voice_instructions: document.getElementById("hudVoiceStyle").value || "",
+      persona_id: document.getElementById("hudPersonaSelect").value,
+      gender: document.getElementById("hudGender").value,
+      verbosity: document.getElementById("hudVerbosity").value,
+      temperature: parseFloat(document.getElementById("hudTemp").value) || 0.7,
+      model: document.getElementById("hudOllamaModel").value || null,
+      user_name: document.getElementById("hudUserName").value || "",
+      custom_instructions: document.getElementById("hudCustomInstr").value || "",
+      wake_words: wakeList.length ? wakeList : null,
+      followup_window_sec: parseFloat(document.getElementById("hudFollowupSec").value) || 15.0,
+      web_mode: document.getElementById("hudWebMode").value,
+      require_wake_word: document.getElementById("hudWakeWord").checked,
+      speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
+    };
+    const resp = await fetch("/api/assistant/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      const saved = (await resp.json()).settings || {};
+      const msgEl = document.getElementById("hudSettingsSavedMsg");
+      msgEl.innerHTML = `<span class="ok-msg">✅ Применено: голос «${saved.voice_id}» (${saved.speech_speed}x), роль и настройки активны!</span>`;
+      if (saved.wake_words && saved.wake_words.length) {
+        document.getElementById("hudWakeWordsLabel").textContent =
+          `Ждать ключевое слово перед ответом (${saved.wake_words.join(", ")})`;
+      }
+      setTimeout(() => { if (msgEl) msgEl.textContent = ""; }, 3000);
+    }
+  }
+
+  async function previewHudVoice() {
+    const engineId = document.getElementById("hudTtsEngine").value;
+    const voiceId = document.getElementById("hudVoiceSelect").value;
+    const speed = parseFloat(document.getElementById("hudSpeechSpeed").value) || 1.0;
+    const gender = document.getElementById("hudGender").value;
+    const sampleLine = gender === "female"
+      ? "Привет! Я готова общаться голосом, чем тебе помочь?"
+      : "Привет! Я готов к живому диалогу, о чём поговорим?";
+    const msgEl = document.getElementById("hudSettingsSavedMsg");
+    msgEl.textContent = "⏳ Озвучиваю пример голоса...";
+    const resp = await fetch("/api/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: sampleLine,
+        engine: engineId,
+        voice_id: voiceId,
+        speed,
+        instructions: document.getElementById("hudVoiceStyle").value || "",
+        auto_unload_llm: false,
+      }),
+    });
+    if (!resp.ok) {
+      msgEl.innerHTML = '<span class="err">Не удалось воспроизвести пример голоса.</span>';
+      return;
+    }
+    const blob = await resp.blob();
+    const audioEl = document.getElementById("hudReplyAudio");
+    audioEl.src = URL.createObjectURL(blob);
+    audioEl.style.display = "block";
+    audioEl.play().catch(() => {});
+    msgEl.textContent = "";
+  }
 
   async function refreshAssistantStatus() {
     try {
       const data = await fetch("/api/assistant/status").then(r => r.json());
+      const st = data.settings || {};
+
+      // Personas dropdown
+      cachedPersonas = data.personas || [];
+      const pSel = document.getElementById("hudPersonaSelect");
+      if (cachedPersonas.length) {
+        pSel.innerHTML = cachedPersonas.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+        if (st.persona_id) pSel.value = st.persona_id;
+        const curP = cachedPersonas.find(x => x.id === pSel.value);
+        if (curP) document.getElementById("hudPersonaDesc").textContent = curP.description;
+      }
+
+      // TTS Engine & Voices in Live HUD
+      const hudTtsSel = document.getElementById("hudTtsEngine");
+      hudTtsSel.innerHTML = cachedTtsEngines.map(e =>
+        `<option value="${e.id}">${e.name} ${e.installed ? "✅" : "(нет)"}</option>`
+      ).join("");
+      if (st.tts_engine) hudTtsSel.value = st.tts_engine;
+      populateHudVoices(st.voice_id);
+
+      if (st.gender) document.getElementById("hudGender").value = st.gender;
+      if (st.speech_speed) {
+        document.getElementById("hudSpeechSpeed").value = String(st.speech_speed);
+        document.getElementById("hudSpeedVal").textContent = String(st.speech_speed);
+      }
+      if (st.voice_instructions !== undefined) document.getElementById("hudVoiceStyle").value = st.voice_instructions;
+      if (st.verbosity) document.getElementById("hudVerbosity").value = st.verbosity;
+      if (st.temperature !== undefined) {
+        document.getElementById("hudTemp").value = String(st.temperature);
+        document.getElementById("hudTempVal").textContent = String(st.temperature);
+      }
+      if (st.user_name !== undefined) document.getElementById("hudUserName").value = st.user_name;
+      if (st.custom_instructions !== undefined) document.getElementById("hudCustomInstr").value = st.custom_instructions;
+      if (st.followup_window_sec) document.getElementById("hudFollowupSec").value = String(Math.round(st.followup_window_sec));
+
+      // Ollama models selector
+      const modSel = document.getElementById("hudOllamaModel");
+      const avail = data.available_ollama_models || [];
+      const allMods = [...new Set([st.model || data.model, ...avail].filter(Boolean))];
+      modSel.innerHTML = allMods.map(m => `<option value="${m}">${m}</option>`).join("");
+      if (st.model || data.model) modSel.value = st.model || data.model;
+
       const micSel = document.getElementById("hudMicSelect");
       const spkSel = document.getElementById("hudSpkSelect");
       const inputs = (data.devices && data.devices.inputs) || [];
@@ -2305,17 +2543,21 @@
 
       document.getElementById("hudStartVoiceBtn").disabled = Boolean(data.running);
       document.getElementById("hudStopVoiceBtn").disabled = !Boolean(data.running);
-      if (data.wake_words && data.wake_words.length) {
+      const wakes = st.wake_words || data.wake_words || [];
+      if (wakes.length) {
+        document.getElementById("hudWakeWordsInput").value = wakes.join(", ");
         document.getElementById("hudWakeWordsLabel").textContent =
-          `Ждать ключевое слово перед ответом (${data.wake_words.join(", ")})`;
+          `Ждать ключевое слово перед ответом (${wakes.join(", ")})`;
       }
+      if (st.web_mode) document.getElementById("hudWebMode").value = st.web_mode;
+      if (st.require_wake_word !== undefined) document.getElementById("hudWakeWord").checked = Boolean(st.require_wake_word);
     } catch (e) {}
   }
 
   async function startLiveVoice() {
     const decision = await ensureMemoryOrAsk({
       task_kind: "live_voice",
-      tts_engine: document.getElementById("ttsEngine").value,
+      tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
       speak: document.getElementById("hudSpeakTarget").value !== "none",
     });
     if (!decision) return;
@@ -2359,7 +2601,7 @@
     const speakTarget = document.getElementById("hudSpeakTarget").value;
     const decision = await ensureMemoryOrAsk({
       task_kind: "assistant_chat",
-      tts_engine: document.getElementById("ttsEngine").value,
+      tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
       speak: speakTarget !== "none",
     });
     if (!decision) return;
@@ -2456,13 +2698,16 @@
     const feed = document.getElementById("hudFeed");
     const pill = document.getElementById("hudStatePill");
     const meter = document.getElementById("hudMicMeter");
+    let activeAssistantBubble = null;
+
     const add = (role, txt) => {
-      if (!txt) return;
+      if (!txt) return null;
       const d = document.createElement("div");
       d.className = `hud-msg ${role}`;
       d.textContent = txt;
       feed.appendChild(d);
       feed.scrollTop = feed.scrollHeight;
+      return d;
     };
     ws.onmessage = (m) => {
       const data = JSON.parse(m.data);
@@ -2475,10 +2720,31 @@
       }
       if (data.type === "snapshot") {
         if ((data.history || []).length) feed.innerHTML = "";
+        activeAssistantBubble = null;
         (data.history || []).forEach(h => add(h.role, h.text));
       } else {
-        if (ev.user_text) add("user", ev.user_text);
-        if (ev.assistant_text) add("assistant", ev.assistant_text);
+        if (ev.user_text) {
+          activeAssistantBubble = null;
+          add("user", ev.user_text);
+        }
+        if (ev.assistant_text) {
+          if (ev.assistant_partial) {
+            if (!activeAssistantBubble) {
+              activeAssistantBubble = add("assistant", ev.assistant_text);
+            } else {
+              activeAssistantBubble.textContent = ev.assistant_text;
+              feed.scrollTop = feed.scrollHeight;
+            }
+          } else {
+            if (activeAssistantBubble) {
+              activeAssistantBubble.textContent = ev.assistant_text;
+              feed.scrollTop = feed.scrollHeight;
+              activeAssistantBubble = null;
+            } else {
+              add("assistant", ev.assistant_text);
+            }
+          }
+        }
       }
     };
     ws.onclose = () => setTimeout(connectInlineHUD, 2500);

@@ -33,6 +33,10 @@ def test_list_audio_devices_returns_clean_structure() -> None:
 
 def test_assistant_status_and_clear_endpoints(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    monkeypatch.setattr(
+        "aifriend.speech.server.persist_active_tts_choice",
+        lambda *a, **kw: tmp_path / "local.yaml",
+    )
     settings = Settings()
     settings.app.data_dir = str(tmp_path / "data")
     settings.app.models_dir = str(tmp_path / "models")
@@ -52,3 +56,79 @@ def test_assistant_status_and_clear_endpoints(tmp_path: Path, monkeypatch) -> No
     clr = client.post("/api/assistant/clear")
     assert clr.status_code == 200
     assert clr.json()["cleared"] is True
+
+    # Personas & live settings endpoints
+    p_resp = client.get("/api/assistant/personas")
+    assert p_resp.status_code == 200
+    personas = p_resp.json()["personas"]
+    assert len(personas) == 10
+
+    upd = client.put(
+        "/api/assistant/settings",
+        json={
+            "persona_id": "jarvis_pro",
+            "gender": "female",
+            "voice_id": "xenia",
+            "speech_speed": 1.15,
+            "verbosity": "medium",
+            "user_name": "Алексей",
+        },
+    )
+    assert upd.status_code == 200
+    saved = upd.json()["settings"]
+    assert saved["persona_id"] == "jarvis_pro"
+    assert saved["gender"] == "female"
+    assert saved["voice_id"] == "xenia"
+    assert saved["speech_speed"] == 1.15
+    assert saved["user_name"] == "Алексей"
+
+
+async def test_voice_loop_emits_text_before_synthesizing_speech() -> None:
+    from aifriend.assistant import infer_gender_from_voice
+    from aifriend.audio import VoiceAssistantLoop
+
+    assert infer_gender_from_voice("xenia_warm") == "female"
+    assert infer_gender_from_voice("aidar_deep") == "male"
+
+    settings = Settings()
+    session = AssistantSession(settings)
+    session.gender = "auto"
+    assert "женском роде" in session.build_system_prompt("xenia")
+    assert "мужском роде" in session.build_system_prompt("aidar")
+
+    order: list[str] = []
+
+    class _FakeSession:
+        async def stream_sentences(self, query: str, *, web_mode: str = "auto"):
+            del query, web_mode
+            yield "Первое предложение.", False
+            yield "Второе предложение.", False
+
+    def _on_event(ev) -> None:
+        if ev.assistant_text and ev.assistant_partial:
+            order.append(f"text:{ev.assistant_text}")
+
+    async def _fake_synth(sent: str) -> bytes:
+        order.append(f"tts:{sent}")
+        return b"RIFF"
+
+    loop = VoiceAssistantLoop(
+        settings,
+        on_event=_on_event,
+        load_neural_vad=False,
+        session=_FakeSession(),  # type: ignore[arg-type]
+        synthesize_fn=_fake_synth,
+        speak_replies=True,
+    )
+
+    async def _fake_play(wav: bytes) -> bool:
+        del wav
+        order.append("play")
+        return True
+
+    loop.player.play_wav = _fake_play  # type: ignore[method-assign]
+    reply = await loop.process_user_text("Привет")
+    assert "Первое предложение." in reply
+    # Text MUST appear before TTS and playback for every sentence!
+    assert order.index("text:Первое предложение.") < order.index("tts:Первое предложение.")
+    assert order.index("tts:Первое предложение.") < order.index("play")

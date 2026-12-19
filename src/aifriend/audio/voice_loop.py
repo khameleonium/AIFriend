@@ -29,6 +29,7 @@ class VoiceEvent:
     detail: str = ""
     user_text: str | None = None
     assistant_text: str | None = None
+    assistant_partial: bool = False
     mic_level: float | None = None
 
 
@@ -92,6 +93,7 @@ class VoiceAssistantLoop:
         *,
         user_text: str | None = None,
         assistant_text: str | None = None,
+        assistant_partial: bool = False,
         mic_level: float | None = None,
     ) -> None:
         self.state = state
@@ -102,6 +104,7 @@ class VoiceAssistantLoop:
                     detail=detail,
                     user_text=user_text,
                     assistant_text=assistant_text,
+                    assistant_partial=assistant_partial,
                     mic_level=mic_level,
                 )
             )
@@ -164,8 +167,15 @@ class VoiceAssistantLoop:
                     break
                 used_web = web_flag
                 spoken_parts.append(sentence)
+                current_text = " ".join(spoken_parts).strip()
                 detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
-                self._emit("SPEAKING", detail)
+                # Show text in HUD FIRST, before synthesizing and speaking the sentence!
+                self._emit(
+                    "SPEAKING",
+                    detail,
+                    assistant_text=current_text,
+                    assistant_partial=True,
+                )
                 if self.speak_replies:
                     wav_bytes = await self.synthesize_sentence(sentence)
                     if self._cancel_turn.is_set():
@@ -175,7 +185,7 @@ class VoiceAssistantLoop:
                         break
             reply = " ".join(spoken_parts).strip()
             if reply:
-                self._emit("SPEAKING", "Готово", assistant_text=reply)
+                self._emit("SPEAKING", "Готово", assistant_text=reply, assistant_partial=False)
         else:
             if bridge is None:
                 raise RuntimeError("Either session or bridge must be provided.")

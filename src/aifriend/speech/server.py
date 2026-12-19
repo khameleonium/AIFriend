@@ -25,7 +25,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from aifriend import __version__
-from aifriend.assistant import AssistantSession
+from aifriend.assistant import AssistantSession, list_personas
 from aifriend.config import Settings, load_settings
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
@@ -167,6 +167,25 @@ class AssistantVoiceStartPayload(BaseModel):
     output_device: int | None = None
 
 
+class AssistantSettingsPayload(BaseModel):
+    tts_engine: str | None = None
+    voice_id: str | None = None
+    speech_speed: float | None = Field(default=None, ge=0.7, le=1.4)
+    voice_instructions: str | None = None
+    persona_id: str | None = None
+    gender: Literal["auto", "male", "female"] | None = None
+    verbosity: Literal["short", "medium", "detailed"] | None = None
+    temperature: float | None = Field(default=None, ge=0.1, le=1.5)
+    model: str | None = None
+    user_name: str | None = None
+    custom_instructions: str | None = None
+    wake_words: list[str] | None = None
+    followup_window_sec: float | None = Field(default=None, ge=3.0, le=60.0)
+    web_mode: Literal["auto", "always", "off"] | None = None
+    require_wake_word: bool | None = None
+    speak_replies: bool | None = None
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     from aifriend.audio.duplex import list_audio_devices
@@ -198,11 +217,44 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         "require_wake_word": False,
         "web_mode": "auto",
         "speak_replies": True,
+        "speech_speed": 1.0,
+        "voice_instructions": "",
         "input_device": None,
         "output_device": None,
     }
     activity = ActivityTracker()
     studio_store = StudioStateStore(data_dir)
+    # Restore persisted Live Assistant settings if saved earlier
+    _saved_live = studio_store.get_state().get("live_assistant")
+    if isinstance(_saved_live, dict):
+        if _saved_live.get("persona_id"):
+            assistant_session.persona_id = str(_saved_live["persona_id"])
+        if _saved_live.get("gender") in {"auto", "male", "female"}:
+            assistant_session.gender = str(_saved_live["gender"])
+        if _saved_live.get("verbosity") in {"short", "medium", "detailed"}:
+            assistant_session.verbosity = str(_saved_live["verbosity"])
+        if isinstance(_saved_live.get("temperature"), (int, float)):
+            assistant_session.temperature = float(_saved_live["temperature"])
+        if _saved_live.get("model"):
+            assistant_session.model = str(_saved_live["model"])
+        if _saved_live.get("user_name") is not None:
+            assistant_session.user_name = str(_saved_live["user_name"])
+        if _saved_live.get("custom_instructions") is not None:
+            assistant_session.custom_instructions = str(_saved_live["custom_instructions"])
+        if isinstance(_saved_live.get("speech_speed"), (int, float)):
+            voice_runtime["speech_speed"] = float(_saved_live["speech_speed"])
+        if _saved_live.get("voice_instructions") is not None:
+            voice_runtime["voice_instructions"] = str(_saved_live["voice_instructions"])
+        if _saved_live.get("tts_engine") in tts_mgr.engines:
+            cfg.speech_server.tts.engine = str(_saved_live["tts_engine"])  # type: ignore[assignment]
+        if _saved_live.get("voice_id"):
+            cfg.speech_server.tts.default_voice_preset = str(_saved_live["voice_id"])
+        if isinstance(_saved_live.get("wake_words"), list) and _saved_live["wake_words"]:
+            cfg.audio.wake_words = [
+                str(w).strip() for w in _saved_live["wake_words"] if str(w).strip()
+            ]
+        if isinstance(_saved_live.get("followup_window_sec"), (int, float)):
+            cfg.audio.followup_window_sec = float(_saved_live["followup_window_sec"])
     bg_tasks: set[asyncio.Task[Any]] = set()
 
     app = FastAPI(title="AIFriend v2 Audio Studio & Speech Server", version=__version__)
@@ -672,8 +724,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             engine=cfg.speech_server.tts.engine,
             voice=voice_id,
             language=cfg.app.language,
+            speed=float(voice_runtime.get("speech_speed") or 1.0),
             reference_audio=ref_audio,
             reference_text=preset.transcript if preset else None,
+            instructions=str(voice_runtime.get("voice_instructions") or "") or None,
         )
         res = await asyncio.to_thread(eng.synthesize, req)
         return res.wav_bytes
@@ -682,10 +736,83 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         t = voice_runtime.get("task")
         return t is not None and not t.done()
 
+    def _current_live_settings() -> dict[str, Any]:
+        return {
+            "tts_engine": cfg.speech_server.tts.engine,
+            "voice_id": cfg.speech_server.tts.default_voice_preset,
+            "speech_speed": float(voice_runtime.get("speech_speed") or 1.0),
+            "voice_instructions": str(voice_runtime.get("voice_instructions") or ""),
+            "wake_words": list(cfg.audio.wake_words),
+            "followup_window_sec": float(cfg.audio.followup_window_sec),
+            "web_mode": voice_runtime["web_mode"],
+            "require_wake_word": bool(voice_runtime["require_wake_word"]),
+            "speak_replies": bool(voice_runtime["speak_replies"]),
+            **assistant_session.get_config_dict(),
+        }
+
+    @app.get("/api/assistant/personas")
+    async def assistant_personas() -> dict[str, Any]:
+        return {"personas": list_personas(), "settings": _current_live_settings()}
+
+    @app.put("/api/assistant/settings")
+    async def update_assistant_settings(payload: AssistantSettingsPayload) -> dict[str, Any]:
+        if payload.tts_engine is not None and payload.tts_engine in tts_mgr.engines:
+            cfg.speech_server.tts.engine = payload.tts_engine  # type: ignore[assignment]
+        if payload.voice_id is not None and payload.voice_id.strip():
+            cfg.speech_server.tts.default_voice_preset = payload.voice_id.strip()
+        if payload.tts_engine is not None or payload.voice_id is not None:
+            persist_active_tts_choice(
+                cfg,
+                engine=cfg.speech_server.tts.engine,
+                voice_preset=cfg.speech_server.tts.default_voice_preset,
+            )
+        if payload.speech_speed is not None:
+            voice_runtime["speech_speed"] = float(payload.speech_speed)
+        if payload.voice_instructions is not None:
+            voice_runtime["voice_instructions"] = payload.voice_instructions.strip()
+        if payload.persona_id is not None:
+            assistant_session.persona_id = payload.persona_id
+        if payload.gender is not None:
+            assistant_session.gender = payload.gender
+        if payload.verbosity is not None:
+            assistant_session.verbosity = payload.verbosity
+        if payload.temperature is not None:
+            assistant_session.temperature = float(payload.temperature)
+        if payload.model is not None and payload.model.strip():
+            assistant_session.model = payload.model.strip()
+        if payload.user_name is not None:
+            assistant_session.user_name = payload.user_name.strip()
+        if payload.custom_instructions is not None:
+            assistant_session.custom_instructions = payload.custom_instructions.strip()
+        if payload.wake_words is not None:
+            cleaned = [w.strip() for w in payload.wake_words if w.strip()]
+            if cleaned:
+                cfg.audio.wake_words = cleaned
+        if payload.followup_window_sec is not None:
+            cfg.audio.followup_window_sec = float(payload.followup_window_sec)
+        if payload.web_mode is not None:
+            voice_runtime["web_mode"] = payload.web_mode
+        if payload.require_wake_word is not None:
+            voice_runtime["require_wake_word"] = payload.require_wake_word
+        if payload.speak_replies is not None:
+            voice_runtime["speak_replies"] = payload.speak_replies
+
+        # Hot-apply to running voice loop immediately (no mic restart needed!)
+        loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        if loop_obj is not None:
+            loop_obj.web_mode = voice_runtime["web_mode"]
+            loop_obj.speak_replies = bool(voice_runtime["speak_replies"])
+            loop_obj.matcher.wake_words = [w.lower() for w in cfg.audio.wake_words]
+
+        saved = _current_live_settings()
+        studio_store.save_state({"live_assistant": saved})
+        return {"settings": saved}
+
     @app.get("/api/assistant/status")
     async def assistant_status() -> dict[str, Any]:
         running = _is_voice_running()
         loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        _, ollama_models = await setup_mgr._check_ollama()
         return {
             "running": running,
             "state": loop_obj.state if (running and loop_obj) else "IDLE",
@@ -696,7 +823,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "output_device": voice_runtime["output_device"],
             "wake_words": cfg.audio.wake_words,
             "stop_words": cfg.audio.stop_words,
-            "model": cfg.ollama.default_model,
+            "model": assistant_session.model,
+            "available_ollama_models": ollama_models,
+            "personas": list_personas(),
+            "settings": _current_live_settings(),
             "history": assistant_session.history,
             "devices": list_audio_devices(),
         }
@@ -806,6 +936,20 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 web_mode=payload.web_mode,
                 model=payload.model,
             )
+            # Publish assistant text to HUD FIRST so user reads it BEFORE voice plays!
+            will_speak = payload.speak and payload.speak_target != "none"
+            await hud_hub.publish(
+                VoiceEvent(
+                    state="SPEAKING" if will_speak else "IDLE",
+                    detail=(
+                        "Озвучиваю ответ..."
+                        if will_speak
+                        else ("Ответил (с веб-поиском)" if turn.used_web_search else "Ответил")
+                    ),
+                    assistant_text=turn.assistant_text,
+                    assistant_partial=False,
+                )
+            )
             audio_b64: str | None = None
             if payload.speak and payload.speak_target == "browser" and turn.assistant_text:
                 if payload.sequential_mode:
@@ -825,7 +969,6 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 VoiceEvent(
                     state="IDLE",
                     detail="Ответил (с веб-поиском)" if turn.used_web_search else "Ответил",
-                    assistant_text=turn.assistant_text,
                 )
             )
             activity.succeed(act_id, detail="Ответ готов")

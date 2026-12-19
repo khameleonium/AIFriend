@@ -23,7 +23,7 @@ class HUDHub:
             "assistant_text": None,
             "mic_level": 0.0,
         }
-        self.history: list[dict[str, str]] = []
+        self.history: list[dict[str, Any]] = []
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
@@ -39,7 +39,18 @@ class HUDHub:
         if event.user_text:
             self.history.append({"role": "user", "text": event.user_text})
         if event.assistant_text:
-            self.history.append({"role": "assistant", "text": event.assistant_text})
+            is_partial = bool(getattr(event, "assistant_partial", False))
+            if (
+                self.history
+                and self.history[-1].get("role") == "assistant"
+                and self.history[-1].get("partial")
+            ):
+                self.history[-1]["text"] = event.assistant_text
+                self.history[-1]["partial"] = is_partial
+            else:
+                self.history.append(
+                    {"role": "assistant", "text": event.assistant_text, "partial": is_partial}
+                )
         self.history = self.history[-30:]
 
         dead: list[WebSocket] = []
