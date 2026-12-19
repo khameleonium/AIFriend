@@ -25,7 +25,12 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from aifriend import __version__
-from aifriend.assistant import AssistantSession, list_personas
+from aifriend.assistant import (
+    AssistantSession,
+    AssistantTemplateStore,
+    StudioOrchestrator,
+    list_personas,
+)
 from aifriend.config import Settings, load_settings
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
@@ -231,6 +236,14 @@ class OpenFolderPayload(BaseModel):
     folder_id: str = Field(..., min_length=1)
 
 
+class AssistantTemplatesPayload(BaseModel):
+    templates: dict[str, str] = Field(default_factory=dict)
+
+
+class AssistantTemplateResetPayload(BaseModel):
+    template_id: str | None = None
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     from aifriend.audio.duplex import list_audio_devices
@@ -289,6 +302,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     }
     activity = ActivityTracker()
     studio_store = StudioStateStore(data_dir)
+    _saved_templates = studio_store.get_state().get("assistant_templates")
+    template_store = AssistantTemplateStore(
+        _saved_templates if isinstance(_saved_templates, dict) else None
+    )
     _saved_music_model = studio_store.get_state().get("music_active_model")
     if isinstance(_saved_music_model, str) and _saved_music_model.strip():
         music_client.config_path = _saved_music_model.strip()
@@ -1799,5 +1816,81 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 else "Остаточных временных файлов не найдено — всё чисто!"
             ),
         }
+
+    # ------------------------------------------------------------------
+    # Assistant Templates / Mini-Prompts & Full Studio Orchestrator Wire
+    # ------------------------------------------------------------------
+    def _apply_live_settings_dict(patch: dict[str, Any]) -> dict[str, Any]:
+        if patch.get("tts_engine") in tts_mgr.engines:
+            cfg.speech_server.tts.engine = str(patch["tts_engine"])  # type: ignore[assignment]
+        if patch.get("voice_id") and str(patch["voice_id"]).strip():
+            cfg.speech_server.tts.default_voice_preset = str(patch["voice_id"]).strip()
+        if patch.get("tts_engine") or patch.get("voice_id"):
+            persist_active_tts_choice(
+                cfg,
+                engine=cfg.speech_server.tts.engine,
+                voice_preset=cfg.speech_server.tts.default_voice_preset,
+            )
+        if isinstance(patch.get("speech_speed"), (int, float)):
+            voice_runtime["speech_speed"] = float(patch["speech_speed"])
+        if patch.get("persona_id"):
+            assistant_session.persona_id = str(patch["persona_id"])
+        if patch.get("verbosity") in {"short", "medium", "detailed"}:
+            assistant_session.verbosity = str(patch["verbosity"])
+        if patch.get("thinking_cue") in {"none", "chime", "filler"}:
+            voice_runtime["thinking_cue"] = str(patch["thinking_cue"])
+
+        loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        if loop_obj is not None:
+            loop_obj.thinking_cue = voice_runtime["thinking_cue"]
+        saved = _current_live_settings()
+        studio_store.save_state({"live_assistant": saved})
+        return saved
+
+    async def _open_folder_by_id(folder_id: str) -> str:
+        lookup = {item["id"]: item for item in _storage_registry()}
+        item = lookup.get(folder_id.strip())
+        if not item:
+            raise ValueError(f"Неизвестный каталог: {folder_id}")
+        return await asyncio.to_thread(pc_executor.platform.open_folder, item["path"])
+
+    studio_orchestrator = StudioOrchestrator(
+        cfg,
+        templates=template_store,
+        activity=activity,
+        music_client=music_client,
+        music_gallery=music_gallery,
+        tts_mgr=tts_mgr,
+        stt_mgr=stt_mgr,
+        vram_mgr=vram_mgr,
+        memory_guardian=memory_guardian,
+        watch_music_fn=_watch_music_task,
+        open_folder_fn=_open_folder_by_id,
+        clean_temp_fn=storage_clean_temp,
+        apply_settings_fn=_apply_live_settings_dict,
+        get_live_settings_fn=_current_live_settings,
+    )
+    assistant_session.studio = studio_orchestrator
+    app.state.template_store = template_store
+    app.state.studio_orchestrator = studio_orchestrator
+
+    @app.get("/api/assistant/templates")
+    async def assistant_list_templates() -> dict[str, Any]:
+        return {"templates": template_store.list_all()}
+
+    @app.put("/api/assistant/templates")
+    async def assistant_update_templates(payload: AssistantTemplatesPayload) -> dict[str, Any]:
+        updated = template_store.update(payload.templates)
+        studio_store.save_state({"assistant_templates": template_store.export_overrides()})
+        return {"templates": updated}
+
+    @app.post("/api/assistant/templates/reset")
+    async def assistant_reset_templates(
+        payload: AssistantTemplateResetPayload | None = None,
+    ) -> dict[str, Any]:
+        tid = payload.template_id if payload else None
+        updated = template_store.reset(tid)
+        studio_store.save_state({"assistant_templates": template_store.export_overrides()})
+        return {"templates": updated}
 
     return app

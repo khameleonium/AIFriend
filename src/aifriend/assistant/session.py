@@ -7,11 +7,12 @@ import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from aifriend.assistant.personas import get_persona, infer_gender_from_voice
+from aifriend.assistant.studio_tools import detect_explicit_studio_command
 from aifriend.config import Settings
 from aifriend.jarvis_bridge import JarvisBridge
 from aifriend.pc_control import (
@@ -20,6 +21,9 @@ from aifriend.pc_control import (
     match_voice_confirmation,
 )
 from aifriend.vision import capture_screen, is_vision_request, resolve_vision_model
+
+if TYPE_CHECKING:
+    from aifriend.assistant.studio_tools import StudioOrchestrator
 
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 _WEB_HINT_RE = re.compile(
@@ -50,10 +54,12 @@ class AssistantSession:
         *,
         max_history: int = 20,
         pc_executor: PCActionExecutor | None = None,
+        studio: StudioOrchestrator | None = None,
     ) -> None:
         self.settings = settings
         self.max_history = max_history
         self.pc_executor = pc_executor
+        self.studio = studio
         self.pc_control_enabled: bool = settings.mcp.desktop_automation.enabled
         self.history: list[dict[str, str]] = []
         self.persona_id: str = "friendly_friend"
@@ -106,6 +112,8 @@ class AssistantSession:
                 "проверить ПК/окна/буфер или выполнить команду — ОБЯЗАТЕЛЬНО вызови нужный "
                 "инструмент (tool call) и НИКОГДА не отвечай «я запустила» без вызова инструмента."
             )
+        if self.studio is not None:
+            parts.append(self.studio.get_system_prompt_addition())
         if self.custom_instructions.strip():
             parts.append(f"Дополнительные пожелания: {self.custom_instructions.strip()}")
         return "\n".join(parts)
@@ -248,6 +256,17 @@ class AssistantSession:
                     yield reply, False
                     return
 
+        # 0.4. Fast deterministic Studio command router (Music, Cancel, VRAM, Folders, Status)
+        if self.studio is not None and not image_base64:
+            studio_cmd = detect_explicit_studio_command(clean_query)
+            if studio_cmd is not None:
+                s_tool, s_args = studio_cmd
+                reply = await self.studio.execute_tool(s_tool, s_args)
+                self.history.append({"role": "user", "content": clean_query})
+                self.history.append({"role": "assistant", "content": reply})
+                yield reply, False
+                return
+
         # 0.5. Fast deterministic PC command router for direct commands
         if self.pc_executor is not None and self.pc_control_enabled and not image_base64:
             explicit = detect_explicit_pc_command(clean_query)
@@ -327,8 +346,14 @@ class AssistantSession:
             "think": False,
             "options": {"temperature": float(self.temperature), "num_predict": num_predict},
         }
-        if self.pc_executor is not None and self.pc_control_enabled and not effective_image_b64:
-            payload["tools"] = self.pc_executor.get_ollama_tools()
+        tools_list: list[dict[str, Any]] = []
+        if not effective_image_b64:
+            if self.pc_executor is not None and self.pc_control_enabled:
+                tools_list.extend(self.pc_executor.get_ollama_tools())
+            if self.studio is not None:
+                tools_list.extend(self.studio.get_ollama_tools())
+        if tools_list:
+            payload["tools"] = tools_list
 
         collected: list[str] = []
         called_tools: list[dict[str, Any]] = []
@@ -339,9 +364,9 @@ class AssistantSession:
             if tcs:
                 called_tools.extend(tcs)
 
-        # 2. Execute requested PC tools (with safety & confirmation gating)
-        if called_tools and self.pc_executor is not None:
-            pending_prompts: list[str] = []
+        # 2. Execute requested Studio & PC tools (with safety & confirmation gating)
+        if called_tools and (self.pc_executor is not None or self.studio is not None):
+            direct_replies: list[str] = []
             tool_messages: list[dict[str, Any]] = [
                 {"role": "assistant", "content": "".join(collected), "tool_calls": called_tools}
             ]
@@ -354,19 +379,35 @@ class AssistantSession:
                         raw_args = json.loads(raw_args)
                     except json.JSONDecodeError:
                         raw_args = {}
-                outcome = await self.pc_executor.execute_tool(
-                    t_name, raw_args if isinstance(raw_args, dict) else {}, source="assistant"
-                )
-                if outcome.status == "pending":
-                    pending_prompts.append(outcome.text)
-                tool_messages.append({"role": "tool", "name": t_name, "content": outcome.text})
+                args_dict = raw_args if isinstance(raw_args, dict) else {}
 
-            if pending_prompts:
-                confirm_text = " ".join(pending_prompts)
+                if self.studio is not None and self.studio.can_handle(t_name):
+                    res_text = await self.studio.execute_tool(t_name, args_dict)
+                    # Direct Studio responses already use the user's customizable templates
+                    if t_name in {
+                        "studio_create_music",
+                        "studio_cancel_task",
+                        "studio_free_vram",
+                        "studio_change_settings",
+                        "studio_open_folder",
+                        "studio_clean_temp",
+                    }:
+                        direct_replies.append(res_text)
+                    tool_messages.append({"role": "tool", "name": t_name, "content": res_text})
+                elif self.pc_executor is not None:
+                    outcome = await self.pc_executor.execute_tool(
+                        t_name, args_dict, source="assistant"
+                    )
+                    if outcome.status == "pending":
+                        direct_replies.append(outcome.text)
+                    tool_messages.append({"role": "tool", "name": t_name, "content": outcome.text})
+
+            if direct_replies:
+                reply_chunk = " ".join(direct_replies)
                 if collected:
-                    confirm_text = " " + confirm_text
-                collected.append(confirm_text)
-                yield confirm_text, used_web
+                    reply_chunk = " " + reply_chunk
+                collected.append(reply_chunk)
+                yield reply_chunk, used_web
             else:
                 followup_payload = {
                     "model": target_model,

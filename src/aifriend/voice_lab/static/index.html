@@ -1107,7 +1107,8 @@
           <div class="card-tools">
             <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
             <button class="secondary" onclick="openDrawer('drawerMicSettings')" title="Открыть настройки микрофона, устройств и речи">⚙️ Микрофон</button>
-            <button class="secondary" onclick="openDrawer('drawerPersonaSettings')" title="Открыть выбор роли, голоса и модели ИИ">🎭 Роль и голос</button>
+            <button class="secondary" onclick="openDrawer('drawerPersonaSettings')" title="Открыть выбор роли, голоса и модели ИИ">🎭 Роль</button>
+            <button class="secondary" onclick="openDrawer('drawerTemplates')" title="Настроить заготовки ответов и мини-промпты ассистента">🧩 Шаблоны</button>
           </div>
         </div>
         <div class="card-body">
@@ -1174,7 +1175,9 @@
             <button class="chip" onclick="lookAtScreen('Опиши кратко, что сейчас на моём экране.')">👁️ Что на экране?</button>
             <button class="chip" onclick="quickPcTool('pc_system_info', {})">📊 Состояние ПК</button>
             <button class="chip" onclick="quickPcTool('pc_list_windows', {})">🪟 Открытые окна</button>
-            <button class="chip" onclick="quickPcTool('pc_clipboard_read', {})">📋 Буфер обмена</button>
+            <button class="chip" onclick="sendHudChat('Что ты сейчас делаешь?')">⏳ Статус задач</button>
+            <button class="chip" onclick="sendHudChat('Создай музыку в стиле синтвейв на 40 секунд')">🎵 Тест: музыка</button>
+            <button class="chip" onclick="sendHudChat('Освободи видеопамять')">🧹 Освободить VRAM</button>
             <button class="chip" onclick="quickPcTool('pc_launch_app', {app_name:'калькулятор'})">🧮 Тест (Калькулятор)</button>
           </div>
 
@@ -1619,6 +1622,27 @@
           <button class="ghost" onclick="resetLayoutDefaults()">Сбросить вид</button>
         </div>
       </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 6: ASSISTANT TEMPLATES & MINI-PROMPTS ==================== -->
+<div id="drawerTemplates" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" style="max-width:540px;" role="dialog" aria-label="Заготовки ответов и мини-промпты ассистента">
+    <div class="drawer-head">
+      <h2>🧩 Реакции и мини-промпты</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <div class="small" style="margin-bottom:10px;">
+        Здесь можно в любой момент отредактировать, как ассистент реагирует на запуск музыки, занятость системы, нехватку VRAM, отмену задач, и как он понимает контекст студии.
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <button class="success" onclick="saveAssistantTemplates()">💾 Сохранить все</button>
+        <button class="secondary" style="flex:0 0 auto;" onclick="resetAssistantTemplates(null)">↺ Сбросить всё</button>
+      </div>
+      <div id="templatesStatusMsg" class="small" style="margin-bottom:8px;"></div>
+      <div id="templatesEditorList" class="small">Загрузка шаблонов...</div>
     </div>
   </aside>
 </div>
@@ -4292,6 +4316,78 @@
     const el = document.getElementById(drawerId);
     if (el) el.classList.add("open");
     if (drawerId === "drawerLayout") renderLayoutBlockToggles();
+    if (drawerId === "drawerTemplates") loadAssistantTemplates();
+  }
+
+  let cachedAssistantTemplates = [];
+
+  async function loadAssistantTemplates() {
+    const host = document.getElementById("templatesEditorList");
+    if (!host) return;
+    try {
+      const data = await fetch("/api/assistant/templates").then(r => r.json());
+      cachedAssistantTemplates = data.templates || [];
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      host.innerHTML = cachedAssistantTemplates.map(t => {
+        const ph = (t.placeholders || []).length
+          ? `<div class="small" style="margin-top:4px;">Переменные: ${
+              t.placeholders.map(p => `<code>{${esc(p)}}</code>`).join(" ")
+            }</div>`
+          : "";
+        return `
+          <div class="drawer-section">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:0.86rem;">${esc(t.title)}</strong>
+              <span style="display:flex;align-items:center;gap:6px;">
+                ${t.customized ? '<span class="badge ok">изменён</span>' : '<span class="badge">по умолч.</span>'}
+                <button type="button" class="ghost" style="padding:3px 7px;font-size:0.74rem;" onclick="resetAssistantTemplates('${esc(t.id)}')" title="Вернуть заводской текст">↺</button>
+              </span>
+            </div>
+            <div class="small" style="margin-bottom:6px;">${esc(t.description)}</div>
+            <textarea id="tplEdit-${esc(t.id)}" style="min-height:${t.category === 'prompt' ? '120px' : '74px'};font-size:0.82rem;">${esc(t.text)}</textarea>
+            ${ph}
+          </div>`;
+      }).join("");
+    } catch (e) {
+      host.innerHTML = `<div class="err">Не удалось загрузить шаблоны: ${e}</div>`;
+    }
+  }
+
+  async function saveAssistantTemplates() {
+    const msg = document.getElementById("templatesStatusMsg");
+    const payload = {};
+    for (const t of cachedAssistantTemplates) {
+      const el = document.getElementById(`tplEdit-${t.id}`);
+      if (el) payload[t.id] = el.value;
+    }
+    const resp = await fetch("/api/assistant/templates", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ templates: payload }),
+    });
+    if (resp.ok) {
+      msg.innerHTML = '<div class="ok-msg">✅ Шаблоны и мини-промпты сохранены и уже активны!</div>';
+      await loadAssistantTemplates();
+      setTimeout(() => { if (msg) msg.textContent = ""; }, 3500);
+    } else {
+      msg.innerHTML = '<div class="err">Не удалось сохранить шаблоны.</div>';
+    }
+  }
+
+  async function resetAssistantTemplates(templateId) {
+    const msg = document.getElementById("templatesStatusMsg");
+    const resp = await fetch("/api/assistant/templates/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ template_id: templateId }),
+    });
+    if (resp.ok) {
+      msg.innerHTML = templateId
+        ? '<div class="ok-msg">↺ Шаблон сброшен к заводскому.</div>'
+        : '<div class="ok-msg">↺ Все шаблоны сброшены к заводским.</div>';
+      await loadAssistantTemplates();
+    }
   }
 
   function closeAllDrawers() {

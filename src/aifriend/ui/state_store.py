@@ -121,6 +121,9 @@ class ActivityTracker:
             if i in self._items and self._items[i].status == "running"
         ]
 
+    def list_active(self) -> list[dict[str, Any]]:
+        return self.active_items()
+
     def _trim(self) -> None:
         while len(self._order) > self._max_items:
             old_id = self._order.pop()
