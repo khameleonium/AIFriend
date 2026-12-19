@@ -103,7 +103,7 @@ async def read_open_tab_text(ws_url: str, *, max_chars: int = 8000) -> str:
 
 
 _DISCOVER_DIALOGS_JS = (
-    "(() => {"
+    "(async () => {"
     "  const found = new Set();"
     "  const bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 3500);"
     "  const loginRe = /(войти по qr|отсканируйте qr|log in by qr|scan qr|вход по номеру|"
@@ -120,21 +120,70 @@ _DISCOVER_DIALOGS_JS = (
     "чаты|chats|все чаты|контакты|contacts|звонки|calls|папки|folders|профиль|profile|"
     "избранное|новые|непрочитанные|unread|all|войти|вход|далее|next|назад|back|закрыть|close)$/i;"
     "  const noiseRe = /^(\\d{1,2}[:.]\\d{2}|\\d+|вчера|сегодня|yesterday|today|online|в сети)$/i;"
-    "  for (const s of sels) {"
-    "    document.querySelectorAll(s).forEach(el => {"
-    "      if (!el || !el.offsetParent) return;"
-    "      const rect = el.getBoundingClientRect();"
-    "      if (rect.width < 40 || rect.height < 14) return;"
-    "      const raw = (el.innerText || el.getAttribute('aria-label') || '').trim();"
-    "      if (!raw) return;"
-    "      const firstLine = raw.split(/\\r?\\n/).map(x => x.trim())"
-    "        .find(x => x.length >= 2 && x.length <= 64 && !noiseRe.test(x));"
-    "      if (!firstLine || skip.test(firstLine) || noiseRe.test(firstLine)) return;"
-    "      if (/^https?:\\/\\//i.test(firstLine)) return;"
-    "      found.add(firstLine);"
+    "  const collectVisible = () => {"
+    "    for (const s of sels) {"
+    "      document.querySelectorAll(s).forEach(el => {"
+    "        if (!el || !el.offsetParent) return;"
+    "        const rect = el.getBoundingClientRect();"
+    "        if (rect.width < 40 || rect.height < 14) return;"
+    "        const raw = (el.innerText || el.getAttribute('aria-label') || '').trim();"
+    "        if (!raw) return;"
+    "        const firstLine = raw.split(/\\r?\\n/).map(x => x.trim())"
+    "          .find(x => x.length >= 2 && x.length <= 64 && !noiseRe.test(x));"
+    "        if (!firstLine || skip.test(firstLine) || noiseRe.test(firstLine)) return;"
+    "        if (/^https?:\\/\\//i.test(firstLine)) return;"
+    "        found.add(firstLine);"
+    "      });"
+    "    }"
+    "  };"
+    "  const findChatScroller = () => {"
+    "    const preferred = ["
+    "      '.chat-list', '#folders-container .scrollable', '.chatlist-top',"
+    "      '[data-testid=\"chat-list\"]', '#pane-side', '[role=\"list\"]',"
+    "      'aside [class*=\"scroll\"]', '[class*=\"chat-list\"]', '[class*=\"dialogs\"]'"
+    "    ];"
+    "    for (const ps of preferred) {"
+    "      const el = document.querySelector(ps);"
+    "      if (el && el.scrollHeight > el.clientHeight + 80) return el;"
+    "    }"
+    "    let best = null; let bestScore = 0;"
+    "    document.querySelectorAll('div, aside, nav, ul, section').forEach(el => {"
+    "      if (!el.offsetParent) return;"
+    "      const overflowY = getComputedStyle(el).overflowY;"
+    "      if (overflowY !== 'auto' && overflowY !== 'scroll' && overflowY !== 'overlay') return;"
+    "      const extra = el.scrollHeight - el.clientHeight;"
+    "      if (extra < 100 || el.clientHeight < 180) return;"
+    "      const r = el.getBoundingClientRect();"
+    "      if (r.left > window.innerWidth * 0.55) return;"
+    "      const score = extra + (r.left < 120 ? 2000 : 0);"
+    "      if (score > bestScore) { bestScore = score; best = el; }"
     "    });"
+    "    return best;"
+    "  };"
+    "  collectVisible();"
+    "  const scroller = findChatScroller();"
+    "  if (scroller && found.size > 0) {"
+    "    const origTop = scroller.scrollTop;"
+    "    scroller.scrollTop = 0;"
+    "    await new Promise(r => setTimeout(r, 180));"
+    "    collectVisible();"
+    "    let stagnant = 0;"
+    "    const step = Math.max(280, Math.floor(scroller.clientHeight * 0.78));"
+    "    for (let i = 0; i < 45 && found.size < 600; i++) {"
+    "      const beforeSize = found.size;"
+    "      const prevTop = scroller.scrollTop;"
+    "      scroller.scrollTop = Math.min(scroller.scrollHeight, prevTop + step);"
+    "      await new Promise(r => setTimeout(r, 200));"
+    "      collectVisible();"
+    "      const atBottom = scroller.scrollTop + scroller.clientHeight >= "
+    "scroller.scrollHeight - 20;"
+    "      if (found.size === beforeSize) { stagnant++; } else { stagnant = 0; }"
+    "      if ((atBottom && stagnant >= 1) || stagnant >= 4 || "
+    "scroller.scrollTop === prevTop) break;"
+    "    }"
+    "    scroller.scrollTop = origTop;"
     "  }"
-    "  const dialogs = [...found].slice(0, 150);"
+    "  const dialogs = [...found].slice(0, 600);"
     "  const needsLogin = dialogs.length <= 3 && loginRe.test(bodyText);"
     "  return JSON.stringify({"
     "    dialogs: needsLogin ? [] : dialogs,"
@@ -201,17 +250,21 @@ def parse_discover_payload(raw_value: Any) -> dict[str, Any]:
 
 
 async def discover_dialogs_from_tab(ws_url: str) -> dict[str, Any]:
-    """Extract visible chat/contact names + login state from an already-open tab via CDP."""
+    """Extract visible + virtual-scrolled chat names & login state from an open tab via CDP."""
     async with websockets.connect(
-        ws_url, open_timeout=5, close_timeout=3, max_size=4_000_000
+        ws_url, open_timeout=5, close_timeout=3, max_size=8_000_000
     ) as ws:
         req = {
             "id": 2,
             "method": "Runtime.evaluate",
-            "params": {"expression": _DISCOVER_DIALOGS_JS, "returnByValue": True},
+            "params": {
+                "expression": _DISCOVER_DIALOGS_JS,
+                "returnByValue": True,
+                "awaitPromise": True,
+            },
         }
         await ws.send(json.dumps(req))
-        for _ in range(10):
+        for _ in range(25):
             raw = await ws.recv()
             msg = json.loads(raw)
             if msg.get("id") != 2:

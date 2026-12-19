@@ -317,7 +317,7 @@ class ChatsService:
 
     def _save_cached_dialogs(self, chat_id: str, dialogs: list[str]) -> None:
         all_cached = self.get_cached_dialogs()
-        all_cached[chat_id] = list(dict.fromkeys(dialogs))[:150]
+        all_cached[chat_id] = list(dict.fromkeys(dialogs))[:1000]
         self._dialogs_cache_path().write_text(
             json.dumps(all_cached, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -372,7 +372,7 @@ class ChatsService:
                         eval_res = await self.mcp_hub.call_server_tool(
                             "playwright",
                             "browser_evaluate",
-                            {"function": f"() => {_DISCOVER_DIALOGS_JS}"},
+                            {"function": f"async () => await {_DISCOVER_DIALOGS_JS}"},
                         )
                         payload = parse_discover_payload(eval_res)
                         names = list(payload.get("dialogs") or [])

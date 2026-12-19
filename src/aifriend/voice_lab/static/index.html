@@ -2097,6 +2097,8 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="chip" onclick="chatPickerSelectAllVisible(true)">☑ Выбрать все видимые</button>
         <button type="button" class="chip" onclick="chatPickerSelectAllVisible(false)">☐ Снять все</button>
+        <button type="button" class="chip" onclick="chatPickerSetAllCollapsed(false)">▾ Развернуть все</button>
+        <button type="button" class="chip" onclick="chatPickerSetAllCollapsed(true)">▸ Свернуть все</button>
         <span id="chatPickerCountBadge" class="badge">Выбрано: 0</span>
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
@@ -4185,7 +4187,23 @@
   let cachedDiscoveredMessengers = [];
   let chatPickerSelectedKeys = new Set(); // key format: `${chat_id}::${title}`
   let chatPickerScanIds = new Set(); // which messengers to scan inside modal
+  let chatPickerCollapsed = new Set(); // collapsed messenger chat_ids
   let chatPickerMarqueeBound = false;
+
+  function toggleChatPickerGroupCollapse(chatId) {
+    if (chatPickerCollapsed.has(chatId)) chatPickerCollapsed.delete(chatId);
+    else chatPickerCollapsed.add(chatId);
+    renderChatPickerModal();
+  }
+
+  function chatPickerSetAllCollapsed(collapsed) {
+    ensureAllMessengersInCache();
+    chatPickerCollapsed.clear();
+    if (collapsed) {
+      cachedDiscoveredMessengers.forEach(m => chatPickerCollapsed.add(m.chat_id));
+    }
+    renderChatPickerModal();
+  }
 
   function chatPickerItemKey(chatId, title) {
     return `${chatId}::${title}`;
@@ -4525,14 +4543,24 @@
             <span>${esc(m.message || "Чаты не найдены.")}</span>${loginAction}
           </div>`;
 
+      const isCollapsed = chatPickerCollapsed.has(m.chat_id);
+      const bodyHtml = isCollapsed
+        ? `<div class="small" style="padding:2px 0 2px 24px;color:var(--muted);">Список свёрнут — нажми ▸ чтобы развернуть (${visible.length} чатов${selectedInGroup ? `, выбрано ${selectedInGroup}` : ""}).</div>`
+        : itemsHtml;
+
       return `<div class="chat-picker-group">
         <div class="chat-picker-group-head">
-          <label class="check-row" style="margin:0;font-weight:600;">
-            <input type="checkbox" ${allChecked ? "checked" : ""} ${visible.length ? "" : "disabled"}
-                   onchange="toggleChatPickerMessenger('${esc(m.chat_id)}', this.checked)" />
-            <span>💬 ${esc(m.chat_name)}</span>
-            <span class="small">(${selectedInGroup}/${visible.length})</span>
-          </label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="chip" style="padding:2px 7px;font-size:0.8rem;min-width:26px;"
+                    title="${isCollapsed ? "Развернуть список чатов" : "Свернуть список чатов"}"
+                    onclick="toggleChatPickerGroupCollapse('${esc(m.chat_id)}')">${isCollapsed ? "▸" : "▾"}</button>
+            <label class="check-row" style="margin:0;font-weight:600;">
+              <input type="checkbox" ${allChecked ? "checked" : ""} ${visible.length ? "" : "disabled"}
+                     onchange="toggleChatPickerMessenger('${esc(m.chat_id)}', this.checked)" />
+              <span style="cursor:pointer;" onclick="event.preventDefault();toggleChatPickerGroupCollapse('${esc(m.chat_id)}')">💬 ${esc(m.chat_name)}</span>
+              <span class="small">(${selectedInGroup}/${visible.length})</span>
+            </label>
+          </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             ${srcBadge ? `<span class="badge">${srcBadge}</span>` : ""}
             <button type="button" class="chip" style="padding:2px 8px;font-size:0.74rem;"
@@ -4541,7 +4569,7 @@
                     onclick="loginWebChat('${esc(m.chat_id)}')">🔑 Войти</button>
           </div>
         </div>
-        ${itemsHtml}
+        ${bodyHtml}
       </div>`;
     }).join("");
 
