@@ -1,8 +1,15 @@
-# Legacy archive (do not track binaries or legacy code in active v2 repo)
+# ==============================================================================
+# AIFriend v2 — Privacy-First .gitignore
+# Protects personal data, voice samples, browser sessions, chat logs,
+# local settings, API keys, and heavy neural network weights from public git.
+# ==============================================================================
+
+# Legacy archive (never publish old prototype)
 OldPrototype/
 
-# Python & uv
+# Python, uv & caches
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -10,38 +17,92 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.cache/
 dist/
 build/
+tmp/
+temp/
 
-# Local models, voices, caches & runtime data
-models/
+# Portable runtime state, databases, chat history, browser profiles & logs
 data/
+models/
 logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Voice samples, cloned voices & generated media (keep only voices/README.md)
+voices/*
+!voices/README.md
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.opus
+*.m4a
+*.aac
+*.wma
+*.webm
+*.mp4
+*.mkv
+
+# Neural network weights & checkpoints
 *.onnx
 *.onnx.json
 *.bin
 *.safetensors
 *.pt
 *.pth
+*.ckpt
 *.gguf
-*.wav
-*.mp3
-*.flac
-!voices/README.md
+*.llamafile
 
-# Secrets & local overrides
+# Secrets, credentials, API keys & local overrides
 .env
-.env.local
+.env.*
+!.env.example
 configs/local.yaml
 configs/*.local.yaml
+configs/mcp.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+cookies.txt
+*credentials*.json
+*secret*.json
 
-# Browser profiles & session tokens (Telegram, WhatsApp, Web chats)
+# Browser profiles, messenger sessions & personal chat automation dumps
 browser_profile/
+.playwright/
+playwright-report/
+node_modules/
 *.session
 *.session-journal
+web_chats.json
+chat_rules.json
+chat_events.json
+discovered_dialogs.json
+ui_state.json
+assistant_templates.json
+music_library.json
 
-# IDE & OS
+# Screenshots & ad-hoc local captures (allow curated docs assets if added later)
+*.png
+*.jpg
+*.jpeg
+!docs/assets/**
+
+# IDE & OS metadata
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~

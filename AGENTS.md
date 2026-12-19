@@ -16,6 +16,7 @@ The directory `OldPrototype/` contains an archived, obsolete v1 prototype.
 3. **Messaging & Web Chats** via OpenJarvis native channels (`telegram`, `whatsapp_baileys`, email) and `@playwright/mcp` with a persistent browser profile for arbitrary web chats.
 
 Primary testing is performed on **Windows** first, while **all code must remain cleanly cross-platform for Linux**.
+> **Commit Note Rule:** Until full Linux testing and refinements are completed, always note in commit messages that changes were tested on **Windows only** so far.
 
 ---
 
