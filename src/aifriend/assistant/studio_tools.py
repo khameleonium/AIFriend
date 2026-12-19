@@ -22,7 +22,7 @@ from aifriend.ui.state_store import ActivityTracker
 from aifriend.vram import MemoryGuardian, OllamaVRAMManager
 
 if TYPE_CHECKING:
-    from aifriend.chats import ChatsService
+    from aifriend.chats import ChatAutomationEngine, ChatsService
     from aifriend.speech.stt_engines import STTManager
     from aifriend.speech.tts_engines import TTSManager
 
@@ -82,12 +82,16 @@ _OPEN_FOLDER_RE = re.compile(
 _OPEN_WEB_CHAT_RE = re.compile(
     r"(?:открой|запусти)\s+(?:веб[- ]?чат\s+|чат\s+)?"
     r"(?P<chat>телеграм\s*веб|telegram\s*web|ватсап\s*веб|вотсап\s*веб|whatsapp\s*web|"
-    r"вк\s*мессенджер|vk\s*мессенджер|дискорд\s*веб|discord\s*web)",
+    r"макс|web\.max\.ru|max\s*веб|вк\s*мессенджер|vk\s*мессенджер|дискорд\s*веб|discord\s*web)",
     re.IGNORECASE,
 )
 _READ_WEB_CHAT_RE = re.compile(
     r"(?:проверь|прочитай|посмотри)\s+(?:что\s+нового\s+в\s+|сообщения\s+в\s+|новые\s+сообщения\s+в\s+)?"
-    r"(?P<chat>телеграм\w*|telegram|ватсап\w*|вотсап\w*|whatsapp|вк|vk|дискорд\w*|discord)",
+    r"(?P<chat>телеграм\w*|telegram|ватсап\w*|вотсап\w*|whatsapp|макс\w*|max|вк|vk|дискорд\w*|discord)",
+    re.IGNORECASE,
+)
+_DIGEST_CMD_RE = re.compile(
+    r"(?:сделай|собери|покажи|прочитай)\s+(?:дневн\w+\s+|свеж\w+\s+)?(?:выжимк\w*|дайджест|сводк\w*)\s+(?:по\s+)?чат\w*",
     re.IGNORECASE,
 )
 
@@ -177,6 +181,9 @@ def detect_explicit_studio_command(text: str) -> tuple[str, dict[str, Any]] | No
     if m_read:
         return "studio_read_chat", {"chat_query": m_read.group("chat").strip()}
 
+    if _DIGEST_CMD_RE.search(clean):
+        return "studio_chat_digest", {}
+
     if _MUSIC_CMD_RE.search(clean):
         dur = parse_duration_from_text(clean, default_sec=120.0)
         instrumental = any(
@@ -242,6 +249,7 @@ class StudioOrchestrator:
         apply_settings_fn: Callable[[dict[str, Any]], dict[str, Any]],
         get_live_settings_fn: Callable[[], dict[str, Any]],
         chats_service: ChatsService | None = None,
+        chat_automations: ChatAutomationEngine | None = None,
     ) -> None:
         self.settings = settings
         self.templates = templates
@@ -258,6 +266,7 @@ class StudioOrchestrator:
         self.apply_settings_fn = apply_settings_fn
         self.get_live_settings_fn = get_live_settings_fn
         self.chats_service = chats_service
+        self.chat_automations = chat_automations
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _background_active_tasks(self) -> list[dict[str, Any]]:
@@ -829,6 +838,8 @@ class StudioOrchestrator:
                 return await self._handle_read_chat(clean_args)
             if name == "studio_send_chat":
                 return await self._handle_send_chat(clean_args)
+            if name == "studio_chat_digest":
+                return await self._handle_chat_digest()
             return f"Неизвестная команда студии: {tool_name}"
         except Exception as exc:
             return f"Ошибка при выполнении команды студии ({name}): {exc}"
@@ -870,3 +881,18 @@ class StudioOrchestrator:
             source="assistant",
         )
         return pending.prompt_ru
+
+    async def _handle_chat_digest(self) -> str:
+        if self.chat_automations is None:
+            return "Модуль автоматизации чатов не подключён."
+        events = self.chat_automations.get_state().get("events") or []
+        if events:
+            latest = events[0]
+            return (
+                f"Последняя выжимка ({latest.get('rule_name')} · {latest.get('chat_name')}): "
+                f"{latest.get('summary')}"
+            )
+        return (
+            "Сохранённых выжимок пока нет. Настрой правило во вкладке «💬 Чаты» "
+            "и нажми «📰 Дайджест сейчас» или включи расписание."
+        )

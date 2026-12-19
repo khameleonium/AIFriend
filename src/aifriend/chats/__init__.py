@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+from aifriend.chats.automation import (
+    DEFAULT_SORT_PROMPT,
+    ChatAutomationEngine,
+    ChatEvent,
+    ChatRule,
+    evaluate_text_against_rule,
+)
 from aifriend.chats.service import ChatsService
 from aifriend.chats.store import DEFAULT_WEB_CHATS, WebChatEntry, WebChatRegistry
 
 __all__ = [
+    "ChatAutomationEngine",
+    "ChatEvent",
+    "ChatRule",
     "ChatsService",
+    "DEFAULT_SORT_PROMPT",
     "DEFAULT_WEB_CHATS",
     "WebChatEntry",
     "WebChatRegistry",
+    "evaluate_text_against_rule",
 ]

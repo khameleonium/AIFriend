@@ -31,7 +31,7 @@ from aifriend.assistant import (
     StudioOrchestrator,
     list_personas,
 )
-from aifriend.chats import ChatsService
+from aifriend.chats import ChatAutomationEngine, ChatsService
 from aifriend.config import Settings, load_settings
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
@@ -259,6 +259,37 @@ class WebChatSendPayload(BaseModel):
 class TelegramChannelPayload(BaseModel):
     bot_token: str = Field(..., min_length=10)
     allowed_chat_ids: list[str] | None = None
+
+
+class ChatRulePayload(BaseModel):
+    id: str | None = None
+    name: str = Field(..., min_length=1, max_length=120)
+    chat_id: str = Field(..., min_length=1)
+    mode: Literal["digest", "watch_person", "trigger"] = "digest"
+    enabled: bool = True
+    dialog_filter: str = ""
+    sender_filter: str = ""
+    keywords: list[str] | str = Field(default_factory=list)
+    interval_minutes: int = Field(default=30, ge=0, le=1440)
+    daily_time: str = ""
+    action_notify_hud: bool = True
+    action_ai_digest: bool = True
+    sort_prompt: str = ""
+    action_shell_cmd: str = ""
+    action_reply_text: str = ""
+    require_confirm: bool = True
+
+
+class ChatSchedulerPayload(BaseModel):
+    enabled: bool | None = None
+    quiet_start: str | None = None
+    quiet_end: str | None = None
+    respect_quiet_hours: bool | None = None
+
+
+class ChatRuleRunPayload(BaseModel):
+    sample_text: str | None = None
+    force: bool = True
 
 
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
@@ -1876,6 +1907,23 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         mcp_hub=mcp_hub,
         confirmations=pending_actions_mgr,
     )
+
+    async def _on_chat_hud_alert(title: str, body: str) -> None:
+        await hud_hub.publish(
+            VoiceEvent(
+                state="IDLE",
+                detail=title,
+                assistant_text=body,
+                assistant_partial=False,
+            )
+        )
+
+    chat_automations = ChatAutomationEngine(
+        cfg,
+        chats_service=chats_service,
+        pc_executor=pc_executor,
+        on_hud_alert=_on_chat_hud_alert,
+    )
     studio_orchestrator = StudioOrchestrator(
         cfg,
         templates=template_store,
@@ -1892,11 +1940,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         apply_settings_fn=_apply_live_settings_dict,
         get_live_settings_fn=_current_live_settings,
         chats_service=chats_service,
+        chat_automations=chat_automations,
     )
     assistant_session.studio = studio_orchestrator
     app.state.template_store = template_store
     app.state.studio_orchestrator = studio_orchestrator
     app.state.chats_service = chats_service
+    app.state.chat_automations = chat_automations
+
+    @app.on_event("startup")
+    async def _start_chat_scheduler_on_boot() -> None:
+        if chat_automations.scheduler_enabled:
+            chat_automations.ensure_scheduler_started()
 
     # ------------------------------------------------------------------
     # Stage C: Web Chats (Playwright MCP + Persistent Profile) & Channels
@@ -1986,6 +2041,65 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/chats/channels/whatsapp")
     async def chats_setup_whatsapp() -> dict[str, Any]:
         return chats_service.setup_openjarvis_whatsapp()
+
+    @app.get("/api/chats/rules")
+    async def chats_list_rules() -> dict[str, Any]:
+        return chat_automations.get_state()
+
+    @app.post("/api/chats/rules")
+    async def chats_upsert_rule(payload: ChatRulePayload) -> dict[str, Any]:
+        rule = chat_automations.upsert_rule(payload.model_dump())
+        return {"ok": True, "rule": rule.to_dict(), "state": chat_automations.get_state()}
+
+    @app.delete("/api/chats/rules/{rule_id}")
+    async def chats_delete_rule(rule_id: str) -> dict[str, Any]:
+        if not chat_automations.delete_rule(rule_id):
+            raise HTTPException(status_code=404, detail="Правило не найдено.")
+        return {"ok": True, "deleted": rule_id}
+
+    @app.put("/api/chats/scheduler")
+    async def chats_update_scheduler(payload: ChatSchedulerPayload) -> dict[str, Any]:
+        sched = chat_automations.update_scheduler(
+            enabled=payload.enabled,
+            quiet_start=payload.quiet_start,
+            quiet_end=payload.quiet_end,
+            respect_quiet_hours=payload.respect_quiet_hours,
+        )
+        return {"ok": True, "scheduler": sched}
+
+    @app.post("/api/chats/rules/{rule_id}/run")
+    async def chats_run_rule(
+        rule_id: str, payload: ChatRuleRunPayload | None = None
+    ) -> dict[str, Any]:
+        sample = payload.sample_text if payload else None
+        force = payload.force if payload else True
+        try:
+            return await chat_automations.run_rule(rule_id, sample_text=sample, force=force)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Ошибка правила: {exc}") from exc
+
+    @app.post("/api/chats/digest/now")
+    async def chats_digest_now() -> dict[str, Any]:
+        act = activity.start(
+            kind="chats",
+            title="📰 Сборка дневной выжимки по чатам",
+            detail="Опрашиваю выбранные чаты и сортирую сообщения...",
+        )
+        act_id = act.id
+        try:
+            res = await chat_automations.run_daily_digest_all()
+            activity.succeed(act_id, detail="Дневная выжимка готова!")
+            return res
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(status_code=500, detail=f"Ошибка дайджеста: {exc}") from exc
+
+    @app.delete("/api/chats/events")
+    async def chats_clear_events() -> dict[str, Any]:
+        chat_automations.clear_events()
+        return {"ok": True}
 
     @app.get("/api/assistant/templates")
     async def assistant_list_templates() -> dict[str, Any]:

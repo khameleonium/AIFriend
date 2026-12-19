@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from aifriend.assistant import detect_explicit_studio_command
-from aifriend.chats import WebChatRegistry
+from aifriend.chats import ChatRule, WebChatRegistry, evaluate_text_against_rule
 from aifriend.config import Settings
 from aifriend.speech.server import create_speech_app
 
@@ -15,9 +15,11 @@ from aifriend.speech.server import create_speech_app
 def test_web_chat_registry_defaults_add_search_delete(tmp_path: Path) -> None:
     reg = WebChatRegistry(tmp_path / "data")
     defaults = reg.list_chats()
-    assert len(defaults) == 4
+    assert len(defaults) == 5
     assert reg.find_by_query("телеграм") is not None
     assert reg.find_by_query("ватсап") is not None
+    max_chat = reg.find_by_query("макс")
+    assert max_chat is not None and "web.max.ru" in max_chat.url
 
     added = reg.add(name="Рабочий чат", url="chat.example.org/room", notes="Команда")
     assert added.url == "https://chat.example.org/room"
@@ -31,10 +33,43 @@ def test_explicit_chat_voice_commands() -> None:
         "studio_open_chat",
         {"chat_query": "телеграм веб"},
     )
+    assert detect_explicit_studio_command("Открой макс") == (
+        "studio_open_chat",
+        {"chat_query": "макс"},
+    )
     assert detect_explicit_studio_command("Проверь сообщения в ватсапе") == (
         "studio_read_chat",
         {"chat_query": "ватсапе"},
     )
+    assert detect_explicit_studio_command("Сделай дневную выжимку по чатам") == (
+        "studio_chat_digest",
+        {},
+    )
+
+
+def test_rule_condition_matcher_for_watch_trigger_and_digest() -> None:
+    watch = ChatRule(
+        id="r1",
+        name="Слежение за Иваном",
+        chat_id="max_web",
+        mode="watch_person",
+        sender_filter="Иван",
+    )
+    ok1, _ = evaluate_text_against_rule(watch, "Иван: привет, выезжаю!")
+    ok2, _ = evaluate_text_against_rule(watch, "Мария: всё готово.")
+    assert ok1 is True and ok2 is False
+
+    trig = ChatRule(
+        id="r2",
+        name="Триггер срочно",
+        chat_id="telegram_web",
+        mode="trigger",
+        keywords=["срочно", "дедлайн"],
+    )
+    ok3, snip3 = evaluate_text_against_rule(trig, "Команда: сегодня дедлайн по релизу!")
+    ok4, _ = evaluate_text_against_rule(trig, "Команда: всем доброе утро.")
+    assert ok3 is True and "дедлайн" in snip3.lower()
+    assert ok4 is False
 
 
 def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatch) -> None:
@@ -52,7 +87,8 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     st = client.get("/api/chats/status")
     assert st.status_code == 200
     body = st.json()
-    assert len(body["web_chats"]) == 4
+    assert len(body["web_chats"]) == 5
+    assert any("web.max.ru" in c["url"] for c in body["web_chats"])
     assert body["confirm_before_sending"] is True
 
     # 2. Add & delete arbitrary custom web chat URL
@@ -102,3 +138,56 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     html = client.get("/").text
     assert 'id="tab-chats"' in html
     assert 'id="webChatsList"' in html
+    assert 'id="drawerChatRule"' in html
+
+    # 5. Chat Automation Rules API, scheduler interval/quiet-hours & dry-run test
+    rules_st = client.get("/api/chats/rules")
+    assert rules_st.status_code == 200
+    assert len(rules_st.json()["rules"]) >= 3
+
+    sched_res = client.put(
+        "/api/chats/scheduler",
+        json={"enabled": False, "quiet_start": "23:00", "quiet_end": "08:00"},
+    )
+    assert sched_res.status_code == 200
+    assert sched_res.json()["scheduler"]["enabled"] is False
+
+    new_rule = client.post(
+        "/api/chats/rules",
+        json={
+            "name": "MAX триггер на скрипт",
+            "chat_id": "max_web",
+            "mode": "trigger",
+            "enabled": True,
+            "sender_filter": "Иван",
+            "keywords": ["бэкап"],
+            "interval_minutes": 15,
+            "action_notify_hud": True,
+            "action_ai_digest": False,
+            "action_shell_cmd": "echo backup-ok",
+            "require_confirm": True,
+        },
+    )
+    assert new_rule.status_code == 200
+    rid = new_rule.json()["rule"]["id"]
+
+    # Dry-run on non-matching text does not fire
+    miss = client.post(
+        f"/api/chats/rules/{rid}/run",
+        json={"sample_text": "Мария: просто привет"},
+    )
+    assert miss.status_code == 200
+    assert miss.json()["matched"] is False
+
+    # Dry-run on matching text fires alert + queues shell command for confirmation!
+    hit = client.post(
+        f"/api/chats/rules/{rid}/run",
+        json={"sample_text": "Иван: Сделай срочно бэкап базы!"},
+    )
+    assert hit.status_code == 200
+    hit_body = hit.json()
+    assert hit_body["matched"] is True
+    assert any("pending" in a for a in hit_body["actions_taken"])
+    assert len(client.get("/api/chats/rules").json()["events"]) >= 1
+
+    assert client.delete(f"/api/chats/rules/{rid}").status_code == 200

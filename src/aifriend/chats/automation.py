@@ -1,0 +1,563 @@
+"""Chat Automations: Daily Digests, Smart Sorting, Contact Watch, Trigger Scenarios & Scheduler."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import hashlib
+import json
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
+
+import httpx
+
+from aifriend.config import Settings
+
+if TYPE_CHECKING:
+    from aifriend.chats.service import ChatsService
+    from aifriend.pc_control.executor import PCActionExecutor
+
+RuleMode = Literal["digest", "watch_person", "trigger"]
+
+DEFAULT_SORT_PROMPT = (
+    "Разбери сообщения из чата и рассортируй их чётко по блокам:\n"
+    "1) Срочное (где нужен ответ или действие);\n"
+    "2) Задачи и договорённости (с датами/временем, если есть);\n"
+    "3) Полезные ссылки, контакты или файлы;\n"
+    "4) Краткое резюме дня в 2–3 фразах.\n"
+    "Если в каком-то блоке ничего нет — пропусти его. Пиши кратко и по-русски."
+)
+
+
+@dataclass
+class ChatRule:
+    id: str
+    name: str
+    chat_id: str
+    mode: RuleMode = "digest"  # digest | watch_person | trigger
+    enabled: bool = False
+    dialog_filter: str = ""
+    sender_filter: str = ""
+    keywords: list[str] = field(default_factory=list)
+    interval_minutes: int = 30  # 0 = manual/daily only; >=5 = periodic check
+    daily_time: str = ""  # e.g. "21:00"
+    action_notify_hud: bool = True
+    action_ai_digest: bool = True
+    sort_prompt: str = DEFAULT_SORT_PROMPT
+    action_shell_cmd: str = ""
+    action_reply_text: str = ""
+    require_confirm: bool = True
+    last_checked_at: float = 0.0
+    last_triggered_at: float = 0.0
+    last_daily_date: str = ""
+    last_snapshot_hash: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> ChatRule:
+        mode = str(raw.get("mode") or "digest")
+        if mode not in ("digest", "watch_person", "trigger"):
+            mode = "digest"
+        kws = raw.get("keywords") or []
+        if isinstance(kws, str):
+            kws = [k.strip() for k in kws.split(",") if k.strip()]
+        else:
+            kws = [str(k).strip() for k in kws if str(k).strip()]
+        interval = int(raw.get("interval_minutes") or 0)
+        if interval > 0:
+            interval = max(5, min(1440, interval))
+        return cls(
+            id=str(raw.get("id") or f"rule_{uuid.uuid4().hex[:8]}"),
+            name=str(raw.get("name") or "Новое правило").strip(),
+            chat_id=str(raw.get("chat_id") or "telegram_web").strip(),
+            mode=mode,  # type: ignore[arg-type]
+            enabled=bool(raw.get("enabled", False)),
+            dialog_filter=str(raw.get("dialog_filter") or "").strip(),
+            sender_filter=str(raw.get("sender_filter") or "").strip(),
+            keywords=kws,
+            interval_minutes=interval,
+            daily_time=str(raw.get("daily_time") or "").strip(),
+            action_notify_hud=bool(raw.get("action_notify_hud", True)),
+            action_ai_digest=bool(raw.get("action_ai_digest", True)),
+            sort_prompt=str(raw.get("sort_prompt") or DEFAULT_SORT_PROMPT).strip(),
+            action_shell_cmd=str(raw.get("action_shell_cmd") or "").strip(),
+            action_reply_text=str(raw.get("action_reply_text") or "").strip(),
+            require_confirm=bool(raw.get("require_confirm", True)),
+            last_checked_at=float(raw.get("last_checked_at") or 0.0),
+            last_triggered_at=float(raw.get("last_triggered_at") or 0.0),
+            last_daily_date=str(raw.get("last_daily_date") or ""),
+            last_snapshot_hash=str(raw.get("last_snapshot_hash") or ""),
+        )
+
+
+@dataclass
+class ChatEvent:
+    id: str
+    rule_id: str
+    rule_name: str
+    chat_name: str
+    kind: Literal["digest", "alert", "trigger", "error"]
+    summary: str
+    matched_snippet: str = ""
+    actions_taken: list[str] = field(default_factory=list)
+    created_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def evaluate_text_against_rule(rule: ChatRule, text: str) -> tuple[bool, str]:
+    """
+    Pure condition matcher for a ChatRule against scraped or test chat text.
+    Returns ``(matched, explanation_and_snippet)``.
+    """
+    body = (text or "").strip()
+    if not body:
+        return False, "Текст чата пуст."
+    low = body.lower()
+
+    if rule.dialog_filter and rule.dialog_filter.lower() not in low:
+        return False, f"Диалог «{rule.dialog_filter}» не найден в снимке."
+
+    if rule.sender_filter and rule.sender_filter.lower() not in low:
+        return False, f"Сообщений от «{rule.sender_filter}» не найдено."
+
+    if rule.mode == "digest" and not rule.keywords:
+        return True, body[:450]
+
+    if rule.keywords:
+        hits = [kw for kw in rule.keywords if kw.lower() in low]
+        if not hits:
+            return False, f"Ключевые слова ({', '.join(rule.keywords)}) не встретились."
+        # Extract matching lines as a clean snippet
+        matched_lines = [
+            ln.strip()
+            for ln in body.splitlines()
+            if any(kw.lower() in ln.lower() for kw in hits)
+        ]
+        snippet = "\n".join(matched_lines[:6]) if matched_lines else body[:350]
+        return True, f"Найдено ({', '.join(hits)}):\n{snippet}"
+
+    # watch_person with sender_filter already satisfied above
+    if rule.sender_filter:
+        matched_lines = [
+            ln.strip()
+            for ln in body.splitlines()
+            if rule.sender_filter.lower() in ln.lower()
+        ]
+        snippet = "\n".join(matched_lines[:6]) if matched_lines else body[:350]
+        return True, f"Обнаружена активность «{rule.sender_filter}»:\n{snippet}"
+
+    return True, body[:400]
+
+
+def _default_seed_rules() -> list[ChatRule]:
+    return [
+        ChatRule(
+            id="rule_daily_digest_tg",
+            name="📰 Дневная выжимка и сортировка (Telegram)",
+            chat_id="telegram_web",
+            mode="digest",
+            enabled=False,
+            interval_minutes=0,
+            daily_time="21:00",
+            action_notify_hud=True,
+            action_ai_digest=True,
+            sort_prompt=DEFAULT_SORT_PROMPT,
+        ),
+        ChatRule(
+            id="rule_watch_person_max",
+            name="👤 Слежение за важным контактом (MAX)",
+            chat_id="max_web",
+            mode="watch_person",
+            enabled=False,
+            sender_filter="Иван",
+            interval_minutes=15,
+            action_notify_hud=True,
+            action_ai_digest=False,
+        ),
+        ChatRule(
+            id="rule_trigger_urgent",
+            name="⚡ Триггер: срочное слово → алерт и сценарий",
+            chat_id="telegram_web",
+            mode="trigger",
+            enabled=False,
+            keywords=["срочно", "дедлайн", "сервер упал"],
+            interval_minutes=10,
+            action_notify_hud=True,
+            action_ai_digest=True,
+            require_confirm=True,
+        ),
+    ]
+
+
+class ChatAutomationEngine:
+    """Stores chat rules, executes digests/watches/triggers, and runs an eco-friendly scheduler."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        chats_service: ChatsService,
+        pc_executor: PCActionExecutor,
+        on_hud_alert: Callable[[str, str], Awaitable[None]] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.chats_service = chats_service
+        self.pc_executor = pc_executor
+        self.on_hud_alert = on_hud_alert
+        self.data_dir = settings.resolve_path(settings.app.data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.rules_path = self.data_dir / "chat_rules.json"
+        self.events_path = self.data_dir / "chat_events.json"
+
+        self.scheduler_enabled: bool = False
+        self.quiet_start: str = "23:00"
+        self.quiet_end: str = "08:00"
+        self.respect_quiet_hours: bool = True
+        self._rules: list[ChatRule] = []
+        self._events: list[dict[str, Any]] = []
+        self._scheduler_task: asyncio.Task[Any] | None = None
+        self._load()
+
+    def _load(self) -> None:
+        if self.rules_path.is_file():
+            try:
+                raw = json.loads(self.rules_path.read_text(encoding="utf-8"))
+                self.scheduler_enabled = bool(raw.get("scheduler_enabled", False))
+                self.quiet_start = str(raw.get("quiet_start") or "23:00")
+                self.quiet_end = str(raw.get("quiet_end") or "08:00")
+                self.respect_quiet_hours = bool(raw.get("respect_quiet_hours", True))
+                self._rules = [
+                    ChatRule.from_dict(r)
+                    for r in (raw.get("rules") or [])
+                    if isinstance(r, dict)
+                ]
+            except Exception:
+                self._rules = _default_seed_rules()
+        else:
+            self._rules = _default_seed_rules()
+            self._save_rules()
+
+        if self.events_path.is_file():
+            try:
+                ev = json.loads(self.events_path.read_text(encoding="utf-8"))
+                if isinstance(ev, list):
+                    self._events = [x for x in ev if isinstance(x, dict)][-50:]
+            except Exception:
+                self._events = []
+
+    def _save_rules(self) -> None:
+        payload = {
+            "scheduler_enabled": self.scheduler_enabled,
+            "quiet_start": self.quiet_start,
+            "quiet_end": self.quiet_end,
+            "respect_quiet_hours": self.respect_quiet_hours,
+            "rules": [r.to_dict() for r in self._rules],
+        }
+        self.rules_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def _save_events(self) -> None:
+        self.events_path.write_text(
+            json.dumps(self._events[-50:], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def _record_event(self, event: ChatEvent) -> dict[str, Any]:
+        d = event.to_dict()
+        self._events.insert(0, d)
+        self._events = self._events[:50]
+        self._save_events()
+        return d
+
+    def get_state(self) -> dict[str, Any]:
+        return {
+            "scheduler": {
+                "enabled": self.scheduler_enabled,
+                "quiet_start": self.quiet_start,
+                "quiet_end": self.quiet_end,
+                "respect_quiet_hours": self.respect_quiet_hours,
+                "running": bool(self._scheduler_task and not self._scheduler_task.done()),
+            },
+            "rules": [r.to_dict() for r in self._rules],
+            "events": list(self._events[:30]),
+            "default_sort_prompt": DEFAULT_SORT_PROMPT,
+        }
+
+    def update_scheduler(
+        self,
+        *,
+        enabled: bool | None = None,
+        quiet_start: str | None = None,
+        quiet_end: str | None = None,
+        respect_quiet_hours: bool | None = None,
+    ) -> dict[str, Any]:
+        if enabled is not None:
+            self.scheduler_enabled = bool(enabled)
+        if quiet_start is not None:
+            self.quiet_start = quiet_start.strip()
+        if quiet_end is not None:
+            self.quiet_end = quiet_end.strip()
+        if respect_quiet_hours is not None:
+            self.respect_quiet_hours = bool(respect_quiet_hours)
+        self._save_rules()
+        if self.scheduler_enabled:
+            self.ensure_scheduler_started()
+        return self.get_state()["scheduler"]
+
+    def upsert_rule(self, data: dict[str, Any]) -> ChatRule:
+        rule = ChatRule.from_dict(data)
+        for i, existing in enumerate(self._rules):
+            if existing.id == rule.id:
+                rule.last_checked_at = existing.last_checked_at
+                rule.last_triggered_at = existing.last_triggered_at
+                rule.last_daily_date = existing.last_daily_date
+                rule.last_snapshot_hash = existing.last_snapshot_hash
+                self._rules[i] = rule
+                self._save_rules()
+                return rule
+        self._rules.append(rule)
+        self._save_rules()
+        return rule
+
+    def delete_rule(self, rule_id: str) -> bool:
+        before = len(self._rules)
+        self._rules = [r for r in self._rules if r.id != rule_id]
+        if len(self._rules) != before:
+            self._save_rules()
+            return True
+        return False
+
+    def clear_events(self) -> None:
+        self._events.clear()
+        self._save_events()
+
+    def get_rule(self, rule_id: str) -> ChatRule | None:
+        return next((r for r in self._rules if r.id == rule_id), None)
+
+    async def _run_ai_sort(self, rule: ChatRule, chat_name: str, text: str) -> str:
+        prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(
+                    f"{self.settings.ollama.base_url.rstrip('/')}/api/chat",
+                    json={
+                        "model": self.settings.ollama.default_model,
+                        "messages": [
+                            {"role": "system", "content": prompt},
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Чат «{chat_name}» (правило: {rule.name}):\n{text[:6000]}"
+                                ),
+                            },
+                        ],
+                        "think": False,
+                        "stream": False,
+                        "options": {"temperature": 0.35, "num_predict": 420},
+                    },
+                )
+                if resp.status_code == 200:
+                    return str(resp.json().get("message", {}).get("content", "")).strip()
+        except Exception as exc:
+            return f"(Ollama недоступна для сортировки: {exc})"
+        return ""
+
+    async def run_rule(
+        self,
+        rule_id: str,
+        *,
+        sample_text: str | None = None,
+        force: bool = True,
+    ) -> dict[str, Any]:
+        """Execute a rule against live Playwright MCP chat snapshot or a test `sample_text`."""
+        rule = self.get_rule(rule_id)
+        if not rule:
+            raise KeyError(f"Правило «{rule_id}» не найдено.")
+
+        chat = self.chats_service.registry.get(rule.chat_id)
+        chat_name = chat.name if chat else rule.chat_id
+        is_dry_test = sample_text is not None
+
+        if is_dry_test:
+            raw_text = str(sample_text or "")
+        else:
+            if not chat:
+                raise ValueError(f"Связанный веб-чат «{rule.chat_id}» не найден.")
+            read_res = await self.chats_service.read_web_chat_via_mcp(chat, summarize=False)
+            raw_text = str(read_res.get("snapshot_preview") or "")
+            snap_hash = hashlib.sha256(raw_text.encode("utf-8", errors="ignore")).hexdigest()[:16]
+            rule.last_checked_at = time.time()
+            if not force and snap_hash == rule.last_snapshot_hash:
+                self._save_rules()
+                return {
+                    "matched": False,
+                    "skipped_unchanged": True,
+                    "message": f"В чате «{chat_name}» новых изменений нет.",
+                }
+            rule.last_snapshot_hash = snap_hash
+
+        matched, snippet = evaluate_text_against_rule(rule, raw_text)
+        if not matched:
+            if not is_dry_test:
+                self._save_rules()
+            return {
+                "matched": False,
+                "message": snippet,
+                "rule": rule.to_dict(),
+            }
+
+        actions_taken: list[str] = []
+        summary = snippet
+
+        if rule.action_ai_digest:
+            sorted_text = await self._run_ai_sort(rule, chat_name, raw_text)
+            if sorted_text:
+                summary = sorted_text
+                actions_taken.append("🧠 ИИ-сортировка / выжимка")
+
+        if rule.action_shell_cmd:
+            outcome = await self.pc_executor.execute_tool(
+                "pc_run_shell",
+                {"command": rule.action_shell_cmd},
+                source=f"chat_rule:{rule.id}",
+                bypass_confirmation=not rule.require_confirm,
+            )
+            actions_taken.append(f"🖥️ Команда ПК ({outcome.status}): {outcome.text[:100]}")
+
+        if rule.action_reply_text and chat is not None:
+            pending = await self.chats_service.queue_send_web_chat_message(
+                chat=chat,
+                recipient=rule.sender_filter or rule.dialog_filter or "активный диалог",
+                text=rule.action_reply_text,
+                source=f"chat_rule:{rule.id}",
+            )
+            actions_taken.append(f"✉️ Ответ поставлен на подтверждение ({pending.id})")
+
+        if rule.action_notify_hud and self.on_hud_alert is not None:
+            prefix = "🧪 [Тест правила] " if is_dry_test else "🔔 "
+            alert_msg = f"{prefix}{rule.name} ({chat_name}):\n{summary}"
+            await self.on_hud_alert(f"Чат-событие: {chat_name}", alert_msg)
+            actions_taken.append("🔔 Алерт отправлен в Live HUD")
+
+        kind_map: dict[str, Literal["digest", "alert", "trigger"]] = {
+            "digest": "digest",
+            "watch_person": "alert",
+            "trigger": "trigger",
+        }
+        ev = self._record_event(
+            ChatEvent(
+                id=f"ev_{uuid.uuid4().hex[:8]}",
+                rule_id=rule.id,
+                rule_name=("🧪 " + rule.name) if is_dry_test else rule.name,
+                chat_name=chat_name,
+                kind=kind_map.get(rule.mode, "trigger"),
+                summary=summary,
+                matched_snippet=snippet[:600],
+                actions_taken=actions_taken,
+                created_at=time.time(),
+            )
+        )
+        if not is_dry_test:
+            rule.last_triggered_at = time.time()
+            if rule.daily_time:
+                rule.last_daily_date = datetime.date.today().isoformat()
+            self._save_rules()
+
+        return {
+            "matched": True,
+            "event": ev,
+            "summary": summary,
+            "actions_taken": actions_taken,
+        }
+
+    async def run_daily_digest_all(self) -> dict[str, Any]:
+        """Run all enabled (or all digest-mode) rules right now and produce a report."""
+        targets = [r for r in self._rules if r.mode == "digest" and r.enabled]
+        if not targets:
+            targets = [r for r in self._rules if r.mode == "digest"]
+        if not targets:
+            return {"ok": False, "message": "Нет ни одного правила в режиме «Дневная выжимка»."}
+
+        results: list[dict[str, Any]] = []
+        for rule in targets:
+            try:
+                res = await self.run_rule(rule.id, force=True)
+                results.append({"rule": rule.name, "ok": True, "result": res})
+            except Exception as exc:
+                results.append({"rule": rule.name, "ok": False, "error": str(exc)})
+        return {"ok": True, "count": len(results), "results": results}
+
+    def _in_quiet_hours(self, now_dt: datetime.datetime) -> bool:
+        if not self.respect_quiet_hours or not self.quiet_start or not self.quiet_end:
+            return False
+        try:
+            sh, sm = (int(x) for x in self.quiet_start.split(":"))
+            eh, em = (int(x) for x in self.quiet_end.split(":"))
+            cur = now_dt.hour * 60 + now_dt.minute
+            start = sh * 60 + sm
+            end = eh * 60 + em
+            if start <= end:
+                return start <= cur < end
+            return cur >= start or cur < end
+        except Exception:
+            return False
+
+    def is_rule_due(self, rule: ChatRule, now_dt: datetime.datetime | None = None) -> bool:
+        if not rule.enabled:
+            return False
+        dt = now_dt or datetime.datetime.now()
+        if self._in_quiet_hours(dt):
+            return False
+        if rule.daily_time:
+            today = dt.date().isoformat()
+            if rule.last_daily_date != today:
+                try:
+                    th, tm = (int(x) for x in rule.daily_time.split(":"))
+                    if (dt.hour, dt.minute) >= (th, tm):
+                        return True
+                except Exception:
+                    pass
+        if rule.interval_minutes >= 5:
+            elapsed_min = (time.time() - rule.last_checked_at) / 60.0
+            if elapsed_min >= rule.interval_minutes:
+                return True
+        return False
+
+    async def scheduler_tick(self) -> list[str]:
+        if not self.scheduler_enabled:
+            return []
+        ran: list[str] = []
+        for rule in list(self._rules):
+            if self.is_rule_due(rule):
+                try:
+                    await self.run_rule(rule.id, force=False)
+                    ran.append(rule.id)
+                except Exception:
+                    rule.last_checked_at = time.time()
+                    self._save_rules()
+        return ran
+
+    def ensure_scheduler_started(self) -> None:
+        if self._scheduler_task is not None and not self._scheduler_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def _loop() -> None:
+            while True:
+                await asyncio.sleep(30.0)
+                if self.scheduler_enabled:
+                    await self.scheduler_tick()
+
+        self._scheduler_task = loop.create_task(_loop())

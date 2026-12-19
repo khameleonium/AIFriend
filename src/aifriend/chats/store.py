@@ -39,6 +39,13 @@ DEFAULT_WEB_CHATS: tuple[dict[str, str], ...] = (
         "notes": "Чаты WhatsApp (один раз отсканируйте QR-код в портативном браузере).",
     },
     {
+        "id": "max_web",
+        "name": "MAX (web.max.ru)",
+        "url": "https://web.max.ru",
+        "kind": "max",
+        "notes": "Мессенджер MAX в постоянном браузерном профиле.",
+    },
+    {
         "id": "vk_messenger",
         "name": "VK Мессенджер",
         "url": "https://web.vk.me/",
@@ -70,6 +77,8 @@ def _infer_kind(url: str, name: str) -> str:
         return "telegram"
     if "whatsapp" in low:
         return "whatsapp"
+    if "web.max.ru" in low or "max.ru" in low:
+        return "max"
     if "vk.com" in low or "vk.me" in low:
         return "vk"
     if "discord" in low:
@@ -98,6 +107,25 @@ class WebChatRegistry:
                 for item in DEFAULT_WEB_CHATS
             ]
             self._write(seed)
+        else:
+            # Ensure newly added built-in defaults (e.g. MAX web.max.ru) are present once
+            existing = self._read()
+            existing_ids = {str(x.get("id") or "") for x in existing}
+            if "max_web" not in existing_ids and not any(
+                "web.max.ru" in str(x.get("url") or "").lower() for x in existing
+            ):
+                max_seed = next(d for d in DEFAULT_WEB_CHATS if d["id"] == "max_web")
+                existing.append(
+                    WebChatEntry(
+                        id=max_seed["id"],
+                        name=max_seed["name"],
+                        url=max_seed["url"],
+                        kind=max_seed["kind"],
+                        notes=max_seed["notes"],
+                        created_at=time.time(),
+                    ).to_dict()
+                )
+                self._write(existing)
 
     def _read(self) -> list[dict[str, Any]]:
         try:
@@ -152,6 +180,8 @@ class WebChatRegistry:
             "тг": "telegram",
             "ватсап": "whatsapp",
             "вотсап": "whatsapp",
+            "макс": "max",
+            "max": "max",
             "вк": "vk",
             "вконтакте": "vk",
             "дискорд": "discord",

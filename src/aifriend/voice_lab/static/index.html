@@ -1191,21 +1191,82 @@
     </div>
   </section>
 
-  <!-- ==================== TAB 5: WEB CHATS & OPENJARVIS CHANNELS ==================== -->
+  <!-- ==================== TAB 5: WEB CHATS, AUTOMATIONS & OPENJARVIS CHANNELS ==================== -->
   <section id="tab-chats" class="tab-panel">
+    <details class="preset-bar" style="margin-bottom:14px;">
+      <summary style="cursor:pointer;font-weight:600;color:#93c5fd;font-size:0.86rem;">
+        📖 Как пользоваться чатами и сценариями за 3 шага (нажми, чтобы свернуть / раскрыть)
+      </summary>
+      <div class="small" style="margin-top:8px;line-height:1.55;">
+        <strong>Шаг 1.</strong> В блоке <strong>«🌐 Веб-чаты»</strong> нажми <strong>«🔑 Войти»</strong> у нужного мессенджера (например, <strong>MAX</strong> или <strong>Telegram Web</strong>) и один раз авторизуйся — сессия сохранится в портативной папке <code>data/browser_profile/</code>.<br/>
+        <strong>Шаг 2.</strong> В блоке <strong>«⚡ Сценарии и выжимки»</strong> нажми <strong>«➕ Правило»</strong> (или отредактируй готовые примеры): выбери режим <em>Дневная выжимка и сортировка</em>, <em>Слежение за человеком</em> или <em>Триггер по фразе → скрипт/ответ/алерт</em>, и задай удобный интервал проверки (например раз в 15–60 мин или 1 раз в день в 21:00, чтобы не нагружать ПК).<br/>
+        <strong>Шаг 3.</strong> Нажми <strong>«🧪 Тест»</strong>, чтобы сразу проверить правило на пробном сообщении, либо включи <strong>«Автопроверку по расписанию»</strong> — готовые выжимки и сработавшие события появятся в <strong>«📰 Ленте выжимок»</strong> и в <strong>Live HUD</strong>!
+      </div>
+    </details>
+
     <div class="block-grid" data-tab="chats">
-      <article class="block-card" data-block-id="chats-web-list" data-block-title="Веб-чаты (Telegram, WhatsApp, свои URL)">
+      <article class="block-card" data-block-id="chats-rules" data-block-title="Сценарии, слежение и выжимки (Если → То)">
         <div class="card-head">
-          <h2>🌐 Веб-чаты (постоянный профиль)</h2>
+          <h2>⚡ Сценарии и выжимки</h2>
+          <div class="card-tools">
+            <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
+            <button class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="preset-bar" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <label class="check-row" style="margin:0;">
+                <input id="chatSchedEnabled" type="checkbox" onchange="saveChatScheduler()" />
+                <span><strong>Фоновая автопроверка по расписанию</strong></span>
+              </label>
+              <span id="chatSchedBadge" class="badge">выкл (0% нагрузки)</span>
+            </div>
+            <div class="row" style="margin-top:8px;">
+              <div>
+                <label for="chatQuietStart" style="margin-top:2px;">Тихие часы: от</label>
+                <input id="chatQuietStart" type="time" value="23:00" onchange="saveChatScheduler()" />
+              </div>
+              <div>
+                <label for="chatQuietEnd" style="margin-top:2px;">до</label>
+                <input id="chatQuietEnd" type="time" value="08:00" onchange="saveChatScheduler()" />
+              </div>
+              <label class="check-row" style="margin-top:16px;flex:1.2;">
+                <input id="chatQuietRespect" type="checkbox" checked onchange="saveChatScheduler()" />
+                <span>Не беспокоить ночью</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="chatRulesActionMsg" class="small" style="margin-bottom:6px;"></div>
+          <div id="chatRulesList" class="tracks-scroll small" style="max-height:430px;">Загрузка правил...</div>
+        </div>
+      </article>
+
+      <article class="block-card" data-block-id="chats-events" data-block-title="Лента выжимок и событий">
+        <div class="card-head">
+          <h2>📰 Лента выжимок и событий</h2>
+          <div class="card-tools">
+            <button class="ghost" onclick="refreshChatRules()" title="Обновить ленту">↻</button>
+            <button class="ghost" onclick="clearChatEvents()" title="Очистить историю событий">🧹 Очистить</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div id="chatEventsList" class="tracks-scroll small" style="max-height:500px;">
+            Пока нет сохранённых выжимок и событий. Нажми «🧪 Тест» на любом правиле слева или «📰 Дайджест»!
+          </div>
+        </div>
+      </article>
+
+      <article class="block-card" data-block-id="chats-web-list" data-block-title="Веб-чаты (MAX, Telegram, WhatsApp, свои URL)">
+        <div class="card-head">
+          <h2>🌐 Веб-чаты (профиль)</h2>
           <div class="card-tools">
             <span id="chatsProfileBadge" class="badge">Профиль...</span>
             <button class="ghost" onclick="refreshChats()" title="Обновить список чатов">↻</button>
           </div>
         </div>
         <div class="card-body">
-          <div class="small" style="margin-bottom:8px;">
-            Нажми <strong>«🔑 Войти»</strong> один раз — откроется портативный браузер (<code>data/browser_profile/</code>), сессия запомнится для чтения и отправки через Playwright MCP.
-          </div>
           <div id="webChatsList" class="tracks-scroll small" style="max-height:310px;">Загрузка веб-чатов...</div>
 
           <div class="preset-bar" style="margin-top:12px;margin-bottom:0;">
@@ -1217,7 +1278,7 @@
               </div>
               <div>
                 <label for="newChatUrl">Адрес (URL)</label>
-                <input id="newChatUrl" placeholder="https://..." />
+                <input id="newChatUrl" placeholder="https://web.max.ru или другой" />
               </div>
             </div>
             <div class="row" style="margin-top:8px;">
@@ -1228,74 +1289,54 @@
         </div>
       </article>
 
-      <article class="block-card" data-block-id="chats-mcp-io" data-block-title="Чтение и отправка (Playwright MCP)">
+      <article class="block-card" data-block-id="chats-mcp-io" data-block-title="Ручная отправка и каналы OpenJarvis">
         <div class="card-head">
-          <h2>✉️ Чтение и отправка (MCP)</h2>
+          <h2>✉️ Отправка и каналы</h2>
           <div class="card-tools">
             <span id="chatsPlaywrightBadge" class="badge">Playwright...</span>
+            <button class="ghost" onclick="openStorageFolder('data')" title="Открыть портативную папку data/">📂 data/</button>
           </div>
         </div>
         <div class="card-body">
           <div class="row">
             <div>
-              <label for="chatActionSelect">Выбранный веб-чат</label>
+              <label for="chatActionSelect">Веб-чат</label>
               <select id="chatActionSelect"></select>
             </div>
             <div>
               <label for="chatRecipientInput">Получатель / диалог</label>
-              <input id="chatRecipientInput" placeholder="напр.: Иван (или текущий открытый)" />
+              <input id="chatRecipientInput" placeholder="напр.: Иван (или открытый)" />
             </div>
           </div>
           <label for="chatMessageInput">Текст сообщения</label>
-          <textarea id="chatMessageInput" style="min-height:82px;" placeholder="Напиши сообщение — перед отправкой обязательно спрошу подтверждение!"></textarea>
+          <textarea id="chatMessageInput" style="min-height:68px;" placeholder="Перед отправкой обязательно спрошу подтверждение!"></textarea>
 
-          <div class="row" style="margin-top:10px;">
+          <div class="row" style="margin-top:8px;">
             <button onclick="sendWebChatWithConfirm()">🛡️ Запросить отправку</button>
-            <button class="secondary" onclick="readSelectedWebChat()">📖 Прочитать чат (MCP)</button>
+            <button class="secondary" onclick="readSelectedWebChat()">📖 Прочитать (MCP)</button>
           </div>
           <div id="chatsPendingBox" class="pending-box"></div>
-          <div id="chatsActionMsg" class="small" style="margin-top:8px;"></div>
-          <div id="chatsReadResult" class="metrics" style="display:none;flex:1;overflow-y:auto;max-height:240px;"></div>
-        </div>
-      </article>
+          <div id="chatsActionMsg" class="small" style="margin-top:6px;"></div>
+          <div id="chatsReadResult" class="metrics" style="display:none;max-height:150px;overflow-y:auto;"></div>
 
-      <article class="block-card" data-block-id="chats-channels" data-block-title="Нативные каналы OpenJarvis">
-        <div class="card-head">
-          <h2>🤖 Каналы OpenJarvis</h2>
-          <div class="card-tools">
-            <button class="ghost" onclick="openStorageFolder('data')" title="Открыть портативную папку data/">📂 data/</button>
-          </div>
-        </div>
-        <div class="card-body">
-          <div class="small" style="margin-bottom:10px;">
-            Настройки сохраняются локально в <code>data/openjarvis/config.toml</code> (исключено из Git).
-          </div>
-
-          <div class="preset-bar">
-            <div class="preset-bar-title" style="display:flex;justify-content:space-between;align-items:center;">
-              <span>Telegram Bot (OpenJarvis)</span>
-              <span id="tgChannelBadge" class="badge">выкл</span>
+          <details class="recipe-details" style="margin-top:12px;">
+            <summary>🤖 Нативные каналы OpenJarvis (Telegram Bot / WhatsApp Baileys)</summary>
+            <div class="preset-bar" style="margin-top:8px;">
+              <div class="preset-bar-title" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>Telegram Bot (OpenJarvis)</span>
+                <span id="tgChannelBadge" class="badge">выкл</span>
+              </div>
+              <label for="tgBotToken">Токен бота (от @BotFather)</label>
+              <input id="tgBotToken" type="password" placeholder="123456789:AAF..." />
+              <label for="tgAllowedIds">Разрешённые Chat ID (через запятую)</label>
+              <input id="tgAllowedIds" placeholder="напр.: 123456789" />
+              <div class="row" style="margin-top:8px;">
+                <button class="secondary" onclick="saveTelegramChannel()">💾 Сохранить Telegram Bot</button>
+                <button class="secondary" onclick="enableWhatsappChannel()">⚡ WhatsApp Baileys <span id="waChannelBadge" class="badge" style="margin-left:4px;">выкл</span></button>
+              </div>
+              <div id="channelsActionMsg" class="small" style="margin-top:6px;"></div>
             </div>
-            <label for="tgBotToken">Токен бота (от @BotFather)</label>
-            <input id="tgBotToken" type="password" placeholder="123456789:AAF..." />
-            <label for="tgAllowedIds">Разрешённые Chat ID (через запятую, опционально)</label>
-            <input id="tgAllowedIds" placeholder="напр.: 123456789" />
-            <div class="row" style="margin-top:8px;">
-              <button class="secondary" onclick="saveTelegramChannel()">💾 Сохранить Telegram Bot</button>
-            </div>
-          </div>
-
-          <div class="preset-bar" style="margin-bottom:0;">
-            <div class="preset-bar-title" style="display:flex;justify-content:space-between;align-items:center;">
-              <span>WhatsApp Baileys Bridge</span>
-              <span id="waChannelBadge" class="badge">выкл</span>
-            </div>
-            <div class="small" style="margin-bottom:8px;">
-              Включает портативный мост OpenJarvis WhatsApp (сессия хранится в <code>data/openjarvis/whatsapp_session/</code>).
-            </div>
-            <button class="secondary" onclick="enableWhatsappChannel()">⚡ Включить WhatsApp Baileys</button>
-          </div>
-          <div id="channelsActionMsg" class="small" style="margin-top:8px;"></div>
+          </details>
         </div>
       </article>
     </div>
@@ -1754,6 +1795,112 @@
       </div>
       <div id="templatesStatusMsg" class="small" style="margin-bottom:8px;"></div>
       <div id="templatesEditorList" class="small">Загрузка шаблонов...</div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 7: CHAT AUTOMATION RULE BUILDER ==================== -->
+<div id="drawerChatRule" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" style="max-width:520px;" role="dialog" aria-label="Конструктор сценария для чатов">
+    <div class="drawer-head">
+      <h2 id="ruleDrawerTitle">⚡ Новое правило для чатов</h2>
+      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+    </div>
+    <div class="drawer-body">
+      <input id="ruleEditId" type="hidden" value="" />
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">1. Что за сценарий</div>
+        <label for="ruleName">Название правила</label>
+        <input id="ruleName" placeholder="напр.: Дневная выжимка по рабочему чату" />
+        <div class="row">
+          <div>
+            <label for="ruleMode">Режим работы</label>
+            <select id="ruleMode">
+              <option value="digest">📰 Дневная выжимка и сортировка</option>
+              <option value="watch_person">👤 Слежение за человеком</option>
+              <option value="trigger">⚡ Триггер по фразе → действие</option>
+            </select>
+          </div>
+          <div>
+            <label for="ruleChatId">Мессенджер / веб-чат</label>
+            <select id="ruleChatId"></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">2. ЕСЛИ (Условия фильтрации)</div>
+        <div class="row">
+          <div>
+            <label for="ruleDialogFilter">Конкретный диалог / канал (опционально)</label>
+            <input id="ruleDialogFilter" placeholder="напр.: Рабочий чат / Новости ИИ" />
+          </div>
+          <div>
+            <label for="ruleSenderFilter">От конкретного человека (опционально)</label>
+            <input id="ruleSenderFilter" placeholder="напр.: Иван Петров / @boss" />
+          </div>
+        </div>
+        <label for="ruleKeywords">Фразы или слова-триггеры (через запятую; пусто = все сообщения)</label>
+        <input id="ruleKeywords" placeholder="напр.: срочно, дедлайн, сервер упал, созвон" />
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">3. КОГДА ПРОВЕРЯТЬ (чтобы не грузить ПК)</div>
+        <div class="row">
+          <div>
+            <label for="ruleIntervalMin">Интервал проверки</label>
+            <select id="ruleIntervalMin">
+              <option value="0">Только вручную / по времени дня</option>
+              <option value="5">Каждые 5 минут</option>
+              <option value="15">Каждые 15 минут</option>
+              <option value="30" selected>Каждые 30 минут</option>
+              <option value="60">Раз в 1 час</option>
+              <option value="180">Раз в 3 часа</option>
+              <option value="360">Раз в 6 часов</option>
+            </select>
+          </div>
+          <div>
+            <label for="ruleDailyTime">Или 1 раз в день в (ЧЧ:ММ)</label>
+            <input id="ruleDailyTime" type="time" />
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">4. ТО (Что делать при срабатывании)</div>
+        <label class="check-row" style="margin-top:0;">
+          <input id="ruleActNotify" type="checkbox" checked />
+          <span>🔔 Показать алерт в Live HUD и сохранить в ленту событий</span>
+        </label>
+        <label class="check-row">
+          <input id="ruleActDigest" type="checkbox" checked />
+          <span>🧠 Сделать ИИ-выжимку и отсортировать инфу через Ollama</span>
+        </label>
+
+        <label for="ruleSortPrompt">Промпт сортировки / выжимки (для ИИ)</label>
+        <textarea id="ruleSortPrompt" style="min-height:92px;font-size:0.8rem;"></textarea>
+
+        <label for="ruleShellCmd">Выполнить команду / скрипт на ПК (опционально)</label>
+        <input id="ruleShellCmd" placeholder="напр.: python D:\scripts\backup.py (опасные команды заблокированы)" />
+
+        <label for="ruleReplyText">Подготовить ответ в чат (опционально)</label>
+        <input id="ruleReplyText" placeholder="напр.: Принял, скоро отвечу!" />
+
+        <label class="check-row">
+          <input id="ruleRequireConfirm" type="checkbox" checked />
+          <span>🛡️ Спрашивать подтверждение перед запуском скрипта/ответа</span>
+        </label>
+        <label class="check-row">
+          <input id="ruleEnabled" type="checkbox" checked />
+          <span>✅ Правило активно</span>
+        </label>
+      </div>
+
+      <div class="row">
+        <button class="success" onclick="saveChatRule()">💾 Сохранить правило</button>
+        <button class="secondary" onclick="closeAllDrawers()">Отмена</button>
+      </div>
     </div>
   </aside>
 </div>
@@ -3588,7 +3735,262 @@
         waB.textContent = on ? "включён ✅" : "выкл";
       }
       scheduleUniformHeightSync();
+      await refreshChatRules();
     } catch (e) {}
+  }
+
+  let cachedChatRules = [];
+  let defaultChatSortPrompt = "";
+
+  async function refreshChatRules() {
+    try {
+      const data = await fetch("/api/chats/rules").then(r => r.json());
+      cachedChatRules = data.rules || [];
+      defaultChatSortPrompt = data.default_sort_prompt || "";
+      const sched = data.scheduler || {};
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+      const enEl = document.getElementById("chatSchedEnabled");
+      if (enEl) enEl.checked = Boolean(sched.enabled);
+      const qs = document.getElementById("chatQuietStart");
+      if (qs && sched.quiet_start) qs.value = sched.quiet_start;
+      const qe = document.getElementById("chatQuietEnd");
+      if (qe && sched.quiet_end) qe.value = sched.quiet_end;
+      const qr = document.getElementById("chatQuietRespect");
+      if (qr) qr.checked = Boolean(sched.respect_quiet_hours);
+      const sb = document.getElementById("chatSchedBadge");
+      if (sb) {
+        sb.className = sched.enabled ? "badge ok" : "badge";
+        sb.textContent = sched.enabled ? "активен ✅" : "выкл (0% нагрузки)";
+      }
+
+      const modeLabels = {
+        digest: "📰 Выжимка",
+        watch_person: "👤 Слежение",
+        trigger: "⚡ Триггер",
+      };
+      const chatNameOf = (cid) => {
+        const found = cachedWebChats.find(c => c.id === cid);
+        return found ? found.name : cid;
+      };
+
+      const rulesHost = document.getElementById("chatRulesList");
+      if (rulesHost) {
+        rulesHost.innerHTML = cachedChatRules.length
+          ? cachedChatRules.map(r => {
+            const schedTxt = r.daily_time
+              ? `ежедневно в ${r.daily_time}`
+              : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
+            const conds = [];
+            if (r.dialog_filter) conds.push(`диалог: «${r.dialog_filter}»`);
+            if (r.sender_filter) conds.push(`от: «${r.sender_filter}»`);
+            if ((r.keywords || []).length) conds.push(`слова: ${r.keywords.join(", ")}`);
+            const acts = [];
+            if (r.action_ai_digest) acts.push("🧠 ИИ-сортировка");
+            if (r.action_notify_hud) acts.push("🔔 HUD");
+            if (r.action_shell_cmd) acts.push("🖥️ Скрипт");
+            if (r.action_reply_text) acts.push("✉️ Ответ");
+            return `
+              <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong>${esc(r.name)}</strong>
+                  <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                    <span class="badge">${modeLabels[r.mode] || r.mode}</span>
+                    <span class="badge ${r.enabled ? "ok" : ""}">${r.enabled ? "ВКЛ" : "ВЫКЛ"}</span>
+                  </span>
+                </div>
+                <div class="small">Чат: <strong>${esc(chatNameOf(r.chat_id))}</strong> · Расписание: <strong>${esc(schedTxt)}</strong></div>
+                ${conds.length ? `<div class="small">Если: ${esc(conds.join(" · "))}</div>` : ""}
+                <div class="small">То: ${esc(acts.join(" · ") || "только лог")}</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
+                  <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')">🧪 Тест</button>
+                  <button class="chip" onclick="runChatRuleNow('${esc(r.id)}')">▶ Проверить сейчас</button>
+                  <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')">✏️ Изменить</button>
+                  <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить">✕</button>
+                </div>
+              </div>`;
+          }).join("")
+          : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы создать выжимку, слежение или триггер!</div>';
+      }
+
+      const evs = data.events || [];
+      const evHost = document.getElementById("chatEventsList");
+      if (evHost) {
+        evHost.innerHTML = evs.length
+          ? evs.map(ev => {
+            const dt = ev.created_at ? new Date(ev.created_at * 1000).toLocaleString("ru-RU") : "";
+            return `
+              <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:5px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong>${esc(ev.rule_name)}</strong>
+                  <span class="badge">${esc(ev.chat_name)} · ${esc(dt)}</span>
+                </div>
+                <div style="font-size:0.84rem;white-space:pre-wrap;line-height:1.45;">${esc(ev.summary)}</div>
+                ${(ev.actions_taken || []).length ? `<div class="small">Действия: ${esc(ev.actions_taken.join(" · "))}</div>` : ""}
+              </div>`;
+          }).join("")
+          : '<div class="small">Пока нет сохранённых выжимок и событий. Нажми «🧪 Тест» на любом правиле или «📰 Дайджест»!</div>';
+      }
+      scheduleUniformHeightSync();
+    } catch (e) {}
+  }
+
+  function openChatRuleEditor(ruleId) {
+    const sel = document.getElementById("ruleChatId");
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    sel.innerHTML = cachedWebChats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+
+    const existing = ruleId ? cachedChatRules.find(r => r.id === ruleId) : null;
+    document.getElementById("ruleDrawerTitle").textContent = existing ? "✏️ Редактировать правило" : "⚡ Новое правило для чатов";
+    document.getElementById("ruleEditId").value = existing ? existing.id : "";
+    document.getElementById("ruleName").value = existing ? existing.name : "";
+    document.getElementById("ruleMode").value = existing ? existing.mode : "digest";
+    if (existing && existing.chat_id) sel.value = existing.chat_id;
+    document.getElementById("ruleDialogFilter").value = existing ? (existing.dialog_filter || "") : "";
+    document.getElementById("ruleSenderFilter").value = existing ? (existing.sender_filter || "") : "";
+    document.getElementById("ruleKeywords").value = existing ? (existing.keywords || []).join(", ") : "";
+    document.getElementById("ruleIntervalMin").value = existing ? String(existing.interval_minutes ?? 30) : "30";
+    document.getElementById("ruleDailyTime").value = existing ? (existing.daily_time || "") : "";
+    document.getElementById("ruleActNotify").checked = existing ? Boolean(existing.action_notify_hud) : true;
+    document.getElementById("ruleActDigest").checked = existing ? Boolean(existing.action_ai_digest) : true;
+    document.getElementById("ruleSortPrompt").value = existing ? (existing.sort_prompt || defaultChatSortPrompt) : defaultChatSortPrompt;
+    document.getElementById("ruleShellCmd").value = existing ? (existing.action_shell_cmd || "") : "";
+    document.getElementById("ruleReplyText").value = existing ? (existing.action_reply_text || "") : "";
+    document.getElementById("ruleRequireConfirm").checked = existing ? Boolean(existing.require_confirm) : true;
+    document.getElementById("ruleEnabled").checked = existing ? Boolean(existing.enabled) : true;
+    openDrawer("drawerChatRule");
+  }
+
+  async function saveChatRule() {
+    const msg = document.getElementById("chatRulesActionMsg");
+    const name = document.getElementById("ruleName").value.trim();
+    if (!name) { alert("Укажи название правила."); return; }
+    const kwRaw = document.getElementById("ruleKeywords").value || "";
+    const payload = {
+      id: document.getElementById("ruleEditId").value || null,
+      name,
+      chat_id: document.getElementById("ruleChatId").value,
+      mode: document.getElementById("ruleMode").value,
+      enabled: document.getElementById("ruleEnabled").checked,
+      dialog_filter: document.getElementById("ruleDialogFilter").value.trim(),
+      sender_filter: document.getElementById("ruleSenderFilter").value.trim(),
+      keywords: kwRaw.split(",").map(s => s.trim()).filter(Boolean),
+      interval_minutes: parseInt(document.getElementById("ruleIntervalMin").value, 10) || 0,
+      daily_time: document.getElementById("ruleDailyTime").value || "",
+      action_notify_hud: document.getElementById("ruleActNotify").checked,
+      action_ai_digest: document.getElementById("ruleActDigest").checked,
+      sort_prompt: document.getElementById("ruleSortPrompt").value.trim(),
+      action_shell_cmd: document.getElementById("ruleShellCmd").value.trim(),
+      action_reply_text: document.getElementById("ruleReplyText").value.trim(),
+      require_confirm: document.getElementById("ruleRequireConfirm").checked,
+    };
+    const resp = await fetch("/api/chats/rules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      closeAllDrawers();
+      msg.innerHTML = `<div class="ok-msg">✅ Правило «${name}» сохранено!</div>`;
+      await refreshChatRules();
+    } else {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      alert(`Ошибка сохранения: ${err.detail}`);
+    }
+  }
+
+  async function toggleChatRuleEnabled(ruleId) {
+    const r = cachedChatRules.find(x => x.id === ruleId);
+    if (!r) return;
+    await fetch("/api/chats/rules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...r, enabled: !r.enabled }),
+    });
+    await refreshChatRules();
+  }
+
+  async function deleteChatRule(ruleId) {
+    await fetch(`/api/chats/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
+    await refreshChatRules();
+  }
+
+  async function saveChatScheduler() {
+    const msg = document.getElementById("chatRulesActionMsg");
+    const resp = await fetch("/api/chats/scheduler", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        enabled: document.getElementById("chatSchedEnabled").checked,
+        quiet_start: document.getElementById("chatQuietStart").value,
+        quiet_end: document.getElementById("chatQuietEnd").value,
+        respect_quiet_hours: document.getElementById("chatQuietRespect").checked,
+      }),
+    });
+    if (resp.ok) {
+      msg.innerHTML = '<div class="ok-msg">✅ Настройки планировщика чатов сохранены.</div>';
+      await refreshChatRules();
+    }
+  }
+
+  async function testChatRulePrompt(ruleId) {
+    const r = cachedChatRules.find(x => x.id === ruleId);
+    const sampleDefault = r && r.sender_filter
+      ? `${r.sender_filter}: Привет! Срочно посмотри макеты до 18:00, дедлайн сегодня.`
+      : "Иван: Срочно! Завтра созвон в 11:00, ссылка https://meet.example.com. Также нужно проверить релиз.";
+    const sample = window.prompt("Введи тестовый текст сообщений чата для мгновенной проверки правила:", sampleDefault);
+    if (!sample || !sample.trim()) return;
+    const msg = document.getElementById("chatRulesActionMsg");
+    msg.textContent = "🧪 Проверяю правило на тестовом тексте...";
+    const resp = await fetch(`/api/chats/rules/${encodeURIComponent(ruleId)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sample_text: sample, force: true }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+    msg.innerHTML = data.matched
+      ? `<div class="ok-msg">✅ Правило сработало! Результат появился в «📰 Ленте выжимок и событий».</div>`
+      : `<div class="small">ℹ️ Условие не совпало: ${data.message}</div>`;
+    await refreshChatRules();
+    await refreshVisionAndPcStatus();
+  }
+
+  async function runChatRuleNow(ruleId) {
+    const msg = document.getElementById("chatRulesActionMsg");
+    msg.textContent = "⏳ Открываю чат через Playwright MCP и выполняю правило...";
+    const resp = await fetch(`/api/chats/rules/${encodeURIComponent(ruleId)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: true }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+    msg.innerHTML = data.matched
+      ? `<div class="ok-msg">✅ Правило выполнено! Смотри результат в ленте справа.</div>`
+      : `<div class="small">ℹ️ ${data.message || "Новых совпадений нет."}</div>`;
+    await refreshChatRules();
+    await refreshVisionAndPcStatus();
+  }
+
+  async function runDailyDigestNow() {
+    const msg = document.getElementById("chatRulesActionMsg");
+    msg.textContent = "📰 Собираю дневную выжимку по выбранным чатам...";
+    const resp = await fetch("/api/chats/digest/now", { method: "POST" });
+    const data = await resp.json();
+    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+    msg.innerHTML = data.ok
+      ? `<div class="ok-msg">📰 Обработано правил выжимки: ${data.count}. Смотри ленту справа!</div>`
+      : `<div class="err">${data.message}</div>`;
+    await refreshChatRules();
+  }
+
+  async function clearChatEvents() {
+    await fetch("/api/chats/events", { method: "DELETE" });
+    await refreshChatRules();
   }
 
   async function addWebChat() {
@@ -4497,6 +4899,61 @@
       title: "Разрешённые Telegram Chat ID",
       desc: "Белый список ID пользователей/чатов, которым разрешено управлять ассистентом через Telegram-бота.",
       ex: "Узнать свой ID можно у @userinfobot; несколько ID указываются через запятую.",
+    },
+    ruleName: {
+      title: "Название правила",
+      desc: "Понятное имя сценария, которое будет отображаться в ленте событий и алертах HUD.",
+      ex: "Например: «Выжимка рабочего Telegram», «Слежение за директором в MAX».",
+    },
+    ruleMode: {
+      title: "Режим работы правила",
+      desc: "Определяет логику обработки сообщений чата.",
+      ex: "• Дневная выжимка — собирает и сортирует всю инфу по блокам.\n• Слежение за человеком — ждёт активность указанного контакта.\n• Триггер — реагирует на конкретные фразы/слова.",
+    },
+    ruleChatId: {
+      title: "Мессенджер / веб-чат",
+      desc: "В каком именно веб-чате (MAX, Telegram, WhatsApp, свой URL) проверять сообщения.",
+      ex: "Сначала один раз войди в этот чат кнопкой «🔑 Войти».",
+    },
+    ruleDialogFilter: {
+      title: "Фильтр по диалогу / каналу",
+      desc: "Ограничивает правило конкретным названием группы, канала или переписки.",
+      ex: "Например: «Рабочий чат» или «Новости нейросетей». Оставь пустым для всего окна чата.",
+    },
+    ruleSenderFilter: {
+      title: "От конкретного человека",
+      desc: "Срабатывает, только когда в чате упоминается или пишет выбранный контакт.",
+      ex: "Например: «Иван Петров» или «@alex».",
+    },
+    ruleKeywords: {
+      title: "Ключевые фразы / слова-триггеры",
+      desc: "Правило сработает при появлении любого из указанных слов (регистр не важен).",
+      ex: "Например: «срочно, дедлайн, сервер упал, созвон».",
+    },
+    ruleIntervalMin: {
+      title: "Интервал фоновой проверки",
+      desc: "Как часто проверять чат, когда включена фоновая автопроверка. Минимум 5 минут, чтобы не нагружать ПК.",
+      ex: "Для важных чатов — 15–30 мин; для спокойных — раз в 1–3 часа или «Только вручную / по времени дня».",
+    },
+    ruleDailyTime: {
+      title: "Точное время дневной выжимки",
+      desc: "Если задать время (например 21:00), правило само сработает ровно 1 раз в день после этого часа.",
+      ex: "Идеально для итогового вечернего дайджеста без лишних проверок днём.",
+    },
+    ruleSortPrompt: {
+      title: "Промпт сортировки и выжимки (Ollama)",
+      desc: "Инструкция для локальной LLM, как именно структурировать и отсортировать найденные сообщения.",
+      ex: "По умолчанию сортирует на: 1) Срочное, 2) Задачи и даты, 3) Полезные ссылки, 4) Краткое резюме.",
+    },
+    ruleShellCmd: {
+      title: "Скрипт / команда ПК при срабатывании",
+      desc: "Локальная команда PowerShell (Windows) или bash (Linux), запускаемая при срабатывании триггера.",
+      ex: "Всегда проверяется политикой безопасности (опасные команды заблокированы).",
+    },
+    ruleReplyText: {
+      title: "Текст автоответа в чат",
+      desc: "Заготовка ответа, которая будет подготовлена при срабатывании правила.",
+      ex: "Если включён безопасный режим, ответ сначала придёт на подтверждение в HUD.",
     },
   };
 
