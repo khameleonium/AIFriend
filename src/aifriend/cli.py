@@ -377,3 +377,85 @@ def vram_unload() -> None:
         console.print(f"[green]Unloaded from Ollama VRAM:[/green] {', '.join(unloaded)}")
     else:
         console.print("[yellow]No loaded Ollama models found (or Ollama is not running).[/yellow]")
+
+
+@app.command("setup")
+def setup_wizard(
+    auto: bool = typer.Option(
+        False,
+        "--auto",
+        help="Automatically install/start all missing components without prompts.",
+    ),
+    required_only: bool = typer.Option(
+        False,
+        "--required-only",
+        help="With --auto, install only core/required components (skip optional Music/Cloning).",
+    ),
+) -> None:
+    """Beginner-friendly diagnostics & 1-click automatic installer for all components."""
+    from aifriend.setup_center import SetupManager
+
+    settings = load_settings()
+    mgr = SetupManager(settings)
+    report = asyncio.run(mgr.inspect_all())
+
+    console.print(
+        Panel(
+            f"[bold]ОС:[/bold] {report['os']}\n"
+            f"[bold]Папка моделей:[/bold] {report['models_dir']}\n"
+            f"[bold]Свободно на диске:[/bold] {report['disk_free_gb']} ГБ\n"
+            f"[bold]Готово компонентов:[/bold] {report['ready_count']} из {report['total_count']}",
+            title="AIFriend v2 — Мастер диагностики и установки",
+            border_style="cyan",
+        )
+    )
+
+    icons = {
+        "ready": "[green]✅[/green]",
+        "stopped": "[yellow]🟡[/yellow]",
+        "warning": "[yellow]⚠️[/yellow]",
+        "missing": "[red]❌[/red]",
+    }
+    for it in report["items"]:
+        icon = icons.get(it["status"], "•")
+        console.print(f"{icon} [bold]{it['title']}[/bold] ({it['disk_hint']})")
+        console.print(f"    Статус: {it['summary']}")
+        if it["status"] != "ready":
+            console.print(f"    [dim]Зачем нужно: {it['why_needed']}[/dim]")
+            console.print(f"    [dim]Вручную: {it['manual_guide'].splitlines()[0]}[/dim]")
+
+    if not auto:
+        console.print(
+            "\n[cyan]Совет:[/cyan] запустите [bold]aifriend setup --auto[/bold] "
+            "или откройте веб-студию ([bold]aifriend run[/bold]) -> вкладка «🛠️ Мастер настройки»."
+        )
+        return
+
+    targets = [
+        it["id"]
+        for it in report["items"]
+        if it["can_auto_install"]
+        and it["status"] != "ready"
+        and (not required_only or it["required"])
+    ]
+    if not targets:
+        console.print("\n[bold green]Все компоненты уже установлены и готовы![/bold green]")
+        return
+
+    async def _install_all() -> None:
+        for cid in targets:
+            console.print(f"\n[bold cyan]>>> Устанавливаю: {cid}...[/bold cyan]")
+            res = await mgr.run_install_action(
+                cid, on_progress=lambda m, p: console.print(f"  • {m}")
+            )
+            if res.get("ok"):
+                console.print(f"  [green]✅ {res.get('message')}[/green]")
+            else:
+                diag = res.get("diagnosis") or {}
+                console.print(f"  [red]❌ {diag.get('summary')}[/red]")
+                for c in diag.get("causes", []):
+                    console.print(f"     Причина: {c}")
+                for s in diag.get("steps", []):
+                    console.print(f"     Решение: {s}")
+
+    asyncio.run(_install_all())

@@ -228,6 +228,27 @@
       margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.8rem;
       background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: #fde68a;
     }
+    .setup-alert {
+      display: none; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+      background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.45);
+      color: #fde68a; font-size: 0.88rem; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .setup-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 12px; }
+    @media (max-width: 920px) { .setup-grid { grid-template-columns: 1fr; } }
+    .setup-card {
+      padding: 14px; border-radius: 12px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .setup-card.ready { border-color: rgba(34,197,94,.35); }
+    .setup-card.missing { border-color: rgba(239,68,68,.45); }
+    .setup-card.stopped, .setup-card.warning { border-color: rgba(245,158,11,.45); }
+    .diag-box {
+      margin-top: 6px; padding: 10px 12px; border-radius: 9px;
+      background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4);
+      font-size: 0.8rem; color: #fecaca;
+    }
+    .diag-box ul { margin: 5px 0 6px 18px; padding: 0; }
   </style>
 </head>
 <body>
@@ -260,11 +281,18 @@
     <div id="actHistory" class="act-history" style="display:none;"></div>
   </div>
 
+  <!-- BEGINNER FIRST-RUN ALERT (SHOWN ONLY IF COMPONENTS ARE MISSING) -->
+  <div id="setupAlert" class="setup-alert">
+    <span id="setupAlertText">⚠️ Не все компоненты установлены.</span>
+    <button style="padding:6px 12px;font-size:0.82rem;" onclick="switchTab('setup')">🛠️ Открыть Мастер настройки</button>
+  </div>
+
   <nav class="tabs">
     <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Voice Lab</button>
     <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Music Lab (ACE-Step 1.5)</button>
     <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Распознавание (STT)</button>
     <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')">🟢 Live HUD</button>
+    <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')">🛠️ Мастер настройки</button>
     <a class="tab-btn" href="/hud" target="_blank" style="margin-left:auto;font-size:0.8rem;padding:7px 12px;">↗ HUD в отдельном окне</a>
   </nav>
 
@@ -758,6 +786,25 @@
       </div>
     </div>
   </section>
+
+  <!-- ==================== TAB 5: SETUP & DIAGNOSTICS CENTER ==================== -->
+  <section id="tab-setup" class="tab-panel">
+    <div class="card">
+      <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <div>
+          <h2 style="margin:0;">🛠️ Мастер настройки и диагностики AIFriend v2</h2>
+          <div id="setupOverviewText" class="small" style="margin-top:4px;">Проверяю систему, библиотеки и модели...</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="installReqBtn" class="success" onclick="installAllMissing(false)">⚡ Установить базовое</button>
+          <button id="installAllBtn" class="purple" onclick="installAllMissing(true)">🚀 Установить всё недостающее</button>
+          <button class="secondary" onclick="refreshSetup()">↻ Перепроверить</button>
+        </div>
+      </div>
+      <div id="setupActionMsg" class="small"></div>
+      <div id="setupCards" class="setup-grid">Загрузка диагностики...</div>
+    </div>
+  </section>
 </div>
 
 <script>
@@ -775,6 +822,7 @@
   let savedState = {};
   let saveStateTimer = null;
   let lastSucceededMusicRef = null;
+  let lastSetupTaskDone = null;
   let activeVoiceFromServer = "default";
   let audioCtx = null, micStream = null, micProcessor = null, recordedBuffers = [], isRecording = false;
   let sampleCtx = null, sampleStream = null, sampleProc = null, sampleBuffers = [], isRecordingSample = false;
@@ -1105,6 +1153,14 @@
 
       const runningMusic = active.find(a => a.kind === "music");
       document.getElementById("genMusicBtn").disabled = Boolean(runningMusic);
+
+      // Refresh Setup Center whenever a setup installation task finishes or fails
+      const doneSetup = recent.find(r => r.kind === "setup" && r.status !== "running");
+      if (doneSetup && `${doneSetup.id}:${doneSetup.status}` !== lastSetupTaskDone) {
+        lastSetupTaskDone = `${doneSetup.id}:${doneSetup.status}`;
+        await refreshSetup();
+        await refreshMusic();
+      }
     } catch (e) {}
   }
 
@@ -1174,6 +1230,108 @@
     await refreshPresets();
     await loadMusicStyles();
     await refreshMusic();
+    await refreshSetup();
+    await pollActivity();
+  }
+
+  async function refreshSetup() {
+    try {
+      const data = await fetch("/api/setup/status").then(r => r.json());
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const tabBtn = document.getElementById("tabBtn-setup");
+      if (data.missing_any === 0) {
+        tabBtn.textContent = "🛠️ Настройка ✅";
+      } else {
+        tabBtn.textContent = `🛠️ Мастер настройки (${data.missing_any})`;
+      }
+
+      const alertEl = document.getElementById("setupAlert");
+      if (data.missing_required > 0) {
+        alertEl.style.display = "flex";
+        document.getElementById("setupAlertText").textContent =
+          `⚠️ Для базовой работы не хватает ${data.missing_required} компонент(ов). Открой «Мастер настройки» — программа объяснит что нужно и установит всё автоматически!`;
+      } else {
+        alertEl.style.display = "none";
+      }
+
+      document.getElementById("setupOverviewText").innerHTML =
+        `ОС: <strong>${esc(data.os)}</strong> · Готово <strong>${data.ready_count} из ${data.total_count}</strong> · ` +
+        `Папка моделей: <code>${esc(data.models_dir)}</code> · Свободно: <strong>${data.disk_free_gb} ГБ</strong>`;
+
+      const statusMeta = {
+        ready: { icon: "✅", label: "Готово", cls: "ok" },
+        stopped: { icon: "🟡", label: "Не запущено", cls: "" },
+        warning: { icon: "⚠️", label: "Внимание", cls: "" },
+        missing: { icon: "❌", label: "Не установлено", cls: "off" },
+      };
+
+      document.getElementById("setupCards").innerHTML = (data.items || []).map(it => {
+        const sm = statusMeta[it.status] || statusMeta.warning;
+        const diag = it.last_diagnosis;
+        const diagHtml = diag ? `
+          <div class="diag-box">
+            <strong>❌ ${esc(diag.summary)}</strong>
+            ${diag.causes && diag.causes.length ? `<div><strong>Возможные причины:</strong><ul>${diag.causes.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
+            ${diag.steps && diag.steps.length ? `<div><strong>Как исправить:</strong><ul>${diag.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+            <details class="recipe-details" style="margin-top:4px;">
+              <summary style="color:#fca5a5;">Технические подробности ошибки</summary>
+              <pre>${esc(diag.raw_error)}</pre>
+            </details>
+          </div>` : "";
+        return `
+          <div class="setup-card ${it.status}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <strong>${esc(it.title)}</strong>
+                ${it.required ? '<span class="style-tag" style="margin-left:6px;">Базовый</span>' : '<span class="style-tag purple" style="margin-left:6px;">Опционально</span>'}
+              </div>
+              <span class="badge ${sm.cls}">${sm.icon} ${sm.label}</span>
+            </div>
+            <div style="font-size:0.84rem;">${esc(it.summary)}</div>
+            <div class="small">💡 <strong>Зачем нужен:</strong> ${esc(it.why_needed)} · Размер: <strong>${esc(it.disk_hint)}</strong></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+              ${it.can_auto_install ? `<button style="padding:6px 12px;font-size:0.8rem;" onclick="installSetupComponent('${it.id}')">${esc(it.auto_action_label)}</button>` : ""}
+            </div>
+            <details class="recipe-details">
+              <summary>📖 Где найти и как установить вручную</summary>
+              <pre>${esc(it.manual_guide)}</pre>
+            </details>
+            ${diagHtml}
+          </div>`;
+      }).join("");
+    } catch (e) {}
+  }
+
+  async function installSetupComponent(componentId) {
+    const msg = document.getElementById("setupActionMsg");
+    msg.innerHTML = `<div class="ok-msg">⏳ Запускаю установку «${componentId}» — следи за прогрессом в верхней панели!</div>`;
+    const resp = await fetch("/api/setup/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ component_id: componentId }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) msg.innerHTML = `<div class="err">${data.detail}</div>`;
+    await pollActivity();
+  }
+
+  async function installAllMissing(includeOptional) {
+    const msg = document.getElementById("setupActionMsg");
+    msg.innerHTML = '<div class="ok-msg">🚀 Собираю очередь недостающих компонентов...</div>';
+    const resp = await fetch("/api/setup/install-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ include_optional: includeOptional }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      msg.innerHTML = `<div class="err">${data.detail}</div>`;
+      return;
+    }
+    msg.innerHTML = data.targets && data.targets.length
+      ? `<div class="ok-msg">🚀 Запущена автоустановка (${data.targets.join(", ")}). Прогресс отображается в верхней панели!</div>`
+      : `<div class="ok-msg">✅ ${data.message || "Всё уже установлено!"}</div>`;
     await pollActivity();
   }
 

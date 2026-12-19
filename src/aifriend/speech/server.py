@@ -35,6 +35,7 @@ from aifriend.music import (
 )
 from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
+from aifriend.setup_center import SetupManager
 from aifriend.speech.base import TTSRequest
 from aifriend.speech.stt_engines import STTManager
 from aifriend.speech.tts_engines import TTSManager
@@ -120,6 +121,14 @@ class StudioPresetPayload(BaseModel):
     config: dict[str, Any]
 
 
+class SetupInstallPayload(BaseModel):
+    component_id: str = Field(..., min_length=1)
+
+
+class SetupInstallAllPayload(BaseModel):
+    include_optional: bool = True
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     cfg = settings or load_settings()
@@ -134,6 +143,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     music_dir = data_dir / "music"
     music_gallery = MusicTrackGallery(music_dir)
     music_client = AceStepClient(cfg)
+    setup_mgr = SetupManager(cfg)
+    setup_errors: dict[str, dict[str, Any]] = {}
     activity = ActivityTracker()
     studio_store = StudioStateStore(data_dir)
     bg_tasks: set[asyncio.Task[Any]] = set()
@@ -461,6 +472,88 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if not studio_store.delete_preset(preset_id):
             raise HTTPException(status_code=404, detail="Пресет не найден.")
         return {"deleted": preset_id}
+
+    # ------------------------------------------------------------------
+    # Beginner-Friendly Setup, Diagnostics & 1-Click Auto-Installer
+    # ------------------------------------------------------------------
+    @app.get("/api/setup/status")
+    async def setup_status() -> dict[str, Any]:
+        report = await setup_mgr.inspect_all()
+        for item in report["items"]:
+            cid = item["id"]
+            if item["status"] == "ready":
+                setup_errors.pop(cid, None)
+            elif cid in setup_errors:
+                item["last_diagnosis"] = setup_errors[cid]
+        return report
+
+    async def _run_setup_job(task_id: str, component_ids: list[str]) -> None:
+        total = max(1, len(component_ids))
+        failed_any: list[str] = []
+        for idx, cid in enumerate(component_ids):
+            base_pct = (idx / total) * 100.0
+
+            def _progress(msg: str, pct: float | None, _base: float = base_pct) -> None:
+                scaled = (
+                    round(_base + (pct / total), 1)
+                    if isinstance(pct, (int, float))
+                    else round(_base, 1)
+                )
+                activity.update(task_id, detail=msg, progress_pct=scaled)
+
+            result = await setup_mgr.run_install_action(cid, on_progress=_progress)
+            if result.get("ok"):
+                setup_errors.pop(cid, None)
+            else:
+                diag = result.get("diagnosis") or {}
+                setup_errors[cid] = diag
+                failed_any.append(f"{cid}: {diag.get('summary', 'Ошибка установки')}")
+
+        if failed_any:
+            activity.fail(task_id, error=" · ".join(failed_any))
+        else:
+            activity.succeed(
+                task_id,
+                detail="Установка и настройка выбранных компонентов успешно завершена!",
+            )
+
+    @app.post("/api/setup/install")
+    async def setup_install_one(payload: SetupInstallPayload) -> dict[str, Any]:
+        cid = payload.component_id.strip()
+        setup_errors.pop(cid, None)
+        task_id = activity.start(
+            kind="setup",
+            title=f"Установка компонента: {cid}",
+            detail="Запускаю автоматическую установку...",
+        )
+        job = asyncio.create_task(_run_setup_job(task_id, [cid]))
+        bg_tasks.add(job)
+        job.add_done_callback(bg_tasks.discard)
+        return {"task_id": task_id, "component_id": cid}
+
+    @app.post("/api/setup/install-all")
+    async def setup_install_all(payload: SetupInstallAllPayload) -> dict[str, Any]:
+        report = await setup_mgr.inspect_all()
+        targets = [
+            it["id"]
+            for it in report["items"]
+            if it["can_auto_install"]
+            and it["status"] != "ready"
+            and (payload.include_optional or it["required"])
+        ]
+        if not targets:
+            return {"task_id": "", "targets": [], "message": "Все выбранные компоненты уже готовы!"}
+        for cid in targets:
+            setup_errors.pop(cid, None)
+        task_id = activity.start(
+            kind="setup",
+            title=f"Автоустановка ({len(targets)} комп.)",
+            detail=f"В очереди: {', '.join(targets)}",
+        )
+        job = asyncio.create_task(_run_setup_job(task_id, targets))
+        bg_tasks.add(job)
+        job.add_done_callback(bg_tasks.discard)
+        return {"task_id": task_id, "targets": targets}
 
     # ------------------------------------------------------------------
     # Music Lab (ACE-Step 1.5 + Ollama AI Lyricist + Track Gallery)
