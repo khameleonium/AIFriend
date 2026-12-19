@@ -249,6 +249,14 @@
       font-size: 0.8rem; color: #fecaca;
     }
     .diag-box ul { margin: 5px 0 6px 18px; padding: 0; }
+    .mic-meter-wrap {
+      height: 8px; border-radius: 999px; background: #0b101b; border: 1px solid var(--border);
+      overflow: hidden; margin: 8px 0 12px;
+    }
+    .mic-meter-bar {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #3b82f6, #8b5cf6);
+      transition: width .12s linear;
+    }
   </style>
 </head>
 <body>
@@ -774,15 +782,80 @@
     </div>
   </section>
 
-  <!-- ==================== TAB 4: INLINE LIVE HUD ==================== -->
+  <!-- ==================== TAB 4: INLINE LIVE HUD & ASSISTANT ==================== -->
   <section id="tab-hud" class="tab-panel">
-    <div class="card" style="max-width: 820px;">
-      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-        <h2 style="margin:0;">🟢 Live HUD (без перезагрузки страницы и сброса процессов)</h2>
-        <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
+    <div class="grid">
+      <div>
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+            <h2 style="margin:0;">🟢 Живой ассистент (Чат + Голос)</h2>
+            <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
+          </div>
+          <div class="mic-meter-wrap" title="Уровень микрофона в реальном времени">
+            <div id="hudMicMeter" class="mic-meter-bar"></div>
+          </div>
+
+          <div id="hudFeed" class="hud-feed" style="height: 360px;">
+            <div class="hud-msg assistant">Привет! Я AIFriend v2. Можешь написать мне ниже, нажать «🎙️ Сказать фразу» или запустить постоянный голосовой диалог справа.</div>
+          </div>
+
+          <div class="row" style="margin-top: 10px;">
+            <input id="hudChatInput" placeholder="Напиши вопрос ассистенту (Enter — отправить)..."
+                   onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendHudChat(); }" />
+            <button id="hudSendBtn" style="flex:0 0 auto;" onclick="sendHudChat()">➤ Отправить</button>
+            <button id="hudOneShotMicBtn" class="purple" style="flex:0 0 auto;" onclick="toggleHudOneShotMic()">🎙️ Сказать фразу</button>
+          </div>
+          <div class="row" style="margin-top: 8px; justify-content: space-between;">
+            <div id="hudChatStatus" class="small">Готов к диалогу</div>
+            <button class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.8rem;" onclick="clearHudChat()">🧹 Очистить диалог</button>
+          </div>
+          <audio id="hudReplyAudio" controls style="display:none;margin-top:8px;"></audio>
+        </div>
       </div>
-      <div id="hudFeed" class="hud-feed">
-        <div class="hud-msg assistant">Live HUD подключён. Все фоновые задачи (музыка, озвучка, скачивание) видны в верхней панели и продолжают работать при переключении вкладок.</div>
+
+      <div>
+        <div class="card">
+          <h2>🎙️ Пульт живого микрофона (Full-Duplex)</h2>
+          <div class="small" style="margin-bottom:10px;">
+            Непрерывное прослушивание через локальный микрофон (Silero VAD + GigaAM v3 + Ollama + потоковая озвучка по предложениям + перебивание голосом).
+          </div>
+          <div class="row" style="margin-bottom: 10px;">
+            <button id="hudStartVoiceBtn" class="success" onclick="startLiveVoice()">🎙️ Запустить микрофон</button>
+            <button id="hudStopVoiceBtn" class="danger" onclick="stopLiveVoice()" disabled>⏹ Остановить</button>
+            <button class="secondary" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋ Прервать</button>
+          </div>
+
+          <label for="hudMicSelect">Микрофон (вход)</label>
+          <select id="hudMicSelect"></select>
+
+          <label for="hudSpkSelect">Динамики / Наушники (выход ПК)</label>
+          <select id="hudSpkSelect"></select>
+
+          <div class="row">
+            <div>
+              <label for="hudWebMode">🌐 Веб-поиск (DuckDuckGo)</label>
+              <select id="hudWebMode" onchange="scheduleSaveState()">
+                <option value="auto">Авто (по смыслу вопроса)</option>
+                <option value="always">Всегда искать в вебе</option>
+                <option value="off">Выкл (только локальная LLM)</option>
+              </select>
+            </div>
+            <div>
+              <label for="hudSpeakTarget">🔊 Озвучка ответов чата</label>
+              <select id="hudSpeakTarget" onchange="scheduleSaveState()">
+                <option value="browser">В браузере (плеер)</option>
+                <option value="server">Потоково на колонках ПК</option>
+                <option value="none">Без озвучки (только текст)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="check-row">
+            <input id="hudWakeWord" type="checkbox" onchange="scheduleSaveState()" />
+            <span id="hudWakeWordsLabel">Ждать ключевое слово перед ответом (Джарвис / Друг / Ассистент)</span>
+          </label>
+          <div id="hudVoiceMsg" class="small" style="margin-top:8px;"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -1231,6 +1304,7 @@
     await loadMusicStyles();
     await refreshMusic();
     await refreshSetup();
+    await refreshAssistantStatus();
     await pollActivity();
   }
 
@@ -2138,11 +2212,160 @@
     }
   }
 
+  let hudMicCtx = null, hudMicStream = null, hudMicProc = null, hudMicBufs = [], hudMicRec = false;
+
+  async function refreshAssistantStatus() {
+    try {
+      const data = await fetch("/api/assistant/status").then(r => r.json());
+      const micSel = document.getElementById("hudMicSelect");
+      const spkSel = document.getElementById("hudSpkSelect");
+      const inputs = (data.devices && data.devices.inputs) || [];
+      const outputs = (data.devices && data.devices.outputs) || [];
+      micSel.innerHTML = '<option value="">По умолчанию (системный)</option>' +
+        inputs.map(d => `<option value="${d.id}">${d.is_default ? "★ " : ""}${d.name}</option>`).join("");
+      spkSel.innerHTML = '<option value="">По умолчанию (системный)</option>' +
+        outputs.map(d => `<option value="${d.id}">${d.is_default ? "★ " : ""}${d.name}</option>`).join("");
+      if (data.input_device !== null && data.input_device !== undefined) micSel.value = String(data.input_device);
+      if (data.output_device !== null && data.output_device !== undefined) spkSel.value = String(data.output_device);
+
+      document.getElementById("hudStartVoiceBtn").disabled = Boolean(data.running);
+      document.getElementById("hudStopVoiceBtn").disabled = !Boolean(data.running);
+      if (data.wake_words && data.wake_words.length) {
+        document.getElementById("hudWakeWordsLabel").textContent =
+          `Ждать ключевое слово перед ответом (${data.wake_words.join(", ")})`;
+      }
+    } catch (e) {}
+  }
+
+  async function startLiveVoice() {
+    const msg = document.getElementById("hudVoiceMsg");
+    msg.innerHTML = '<span class="small">⏳ Запускаю живой микрофон...</span>';
+    const inVal = document.getElementById("hudMicSelect").value;
+    const outVal = document.getElementById("hudSpkSelect").value;
+    const resp = await fetch("/api/assistant/voice/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        require_wake_word: document.getElementById("hudWakeWord").checked,
+        web_mode: document.getElementById("hudWebMode").value,
+        speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
+        input_device: inVal !== "" ? parseInt(inVal, 10) : null,
+        output_device: outVal !== "" ? parseInt(outVal, 10) : null,
+      }),
+    });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<div class="ok-msg">🎙️ ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
+    await refreshAssistantStatus();
+  }
+
+  async function stopLiveVoice() {
+    await fetch("/api/assistant/voice/stop", { method: "POST" });
+    document.getElementById("hudMicMeter").style.width = "0%";
+    document.getElementById("hudVoiceMsg").innerHTML = '<div class="small">Микрофон остановлен.</div>';
+    await refreshAssistantStatus();
+  }
+
+  async function interruptLiveVoice() {
+    await fetch("/api/assistant/voice/interrupt", { method: "POST" });
+    const audioEl = document.getElementById("hudReplyAudio");
+    if (audioEl) { audioEl.pause(); audioEl.currentTime = 0; }
+  }
+
+  async function sendHudChat(overrideText = null) {
+    const input = document.getElementById("hudChatInput");
+    const text = (overrideText !== null ? overrideText : input.value).trim();
+    if (!text) return;
+    if (overrideText === null) input.value = "";
+
+    const btn = document.getElementById("hudSendBtn");
+    const status = document.getElementById("hudChatStatus");
+    const speakTarget = document.getElementById("hudSpeakTarget").value;
+    btn.disabled = true;
+    status.textContent = "⏳ Ассистент думает...";
+    try {
+      const resp = await fetch("/api/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          web_mode: document.getElementById("hudWebMode").value,
+          speak: speakTarget !== "none",
+          speak_target: speakTarget,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        status.innerHTML = `<span class="err">${data.detail}</span>`;
+        return;
+      }
+      status.textContent = data.used_web_search ? "✅ Ответил с веб-поиском" : "✅ Ответил";
+      if (data.audio_base64) {
+        const audioEl = document.getElementById("hudReplyAudio");
+        audioEl.src = `data:audio/wav;base64,${data.audio_base64}`;
+        audioEl.style.display = "block";
+        audioEl.play().catch(() => {});
+      }
+    } catch (e) {
+      status.innerHTML = `<span class="err">${e}</span>`;
+    } finally {
+      btn.disabled = false;
+      pollActivity();
+    }
+  }
+
+  async function clearHudChat() {
+    await fetch("/api/assistant/clear", { method: "POST" });
+    document.getElementById("hudFeed").innerHTML =
+      '<div class="hud-msg assistant">История диалога очищена. Готов к новому разговору!</div>';
+  }
+
+  async function toggleHudOneShotMic() {
+    const btn = document.getElementById("hudOneShotMicBtn");
+    const status = document.getElementById("hudChatStatus");
+    if (!hudMicRec) {
+      hudMicBufs = [];
+      hudMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      hudMicCtx = new AudioContext();
+      const src = hudMicCtx.createMediaStreamSource(hudMicStream);
+      hudMicProc = hudMicCtx.createScriptProcessor(4096, 1, 1);
+      hudMicProc.onaudioprocess = (e) => hudMicBufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      src.connect(hudMicProc);
+      hudMicProc.connect(hudMicCtx.destination);
+      hudMicRec = true;
+      btn.textContent = "■ Отправить голос";
+      btn.className = "danger";
+      status.textContent = "🎙️ Говорите вопрос, затем нажмите «■ Отправить голос»...";
+    } else {
+      hudMicRec = false;
+      const sr = hudMicCtx.sampleRate;
+      hudMicProc.disconnect();
+      hudMicStream.getTracks().forEach(t => t.stop());
+      await hudMicCtx.close();
+      btn.textContent = "🎙️ Сказать фразу";
+      btn.className = "purple";
+      status.textContent = "⏳ Распознаю речь (GigaAM v3)...";
+
+      const wavBlob = encodeWav16kMono(hudMicBufs, sr);
+      const fd = new FormData();
+      fd.append("file", wavBlob, "question.wav");
+      fd.append("engine", document.getElementById("sttEngine").value || "gigaam_v3");
+      fd.append("language", "ru");
+      const sttResp = await fetch("/api/transcribe", { method: "POST", body: fd });
+      const sttData = await sttResp.json();
+      if (!sttResp.ok || !sttData.text) {
+        status.textContent = "Не удалось расслышать речь, попробуй ещё раз.";
+        return;
+      }
+      await sendHudChat(sttData.text);
+    }
+  }
+
   function connectInlineHUD() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/ws/hud`);
     const feed = document.getElementById("hudFeed");
     const pill = document.getElementById("hudStatePill");
+    const meter = document.getElementById("hudMicMeter");
     const add = (role, txt) => {
       if (!txt) return;
       const d = document.createElement("div");
@@ -2154,8 +2377,14 @@
     ws.onmessage = (m) => {
       const data = JSON.parse(m.data);
       const ev = data.event || {};
-      pill.textContent = ev.detail ? `${ev.state} — ${ev.detail}` : (ev.state || "IDLE");
+      if (typeof ev.mic_level === "number") {
+        meter.style.width = `${Math.min(100, Math.round(ev.mic_level * 100))}%`;
+      }
+      if (ev.detail || (ev.state && ev.mic_level === null)) {
+        pill.textContent = ev.detail ? `${ev.state} — ${ev.detail}` : (ev.state || "IDLE");
+      }
       if (data.type === "snapshot") {
+        if ((data.history || []).length) feed.innerHTML = "";
         (data.history || []).forEach(h => add(h.role, h.text));
       } else {
         if (ev.user_text) add("user", ev.user_text);

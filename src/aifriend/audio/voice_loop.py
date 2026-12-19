@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
 import httpx
 import numpy as np
 
+from aifriend.assistant import AssistantSession
 from aifriend.audio.duplex import AcousticEchoGate, InterruptibleAudioPlayer, stream_microphone
 from aifriend.audio.vad import SpeechSegmenter, VADConfig
 from aifriend.audio.wake_word import WakeWordMatcher
@@ -43,14 +44,31 @@ class VoiceAssistantLoop:
         *,
         on_event: Callable[[VoiceEvent], None] | None = None,
         load_neural_vad: bool = True,
+        session: AssistantSession | None = None,
+        transcribe_fn: Callable[[np.ndarray], Awaitable[str]] | None = None,
+        synthesize_fn: Callable[[str], Awaitable[bytes]] | None = None,
+        input_device: int | None = None,
+        output_device: int | None = None,
+        web_mode: str = "auto",
+        speak_replies: bool = True,
     ) -> None:
         self.settings = settings
         self.on_event = on_event
+        self.session = session
+        self._transcribe_fn = transcribe_fn
+        self._synthesize_fn = synthesize_fn
+        self.input_device = input_device
+        self.output_device = output_device
+        self.web_mode = web_mode
+        self.speak_replies = speak_replies
         self.speech_base_url = (
             f"http://{settings.speech_server.host}:{settings.speech_server.port}"
         )
         self.echo_gate = AcousticEchoGate(enabled=settings.audio.aec_enabled)
-        self.player = InterruptibleAudioPlayer(echo_gate=self.echo_gate)
+        self.player = InterruptibleAudioPlayer(
+            echo_gate=self.echo_gate,
+            output_device=output_device,
+        )
         self.matcher = WakeWordMatcher(
             wake_words=settings.audio.wake_words,
             stop_words=settings.audio.stop_words,
@@ -100,6 +118,8 @@ class VoiceAssistantLoop:
         self._emit("IDLE", "Выключено")
 
     async def transcribe_utterance(self, audio_f32: np.ndarray) -> str:
+        if self._transcribe_fn is not None:
+            return (await self._transcribe_fn(audio_f32)).strip()
         wav_bytes, _ = float_audio_to_wav_bytes(audio_f32, self.settings.audio.sample_rate)
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
@@ -111,6 +131,8 @@ class VoiceAssistantLoop:
             return str(resp.json().get("text", "")).strip()
 
     async def synthesize_sentence(self, sentence: str) -> bytes:
+        if self._synthesize_fn is not None:
+            return await self._synthesize_fn(sentence)
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 f"{self.speech_base_url}/v1/audio/speech",
@@ -123,26 +145,56 @@ class VoiceAssistantLoop:
             resp.raise_for_status()
             return resp.content
 
-    async def process_user_text(self, query: str, bridge: JarvisBridge) -> str:
-        """Query OpenJarvis, split response into sentences, synthesize and play with barge-in."""
+    async def process_user_text(
+        self,
+        query: str,
+        bridge: JarvisBridge | None = None,
+    ) -> str:
+        """Stream LLM reply sentence-by-sentence into TTS & speaker with instant barge-in."""
         self._cancel_turn.clear()
         self._emit("THINKING", "Думаю...", user_text=query)
 
-        result = await asyncio.to_thread(bridge.ask, query)
-        reply = str(result.get("content") or "").strip()
-        if not reply or self._cancel_turn.is_set():
-            return reply
+        if self.session is not None:
+            spoken_parts: list[str] = []
+            used_web = False
+            async for sentence, web_flag in self.session.stream_sentences(
+                query, web_mode=self.web_mode
+            ):
+                if self._cancel_turn.is_set():
+                    break
+                used_web = web_flag
+                spoken_parts.append(sentence)
+                detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
+                self._emit("SPEAKING", detail)
+                if self.speak_replies:
+                    wav_bytes = await self.synthesize_sentence(sentence)
+                    if self._cancel_turn.is_set():
+                        break
+                    finished = await self.player.play_wav(wav_bytes)
+                    if not finished:
+                        break
+            reply = " ".join(spoken_parts).strip()
+            if reply:
+                self._emit("SPEAKING", "Готово", assistant_text=reply)
+        else:
+            if bridge is None:
+                raise RuntimeError("Either session or bridge must be provided.")
+            result = await asyncio.to_thread(bridge.ask, query)
+            reply = str(result.get("content") or "").strip()
+            if not reply or self._cancel_turn.is_set():
+                return reply
 
-        self._emit("SPEAKING", "Отвечаю...", assistant_text=reply)
-        for sentence in split_sentences(reply):
-            if self._cancel_turn.is_set():
-                break
-            wav_bytes = await self.synthesize_sentence(sentence)
-            if self._cancel_turn.is_set():
-                break
-            finished = await self.player.play_wav(wav_bytes)
-            if not finished:
-                break
+            self._emit("SPEAKING", "Отвечаю...", assistant_text=reply)
+            if self.speak_replies:
+                for sentence in split_sentences(reply):
+                    if self._cancel_turn.is_set():
+                        break
+                    wav_bytes = await self.synthesize_sentence(sentence)
+                    if self._cancel_turn.is_set():
+                        break
+                    finished = await self.player.play_wav(wav_bytes)
+                    if not finished:
+                        break
 
         if not self._cancel_turn.is_set():
             self._followup_until = time.monotonic() + self.settings.audio.followup_window_sec
@@ -152,7 +204,7 @@ class VoiceAssistantLoop:
     async def handle_utterance(
         self,
         audio_f32: np.ndarray,
-        bridge: JarvisBridge,
+        bridge: JarvisBridge | None = None,
         *,
         require_wake_word: bool = True,
     ) -> str | None:
@@ -179,15 +231,27 @@ class VoiceAssistantLoop:
         return await self.process_user_text(query, bridge)
 
     async def run_forever(self, *, require_wake_word: bool = True) -> None:
-        """Main continuous microphone loop."""
+        """Main continuous microphone loop with live mic-level metering."""
         self._stop_event.clear()
         self._emit("STANDBY", f"Слушаю ({self.segmenter.backend_name})...")
-        with JarvisBridge(self.settings) as bridge:
+        last_meter_ts = 0.0
+
+        async def _consume(bridge: JarvisBridge | None) -> None:
+            nonlocal last_meter_ts
             async for chunk in stream_microphone(
                 sample_rate=self.settings.audio.sample_rate,
                 channels=self.settings.audio.channels,
+                device=self.input_device,
                 stop_event=self._stop_event,
             ):
+                now = time.monotonic()
+                if now - last_meter_ts >= 0.18:
+                    rms = float(np.sqrt(np.mean(chunk * chunk))) if chunk.size else 0.0
+                    level = min(1.0, round(rms * 8.0, 3))
+                    last_meter_ts = now
+                    if self.on_event:
+                        self.on_event(VoiceEvent(state=self.state, detail="", mic_level=level))
+
                 if self.echo_gate.should_suppress(chunk):
                     continue
                 if self.echo_gate.is_playing:
@@ -201,3 +265,9 @@ class VoiceAssistantLoop:
                         bridge,
                         require_wake_word=require_wake_word,
                     )
+
+        if self.session is not None:
+            await _consume(None)
+        else:
+            with JarvisBridge(self.settings) as bridge:
+                await _consume(bridge)

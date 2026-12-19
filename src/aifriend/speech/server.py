@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import tempfile
 from dataclasses import asdict
@@ -24,6 +25,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from aifriend import __version__
+from aifriend.assistant import AssistantSession
 from aifriend.config import Settings, load_settings
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
@@ -36,7 +38,7 @@ from aifriend.music import (
 from aifriend.platform import detect_nvidia_gpu
 from aifriend.portable import configure_portable_env
 from aifriend.setup_center import SetupManager
-from aifriend.speech.base import TTSRequest
+from aifriend.speech.base import TTSRequest, float_audio_to_wav_bytes
 from aifriend.speech.stt_engines import STTManager
 from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
@@ -129,8 +131,27 @@ class SetupInstallAllPayload(BaseModel):
     include_optional: bool = True
 
 
+class AssistantChatPayload(BaseModel):
+    text: str = Field(..., min_length=1)
+    web_mode: Literal["auto", "always", "off"] = "auto"
+    speak: bool = True
+    speak_target: Literal["browser", "server", "none"] = "browser"
+    model: str | None = None
+
+
+class AssistantVoiceStartPayload(BaseModel):
+    require_wake_word: bool = False
+    web_mode: Literal["auto", "always", "off"] = "auto"
+    speak_replies: bool = True
+    input_device: int | None = None
+    output_device: int | None = None
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
+    from aifriend.audio.duplex import list_audio_devices
+    from aifriend.audio.voice_loop import VoiceAssistantLoop, VoiceEvent
+
     cfg = settings or load_settings()
     paths = configure_portable_env(cfg)
 
@@ -145,6 +166,16 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     music_client = AceStepClient(cfg)
     setup_mgr = SetupManager(cfg)
     setup_errors: dict[str, dict[str, Any]] = {}
+    assistant_session = AssistantSession(cfg)
+    voice_runtime: dict[str, Any] = {
+        "loop": None,
+        "task": None,
+        "require_wake_word": False,
+        "web_mode": "auto",
+        "speak_replies": True,
+        "input_device": None,
+        "output_device": None,
+    }
     activity = ActivityTracker()
     studio_store = StudioStateStore(data_dir)
     bg_tasks: set[asyncio.Task[Any]] = set()
@@ -521,11 +552,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     async def setup_install_one(payload: SetupInstallPayload) -> dict[str, Any]:
         cid = payload.component_id.strip()
         setup_errors.pop(cid, None)
-        task_id = activity.start(
+        act = activity.start(
             kind="setup",
             title=f"Установка компонента: {cid}",
             detail="Запускаю автоматическую установку...",
         )
+        task_id = act.id
         job = asyncio.create_task(_run_setup_job(task_id, [cid]))
         bg_tasks.add(job)
         job.add_done_callback(bg_tasks.discard)
@@ -545,15 +577,209 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             return {"task_id": "", "targets": [], "message": "Все выбранные компоненты уже готовы!"}
         for cid in targets:
             setup_errors.pop(cid, None)
-        task_id = activity.start(
+        act = activity.start(
             kind="setup",
             title=f"Автоустановка ({len(targets)} комп.)",
             detail=f"В очереди: {', '.join(targets)}",
         )
+        task_id = act.id
         job = asyncio.create_task(_run_setup_job(task_id, targets))
         bg_tasks.add(job)
         job.add_done_callback(bg_tasks.discard)
         return {"task_id": task_id, "targets": targets}
+
+    # ------------------------------------------------------------------
+    # Live Voice & Text Assistant (Streaming Ollama + Silero/Qwen TTS + Mic)
+    # ------------------------------------------------------------------
+    def _publish_hud_event(ev: VoiceEvent) -> None:
+        try:
+            task = asyncio.get_running_loop().create_task(hud_hub.publish(ev))
+            bg_tasks.add(task)
+            task.add_done_callback(bg_tasks.discard)
+        except RuntimeError:
+            pass
+
+    async def _local_transcribe_f32(audio_f32: Any) -> str:
+        wav_bytes, _ = float_audio_to_wav_bytes(audio_f32, cfg.audio.sample_rate)
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp.write(wav_bytes)
+            tmp_path = Path(tmp.name)
+        try:
+            stt = stt_mgr.get(cfg.speech_server.stt.engine)
+            res = await asyncio.to_thread(stt.transcribe_file, tmp_path, cfg.app.language)
+            return res.text
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    async def _local_synthesize_wav(sentence: str) -> bytes:
+        eng = tts_mgr.get(cfg.speech_server.tts.engine)
+        voice_id = cfg.speech_server.tts.default_voice_preset
+        preset = voices.get_voice(voice_id)
+        ref_audio = voices.get_audio_path(voice_id) if preset else None
+        req = TTSRequest(
+            text=sentence,
+            engine=cfg.speech_server.tts.engine,
+            voice=voice_id,
+            language=cfg.app.language,
+            reference_audio=ref_audio,
+            reference_text=preset.transcript if preset else None,
+        )
+        res = await asyncio.to_thread(eng.synthesize, req)
+        return res.wav_bytes
+
+    def _is_voice_running() -> bool:
+        t = voice_runtime.get("task")
+        return t is not None and not t.done()
+
+    @app.get("/api/assistant/status")
+    async def assistant_status() -> dict[str, Any]:
+        running = _is_voice_running()
+        loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        return {
+            "running": running,
+            "state": loop_obj.state if (running and loop_obj) else "IDLE",
+            "require_wake_word": voice_runtime["require_wake_word"],
+            "web_mode": voice_runtime["web_mode"],
+            "speak_replies": voice_runtime["speak_replies"],
+            "input_device": voice_runtime["input_device"],
+            "output_device": voice_runtime["output_device"],
+            "wake_words": cfg.audio.wake_words,
+            "stop_words": cfg.audio.stop_words,
+            "model": cfg.ollama.default_model,
+            "history": assistant_session.history,
+            "devices": list_audio_devices(),
+        }
+
+    @app.post("/api/assistant/voice/start")
+    async def assistant_voice_start(payload: AssistantVoiceStartPayload) -> dict[str, Any]:
+        if _is_voice_running():
+            return {"running": True, "message": "Голосовой ассистент уже слушает."}
+
+        await vram_mgr.switch_profile("live_dialogue")
+        voice_runtime.update(
+            {
+                "require_wake_word": payload.require_wake_word,
+                "web_mode": payload.web_mode,
+                "speak_replies": payload.speak_replies,
+                "input_device": payload.input_device,
+                "output_device": payload.output_device,
+            }
+        )
+        loop_obj = VoiceAssistantLoop(
+            cfg,
+            on_event=_publish_hud_event,
+            load_neural_vad=True,
+            session=assistant_session,
+            transcribe_fn=_local_transcribe_f32,
+            synthesize_fn=_local_synthesize_wav,
+            input_device=payload.input_device,
+            output_device=payload.output_device,
+            web_mode=payload.web_mode,
+            speak_replies=payload.speak_replies,
+        )
+
+        async def _runner() -> None:
+            try:
+                await loop_obj.run_forever(require_wake_word=payload.require_wake_word)
+            except Exception as exc:
+                _publish_hud_event(VoiceEvent(state="IDLE", detail=f"Ошибка микрофона: {exc}"))
+
+        task = asyncio.create_task(_runner())
+        voice_runtime["loop"] = loop_obj
+        voice_runtime["task"] = task
+        return {"running": True, "message": "Живой голосовой диалог запущен!"}
+
+    @app.post("/api/assistant/voice/stop")
+    async def assistant_voice_stop() -> dict[str, Any]:
+        loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        task: asyncio.Task[Any] | None = voice_runtime.get("task")
+        if loop_obj is not None:
+            loop_obj.stop()
+        if task is not None and not task.done():
+            task.cancel()
+        voice_runtime["loop"] = None
+        voice_runtime["task"] = None
+        await hud_hub.publish(VoiceEvent(state="IDLE", detail="Остановлено пользователем"))
+        return {"running": False, "message": "Голосовой цикл остановлен."}
+
+    @app.post("/api/assistant/voice/interrupt")
+    async def assistant_voice_interrupt() -> dict[str, Any]:
+        loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+        if loop_obj is not None:
+            loop_obj.cancel_active_turn()
+        return {"interrupted": True}
+
+    @app.post("/api/assistant/clear")
+    async def assistant_clear_history() -> dict[str, Any]:
+        assistant_session.clear_history()
+        hud_hub.history.clear()
+        return {"cleared": True}
+
+    @app.post("/api/assistant/chat")
+    async def assistant_chat(payload: AssistantChatPayload) -> dict[str, Any]:
+        act = activity.start(
+            kind="assistant",
+            title=f"Ассистент: «{payload.text[:36].strip()}»",
+            detail="Отвечает локальная LLM (Ollama)...",
+        )
+        act_id = act.id
+        await hud_hub.publish(
+            VoiceEvent(state="THINKING", detail="Думаю...", user_text=payload.text)
+        )
+        try:
+            if payload.speak and payload.speak_target == "server":
+                # Low-latency sentence-by-sentence streaming playback on system speakers
+                loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
+                temp_loop = loop_obj or VoiceAssistantLoop(
+                    cfg,
+                    on_event=_publish_hud_event,
+                    load_neural_vad=False,
+                    session=assistant_session,
+                    synthesize_fn=_local_synthesize_wav,
+                    output_device=voice_runtime.get("output_device"),
+                    web_mode=payload.web_mode,
+                    speak_replies=True,
+                )
+                temp_loop.web_mode = payload.web_mode
+                reply_text = await temp_loop.process_user_text(payload.text)
+                activity.succeed(act_id, detail="Ответ озвучен через колонки ПК")
+                return {
+                    "user_text": payload.text,
+                    "assistant_text": reply_text,
+                    "used_web_search": False,
+                    "audio_base64": None,
+                }
+
+            turn = await assistant_session.ask(
+                payload.text,
+                web_mode=payload.web_mode,
+                model=payload.model,
+            )
+            audio_b64: str | None = None
+            if payload.speak and payload.speak_target == "browser" and turn.assistant_text:
+                activity.update(act_id, detail="Озвучиваю ответ голосом...", progress_pct=75.0)
+                wav_bytes = await _local_synthesize_wav(turn.assistant_text)
+                audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+
+            await hud_hub.publish(
+                VoiceEvent(
+                    state="IDLE",
+                    detail="Ответил (с веб-поиском)" if turn.used_web_search else "Ответил",
+                    assistant_text=turn.assistant_text,
+                )
+            )
+            activity.succeed(act_id, detail="Ответ готов")
+            return {
+                "user_text": turn.user_text,
+                "assistant_text": turn.assistant_text,
+                "used_web_search": turn.used_web_search,
+                "model": turn.model,
+                "audio_base64": audio_b64,
+            }
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            await hud_hub.publish(VoiceEvent(state="IDLE", detail=f"Ошибка: {exc}"))
+            raise HTTPException(status_code=500, detail=f"Ошибка ассистента: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Music Lab (ACE-Step 1.5 + Ollama AI Lyricist + Track Gallery)

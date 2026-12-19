@@ -57,8 +57,14 @@ class AcousticEchoGate:
 class InterruptibleAudioPlayer:
     """Plays WAV bytes asynchronously with instant stop/barge-in support."""
 
-    def __init__(self, echo_gate: AcousticEchoGate | None = None) -> None:
+    def __init__(
+        self,
+        echo_gate: AcousticEchoGate | None = None,
+        *,
+        output_device: int | None = None,
+    ) -> None:
         self.echo_gate = echo_gate or AcousticEchoGate(enabled=False)
+        self.output_device = output_device
         self._stop_event = threading.Event()
         self._play_lock = threading.Lock()
 
@@ -93,7 +99,7 @@ class InterruptibleAudioPlayer:
                 return False
             self.echo_gate.set_playback_state(True, rms)
             try:
-                sd.play(audio, samplerate=sr, blocking=False)
+                sd.play(audio, samplerate=sr, device=self.output_device, blocking=False)
                 duration = (len(audio) / float(sr)) if sr > 0 else 0.0
                 elapsed = 0.0
                 step = 0.05
@@ -111,11 +117,55 @@ class InterruptibleAudioPlayer:
         return await asyncio.to_thread(self.play_wav_sync, wav_bytes)
 
 
+def list_audio_devices() -> dict[str, list[dict[str, Any]]]:
+    """Return available cross-platform microphone & speaker devices via sounddevice."""
+    inputs: list[dict[str, Any]] = []
+    outputs: list[dict[str, Any]] = []
+    try:
+        import sounddevice as sd
+
+        default_in, default_out = sd.default.device
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        seen_in: set[str] = set()
+        seen_out: set[str] = set()
+
+        for idx, dev in enumerate(devices):
+            name = str(dev.get("name", f"Device {idx}")).strip()
+            api_idx = int(dev.get("hostapi", 0))
+            api_name = (
+                str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
+            )
+            label = f"{name} [{api_name}]" if api_name else name
+            if int(dev.get("max_input_channels", 0)) > 0 and label not in seen_in:
+                seen_in.add(label)
+                inputs.append(
+                    {
+                        "id": idx,
+                        "name": label,
+                        "is_default": idx == default_in,
+                    }
+                )
+            if int(dev.get("max_output_channels", 0)) > 0 and label not in seen_out:
+                seen_out.add(label)
+                outputs.append(
+                    {
+                        "id": idx,
+                        "name": label,
+                        "is_default": idx == default_out,
+                    }
+                )
+    except Exception:
+        pass
+    return {"inputs": inputs, "outputs": outputs}
+
+
 async def stream_microphone(
     *,
     sample_rate: int = 16000,
     channels: int = 1,
     block_ms: int = 64,
+    device: int | None = None,
     stop_event: asyncio.Event | None = None,
 ) -> AsyncIterator[np.ndarray]:
     """Yield 1D float32 microphone audio chunks asynchronously across Windows & Linux."""
@@ -138,6 +188,7 @@ async def stream_microphone(
         channels=channels,
         dtype="float32",
         blocksize=blocksize,
+        device=device,
         callback=_callback,
     ):
         while stop_event is None or not stop_event.is_set():
