@@ -203,6 +203,11 @@ class MCPToolHub:
         client = self._get_or_create(server_id)
         return await client.call_tool(tool_name, arguments or {})
 
+    async def close_server(self, server_id: str) -> None:
+        client = self._clients.pop(server_id, None)
+        if client is not None:
+            await client.close()
+
     async def close_all(self) -> None:
         for client in list(self._clients.values()):
             await client.close()

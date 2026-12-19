@@ -276,6 +276,16 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     assert h_re.status_code == 200 and h_re.json()["matched"] is True
     assert client.delete(f"/api/chats/rules/{mid}").status_code == 200
 
+    # 7. Headless (background) vs optional visible browser toggle
+    bm0 = client.get("/api/chats/browser-mode")
+    assert bm0.status_code == 200
+    assert bm0.json()["headless"] is True and bm0.json()["show_browser"] is False
+    bm1 = client.post("/api/chats/browser-mode", json={"show_browser": True})
+    assert bm1.status_code == 200
+    assert bm1.json()["headless"] is False and bm1.json()["show_browser"] is True
+    bm2 = client.post("/api/chats/browser-mode", json={"show_browser": False})
+    assert bm2.status_code == 200 and bm2.json()["headless"] is True
+
 
 def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
     from aifriend.chats.browser_cdp import parse_discover_payload

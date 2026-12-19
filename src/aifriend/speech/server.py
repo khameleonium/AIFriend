@@ -298,6 +298,10 @@ class ChatDiscoverPayload(BaseModel):
     chat_ids: list[str] = Field(default_factory=list)
 
 
+class ChatBrowserModePayload(BaseModel):
+    show_browser: bool = False
+
+
 class ChatSchedulerPayload(BaseModel):
     enabled: bool | None = None
     quiet_start: str | None = None
@@ -375,6 +379,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     _saved_music_model = studio_store.get_state().get("music_active_model")
     if isinstance(_saved_music_model, str) and _saved_music_model.strip():
         music_client.config_path = _saved_music_model.strip()
+    _saved_show_browser = studio_store.get_state().get("chats_show_browser")
+    if isinstance(_saved_show_browser, bool):
+        cfg.mcp.browser_chats.headless = not _saved_show_browser
     # Restore persisted Live Assistant settings if saved earlier
     _saved_live = studio_store.get_state().get("live_assistant")
     if isinstance(_saved_live, dict):
@@ -1978,7 +1985,28 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     @app.get("/api/chats/status")
     async def chats_status() -> dict[str, Any]:
-        return await asyncio.to_thread(chats_service.status_snapshot)
+        snap = await asyncio.to_thread(chats_service.status_snapshot)
+        snap["show_browser"] = not cfg.mcp.browser_chats.headless
+        return snap
+
+    @app.get("/api/chats/browser-mode")
+    async def chats_get_browser_mode() -> dict[str, Any]:
+        return {
+            "show_browser": not cfg.mcp.browser_chats.headless,
+            "headless": bool(cfg.mcp.browser_chats.headless),
+        }
+
+    @app.post("/api/chats/browser-mode")
+    async def chats_set_browser_mode(payload: ChatBrowserModePayload) -> dict[str, Any]:
+        cfg.mcp.browser_chats.headless = not bool(payload.show_browser)
+        studio_store.save_state({"chats_show_browser": bool(payload.show_browser)})
+        # Restart Playwright MCP on next call so headless/headed flag applies immediately
+        await mcp_hub.close_server("playwright")
+        return {
+            "ok": True,
+            "show_browser": bool(payload.show_browser),
+            "headless": bool(cfg.mcp.browser_chats.headless),
+        }
 
     @app.post("/api/chats/web")
     async def chats_add_web(payload: WebChatCreatePayload) -> dict[str, Any]:

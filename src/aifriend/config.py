@@ -94,6 +94,7 @@ class BrowserChatsMCPConfig(BaseModel):
     enabled: bool = True
     persistent_profile_dir: str = "data/browser_profile"
     confirm_before_sending: bool = True
+    headless: bool = True
 
 
 class MCPConfig(BaseModel):

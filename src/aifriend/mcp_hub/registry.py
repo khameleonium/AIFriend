@@ -58,16 +58,19 @@ def build_mcp_servers(
 
     if settings.mcp.browser_chats.enabled:
         profile_dir = str(paths["browser_profile"])
+        pw_args = [
+            "-y",
+            "@playwright/mcp@latest",
+            "--user-data-dir",
+            profile_dir,
+        ]
+        if settings.mcp.browser_chats.headless:
+            pw_args.append("--headless")
         servers.append(
             MCPServerSpec(
                 id="playwright",
                 command=npx_cmd,
-                args=[
-                    "-y",
-                    "@playwright/mcp@latest",
-                    "--user-data-dir",
-                    profile_dir,
-                ],
+                args=pw_args,
                 platform="all",
                 description=(
                     "Кроссплатформенный браузер с сохранённым профилем для веб-чатов "

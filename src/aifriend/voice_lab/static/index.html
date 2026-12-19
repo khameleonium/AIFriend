@@ -705,6 +705,16 @@
     .opt-btn .opt-desc { font-size: 0.77rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
 
     /* ================= CHAT / MESSENGER PICKER MODAL ================= */
+    .drawer-head button {
+      flex: 0 0 auto; width: 32px; height: 32px; padding: 0;
+      display: inline-flex; align-items: center; justify-content: center; border-radius: 8px;
+    }
+    .modal-close-btn {
+      flex: 0 0 auto !important;
+      width: 32px; height: 32px; padding: 0 !important;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px; font-size: 0.95rem; line-height: 1;
+    }
     #chatPickerModal { z-index: 320; }
     .chat-picker-card {
       width: 100%; max-width: 820px; max-height: 88vh;
@@ -1333,6 +1343,10 @@
               <button class="chip" onclick="refreshCdpStatus()">🔍 Проверить открытые вкладки</button>
               <button class="chip" onclick="launchCdpBrowser()">⚡ Запустить браузер с CDP</button>
             </div>
+            <label class="check-row" style="margin-top:8px;">
+              <input id="chatsShowBrowserToggle" type="checkbox" onchange="setChatsBrowserMode(this.checked)" />
+              <span>👁️ Показывать окно браузера при сканировании/чтении чатов (если снято — работает тихо в фоне)</span>
+            </label>
           </div>
 
           <div id="webChatsList" class="tracks-scroll small" style="max-height:260px;">Загрузка веб-чатов...</div>
@@ -2029,7 +2043,7 @@
   <div class="modal-card">
     <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
       <h2 id="memModalTitle" style="margin:0;">⚠️ Недостаточно видеопамяти (VRAM)</h2>
-      <button class="ghost" onclick="closeMemModal(null)">✕</button>
+      <button class="ghost modal-close-btn" onclick="closeMemModal(null)" title="Закрыть">✕</button>
     </div>
     <div id="memModalWarning" style="font-size:0.88rem; line-height:1.45; margin-bottom:12px;"></div>
 
@@ -2067,13 +2081,17 @@
           Отмечай чаты <strong>галочками</strong> или <strong>выделяй рамкой</strong> (зажми ЛКМ и протяни; <code>Alt+рамка</code> снимает выделение).
         </div>
       </div>
-      <button type="button" class="ghost" onclick="closeChatPickerModal()">✕</button>
+      <button type="button" class="ghost modal-close-btn" onclick="closeChatPickerModal()" title="Закрыть">✕</button>
     </div>
 
     <div style="background:var(--surface-0);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin-bottom:8px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
         <span class="small" style="font-weight:600;color:var(--text);">1. Выбери мессенджеры для считывания списка чатов:</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <label class="check-row" style="margin:0 4px 0 0;font-size:0.75rem;" title="По умолчанию сканирование идёт скрыто (headless) в фоне">
+            <input id="pickerShowBrowserToggle" type="checkbox" onchange="setChatsBrowserMode(this.checked)" />
+            <span>👁️ Показать браузер</span>
+          </label>
           <button type="button" class="chip" style="padding:3px 8px;font-size:0.74rem;" onclick="toggleAllScanMessengers(true)">Все</button>
           <button type="button" class="chip" style="padding:3px 8px;font-size:0.74rem;" onclick="toggleAllScanMessengers(false)">Сбросить</button>
           <button type="button" class="primary" id="btnScanSelectedMessengers" style="padding:4px 11px;font-size:0.78rem;"
@@ -3857,11 +3875,40 @@
   }
 
   let cachedWebChats = [];
+  let chatsShowBrowser = false;
+
+  function syncShowBrowserCheckboxes() {
+    const a = document.getElementById("chatsShowBrowserToggle");
+    const b = document.getElementById("pickerShowBrowserToggle");
+    if (a) a.checked = Boolean(chatsShowBrowser);
+    if (b) b.checked = Boolean(chatsShowBrowser);
+  }
+
+  async function setChatsBrowserMode(showBrowser) {
+    chatsShowBrowser = Boolean(showBrowser);
+    syncShowBrowserCheckboxes();
+    try {
+      const resp = await fetch("/api/chats/browser-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ show_browser: chatsShowBrowser }),
+      });
+      const data = await resp.json();
+      if (resp.ok) {
+        chatsShowBrowser = Boolean(data.show_browser);
+        syncShowBrowserCheckboxes();
+      }
+    } catch (e) {}
+  }
 
   async function refreshChats() {
     try {
       const data = await fetch("/api/chats/status").then(r => r.json());
       cachedWebChats = data.web_chats || [];
+      if (typeof data.show_browser === "boolean") {
+        chatsShowBrowser = data.show_browser;
+        syncShowBrowserCheckboxes();
+      }
       const esc = (v) => String(v ?? "")
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

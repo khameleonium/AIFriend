@@ -69,3 +69,4 @@ mcp:
     enabled: true
     persistent_profile_dir: "data/browser_profile"
     confirm_before_sending: true
+    headless: true
