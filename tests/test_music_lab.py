@@ -265,3 +265,47 @@ def test_lyrics_language_resolution_and_model_catalog(tmp_path: Path, monkeypatc
     assert 'id="lyricsLang"' in html
     assert 'id="helpPopover"' in html
     assert "installParamHelpIcons()" in html
+
+
+def test_normalize_audio_transcodes_aac_to_48k_stereo_wav() -> None:
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+
+    import numpy as np
+    import soundfile as sf
+
+    from aifriend.music.client import normalize_audio_for_acestep
+
+    # Create a real 1-second 440Hz sine WAV first
+    sr = 44100
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    wave = (0.3 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    wav_buf = io.BytesIO()
+    sf.write(wav_buf, wave, sr, format="WAV", subtype="PCM_16")
+
+    # Native WAV passes through quickly
+    same_bytes, same_name = normalize_audio_for_acestep(wav_buf.getvalue(), "demo.wav")
+    assert same_name == "demo.wav"
+    assert same_bytes == wav_buf.getvalue()
+
+    # Encode a genuine .aac ADTS file (if ffmpeg is available) and verify auto-conversion to WAV
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        with tempfile.TemporaryDirectory() as tmp:
+            in_wav = Path(tmp) / "in.wav"
+            out_aac = Path(tmp) / "track.aac"
+            in_wav.write_bytes(wav_buf.getvalue())
+            subprocess.run(
+                [ffmpeg, "-y", "-i", str(in_wav), "-c:a", "aac", str(out_aac)],
+                capture_output=True,
+                check=True,
+            )
+            aac_bytes = out_aac.read_bytes()
+        norm_bytes, norm_name = normalize_audio_for_acestep(aac_bytes, "track.aac")
+        assert norm_name == "track.wav"
+        info = sf.info(io.BytesIO(norm_bytes))
+        assert info.samplerate == 48000
+        assert info.channels == 2
+        assert info.duration >= 0.8

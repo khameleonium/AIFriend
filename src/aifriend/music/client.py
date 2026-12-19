@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 import os
 import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from dataclasses import asdict, dataclass, fields
@@ -108,6 +111,121 @@ def _probe_audio_duration(audio_path: Path, fallback: float) -> float:
     except Exception:
         pass
     return fallback
+
+
+_SOUNDFILE_NATIVE_EXTS = frozenset({".wav", ".flac", ".ogg", ".mp3"})
+
+
+def _transcode_to_wav_pyav(raw_bytes: bytes, target_sr: int = 48000) -> bytes:
+    """Decode any audio container (AAC/M4A/Opus/WMA/WebM/MP4/etc.) to 48kHz stereo WAV via PyAV."""
+    import av
+    import numpy as np
+    import soundfile as sf
+
+    chunks: list[np.ndarray] = []
+    with av.open(io.BytesIO(raw_bytes)) as container:
+        audio_streams = [s for s in container.streams if s.type == "audio"]
+        if not audio_streams:
+            raise ValueError("В файле не найдена аудиодорожка.")
+        stream = audio_streams[0]
+        resampler = av.AudioResampler(format="flt", layout="stereo", rate=target_sr)
+        for frame in container.decode(stream):
+            for out_frame in resampler.resample(frame):
+                arr = out_frame.to_ndarray()
+                # Packed float32 shape (1, samples*2) or planar (2, samples) -> (samples, 2)
+                if arr.ndim == 2 and arr.shape[0] == 2:
+                    arr = arr.T
+                elif arr.ndim == 2 and arr.shape[0] == 1:
+                    arr = arr.reshape(-1, 2)
+                elif arr.ndim == 1:
+                    arr = arr.reshape(-1, 2)
+                chunks.append(arr.astype(np.float32, copy=False))
+        for out_frame in resampler.resample(None):
+            arr = out_frame.to_ndarray()
+            if arr.ndim == 2 and arr.shape[0] == 2:
+                arr = arr.T
+            elif arr.ndim == 2 and arr.shape[0] == 1:
+                arr = arr.reshape(-1, 2)
+            chunks.append(arr.astype(np.float32, copy=False))
+
+    if not chunks:
+        raise ValueError("Аудиофайл пустой или не содержит звука.")
+    audio = np.concatenate(chunks, axis=0)
+    if float(np.max(np.abs(audio))) < 1e-6:
+        raise ValueError("Аудиофайл содержит только тишину.")
+    buf = io.BytesIO()
+    sf.write(buf, audio, target_sr, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def _transcode_to_wav_ffmpeg(raw_bytes: bytes, filename: str, target_sr: int = 48000) -> bytes:
+    """Fallback CLI ffmpeg transcoding to 48kHz stereo PCM WAV."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg не найден в PATH.")
+    ext = Path(filename).suffix or ".audio"
+    with tempfile.TemporaryDirectory() as tmp:
+        src_path = Path(tmp) / f"in{ext}"
+        out_path = Path(tmp) / "out.wav"
+        src_path.write_bytes(raw_bytes)
+        res = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(src_path),
+                "-vn",
+                "-ac",
+                "2",
+                "-ar",
+                str(target_sr),
+                "-c:a",
+                "pcm_s16le",
+                str(out_path),
+            ],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        if res.returncode != 0 or not out_path.is_file() or out_path.stat().st_size <= 44:
+            err = res.stderr.decode("utf-8", errors="replace").strip()[-300:]
+            raise RuntimeError(f"ffmpeg не смог декодировать файл: {err}")
+        return out_path.read_bytes()
+
+
+def normalize_audio_for_acestep(raw_bytes: bytes, filename: str) -> tuple[bytes, str]:
+    """
+    Ensure uploaded source/reference audio is readable by ACE-Step's soundfile/torchaudio loader.
+    Transparently transcodes .aac/.m4a/.opus/.wma/.webm/.mp4 (or unreadable files) to 48kHz WAV.
+    """
+    ext = Path(filename or "audio.wav").suffix.lower()
+    if ext in _SOUNDFILE_NATIVE_EXTS:
+        try:
+            import soundfile as sf
+
+            info = sf.info(io.BytesIO(raw_bytes))
+            if info.frames > 0 and info.samplerate > 0:
+                return raw_bytes, filename
+        except Exception:
+            pass
+
+    errors: list[str] = []
+    try:
+        wav_bytes = _transcode_to_wav_pyav(raw_bytes)
+        return wav_bytes, f"{Path(filename or 'audio').stem}.wav"
+    except Exception as exc:
+        errors.append(f"PyAV: {exc}")
+
+    try:
+        wav_bytes = _transcode_to_wav_ffmpeg(raw_bytes, filename)
+        return wav_bytes, f"{Path(filename or 'audio').stem}.wav"
+    except Exception as exc:
+        errors.append(f"ffmpeg: {exc}")
+
+    raise ValueError(
+        f"Не удалось прочитать аудиофайл «{filename}». "
+        f"Поддерживаются MP3, WAV, FLAC, OGG, AAC, M4A, OPUS. ({'; '.join(errors)})"
+    )
 
 
 @dataclass
@@ -617,17 +735,25 @@ class AceStepClient:
                 }
                 files: dict[str, tuple[str, bytes, str]] = {}
                 if src_audio_bytes:
-                    files["src_audio"] = (
-                        src_audio_filename,
-                        src_audio_bytes,
-                        "application/octet-stream",
+                    norm_src, norm_src_name = await asyncio.to_thread(
+                        normalize_audio_for_acestep, src_audio_bytes, src_audio_filename
                     )
+                    src_mime = (
+                        "audio/wav"
+                        if norm_src_name.endswith(".wav")
+                        else "application/octet-stream"
+                    )
+                    files["src_audio"] = (norm_src_name, norm_src, src_mime)
                 if ref_audio_bytes:
-                    files["ref_audio"] = (
-                        ref_audio_filename,
-                        ref_audio_bytes,
-                        "application/octet-stream",
+                    norm_ref, norm_ref_name = await asyncio.to_thread(
+                        normalize_audio_for_acestep, ref_audio_bytes, ref_audio_filename
                     )
+                    ref_mime = (
+                        "audio/wav"
+                        if norm_ref_name.endswith(".wav")
+                        else "application/octet-stream"
+                    )
+                    files["ref_audio"] = (norm_ref_name, norm_ref, ref_mime)
                 resp = await client.post(
                     f"{self.base_url}/release_task",
                     data=form_data,

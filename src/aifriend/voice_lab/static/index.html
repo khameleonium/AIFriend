@@ -873,7 +873,7 @@
               </div>
               <div>
                 <label for="musicSrcFile">Или файл с ПК</label>
-                <input id="musicSrcFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" onchange="onSrcFileChanged()" />
+                <input id="musicSrcFile" type="file" accept=".mp3,.wav,.flac,.ogg,.aac,.m4a,.opus,.wma,.webm,audio/*" onchange="onSrcFileChanged()" />
               </div>
             </div>
             <audio id="srcAudioPreview" controls style="display:none;margin-top:8px;"></audio>
@@ -1443,7 +1443,7 @@
       <div id="refAudioPanel" class="drawer-section">
         <div class="drawer-section-title">Аудио-референс тембра / стиля (опционально)</div>
         <select id="musicRefTrack" onchange="scheduleSaveState()" style="margin-bottom:8px;"></select>
-        <input id="musicRefFile" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" />
+        <input id="musicRefFile" type="file" accept=".mp3,.wav,.flac,.ogg,.aac,.m4a,.opus,.wma,.webm,audio/*" />
       </div>
 
       <div class="drawer-section">
