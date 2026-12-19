@@ -433,16 +433,38 @@ class ChatAutomationEngine:
             if not resolved_chats:
                 raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
             parts: list[str] = []
+            # If rule targets specific group chat(s) + sender(s), open those dialogs to read
+            # real message authors inside the group (e.g. "Школьный чат" -> "Классный руководитель")
+            target_dialogs = [
+                d.strip()
+                for d in rule.dialog_filter.split(",")
+                if d.strip() and not any(ch in d for ch in ("*", "\\", "^", "$", "[", "("))
+            ]
             for ch_entry in resolved_chats:
-                try:
-                    read_res = await self.chats_service.read_web_chat_via_mcp(
-                        ch_entry, summarize=False
-                    )
-                    chunk = str(read_res.get("snapshot_preview") or "").strip()
-                    if chunk:
-                        parts.append(f"=== {ch_entry.name} ===\n{chunk}")
-                except Exception as exc:
-                    parts.append(f"=== {ch_entry.name} (ошибка чтения: {exc}) ===")
+                if target_dialogs and (rule.sender_filter or rule.mode == "watch_person"):
+                    for dlg_name in target_dialogs[:3]:
+                        try:
+                            p_res = await self.chats_service.discover_dialog_participants(
+                                ch_entry.id, dlg_name
+                            )
+                            excerpt = str(p_res.get("messages_excerpt") or "").strip()
+                            if excerpt:
+                                d_title = p_res.get("dialog_name", dlg_name)
+                                parts.append(f"=== {ch_entry.name} / {d_title} ===\n{excerpt}")
+                        except Exception as exc:
+                            parts.append(
+                                f"=== {ch_entry.name} / {dlg_name} (ошибка чтения: {exc}) ==="
+                            )
+                else:
+                    try:
+                        read_res = await self.chats_service.read_web_chat_via_mcp(
+                            ch_entry, summarize=False
+                        )
+                        chunk = str(read_res.get("snapshot_preview") or "").strip()
+                        if chunk:
+                            parts.append(f"=== {ch_entry.name} ===\n{chunk}")
+                    except Exception as exc:
+                        parts.append(f"=== {ch_entry.name} (ошибка чтения: {exc}) ===")
             raw_text = "\n\n".join(parts)
             snap_hash = hashlib.sha256(raw_text.encode("utf-8", errors="ignore")).hexdigest()[:16]
             rule.last_checked_at = time.time()

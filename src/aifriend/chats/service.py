@@ -16,12 +16,15 @@ import httpx
 
 from aifriend.chats.browser_cdp import (
     _DISCOVER_DIALOGS_JS,
+    build_discover_participants_js,
     discover_dialogs_from_tab,
+    discover_participants_from_tab,
     find_matching_open_tab,
     get_cdp_launch_hint,
     launch_browser_with_cdp,
     list_open_browser_tabs,
     parse_discover_payload,
+    parse_participants_payload,
     read_open_tab_text,
 )
 from aifriend.chats.store import WebChatEntry, WebChatRegistry
@@ -443,6 +446,139 @@ class ChatsService:
             "sources": sources,
             "count": len(discovered),
             "cdp_connected": bool(open_tabs),
+        }
+
+    def _participants_cache_path(self) -> Path:
+        data_dir = self.settings.resolve_path(self.settings.app.data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+        return data_dir / "discovered_participants.json"
+
+    def get_cached_participants(
+        self, chat_id: str | None = None, dialog_name: str | None = None
+    ) -> dict[str, list[str]]:
+        p = self._participants_cache_path()
+        data: dict[str, list[str]] = {}
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = {
+                        str(k): [str(x) for x in v if str(x).strip()]
+                        for k, v in raw.items()
+                        if isinstance(v, list)
+                    }
+            except Exception:
+                pass
+        if chat_id and dialog_name:
+            key = f"{chat_id}::{dialog_name.strip().lower()}"
+            return {key: data.get(key, [])}
+        return data
+
+    def _save_cached_participants(
+        self, chat_id: str, dialog_name: str, participants: list[str]
+    ) -> None:
+        all_cached = self.get_cached_participants()
+        key = f"{chat_id}::{dialog_name.strip().lower()}"
+        all_cached[key] = list(dict.fromkeys(participants))[:400]
+        self._participants_cache_path().write_text(
+            json.dumps(all_cached, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    async def discover_dialog_participants(
+        self, chat_id: str, dialog_name: str
+    ) -> dict[str, Any]:
+        """
+        Open a specific group chat (e.g. 'Школьный чат') inside ``chat_id`` via CDP 9222
+        or silent Playwright MCP and extract visible message authors / participants.
+        """
+        entry = self.registry.get(chat_id)
+        if not entry:
+            raise ValueError(f"Мессенджер «{chat_id}» не найден.")
+        clean_dialog = (dialog_name or "").strip()
+        open_tabs = await list_open_browser_tabs()
+        participants: list[str] = []
+        messages_excerpt = ""
+        opened_dialog = clean_dialog
+        src = "none"
+        status = "empty"
+        msg_text = ""
+
+        # Priority 1: Already-open browser tab (CDP 9222)
+        tab = find_matching_open_tab(open_tabs, entry.url)
+        if tab is not None:
+            try:
+                payload = await discover_participants_from_tab(tab.ws_url, clean_dialog)
+                participants = list(payload.get("participants") or [])
+                messages_excerpt = str(payload.get("messages_excerpt") or "")
+                opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                if participants or messages_excerpt:
+                    src = "browser_cdp"
+                    status = "ok"
+                    msg_text = f"Считано из открытой вкладки ({len(participants)} участников)."
+            except Exception as exc:
+                msg_text = f"CDP: {exc}"
+
+        # Priority 2: Portable Playwright MCP profile (headless by default)
+        if not participants and not messages_excerpt:
+            try:
+                await self.mcp_hub.call_server_tool(
+                    "playwright", "browser_navigate", {"url": entry.url}
+                )
+                await asyncio.sleep(2.5)
+                js_expr = build_discover_participants_js(clean_dialog)
+                eval_res = await self.mcp_hub.call_server_tool(
+                    "playwright",
+                    "browser_evaluate",
+                    {"function": f"async () => await {js_expr}"},
+                )
+                payload = parse_participants_payload(eval_res)
+                participants = list(payload.get("participants") or [])
+                messages_excerpt = str(payload.get("messages_excerpt") or "")
+                opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                if participants:
+                    src = "playwright_mcp"
+                    status = "ok"
+                    msg_text = f"Считано через Playwright ({len(participants)} участников)."
+                elif messages_excerpt:
+                    src = "playwright_mcp"
+                    status = "empty"
+                    msg_text = (
+                        "Чат открыт, но имена авторов не выделились автоматически — "
+                        "можешь добавить нужное имя вручную ниже."
+                    )
+                else:
+                    status = "empty"
+                    msg_text = (
+                        f"Не удалось открыть чат «{clean_dialog}» — проверь вход в "
+                        f"«{entry.name}» или точное название чата."
+                    )
+            except Exception as exc:
+                status = "error"
+                msg_text = f"Ошибка Playwright: {exc}"
+
+        if participants:
+            self._save_cached_participants(chat_id, clean_dialog, participants)
+        else:
+            key = f"{chat_id}::{clean_dialog.lower()}"
+            cached = self.get_cached_participants(chat_id, clean_dialog).get(key, [])
+            if cached:
+                participants = cached
+                src = "cache"
+                status = "ok"
+                msg_text = f"Показан сохранённый список ({len(participants)} участников)."
+
+        return {
+            "ok": True,
+            "chat_id": chat_id,
+            "chat_name": entry.name,
+            "dialog_name": opened_dialog or clean_dialog,
+            "participants": participants,
+            "messages_excerpt": messages_excerpt,
+            "source": src,
+            "status": status,
+            "message": msg_text,
+            "count": len(participants),
         }
 
     async def _summarize_chat_snapshot(self, chat_name: str, snapshot_text: str) -> str:

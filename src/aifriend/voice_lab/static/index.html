@@ -1924,15 +1924,17 @@
 
       <div class="drawer-section">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-          <div class="drawer-section-title" style="margin:0;">🔍 Выбор конкретных чатов из браузера</div>
+          <div class="drawer-section-title" style="margin:0;">🔍 Выбор чатов и участников из браузера</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="chip" id="btnScanChatsRule" onclick="discoverDialogsForRule()">🔍 Считать отмеченные</button>
             <button type="button" class="primary" id="btnOpenChatPicker" style="padding:5px 11px;font-size:0.78rem;"
-                    onclick="openChatPickerModal()">📋 Выбрать мессенджеры и чаты (0)</button>
+                    onclick="openChatPickerModal()">📋 1. Выбрать чаты (0)</button>
+            <button type="button" class="secondary" id="btnOpenParticipantPicker" style="padding:5px 11px;font-size:0.78rem;"
+                    onclick="openParticipantPickerModal()">👥 2. Выбрать участников чата</button>
           </div>
         </div>
         <div id="ruleDiscoverStatus" class="small" style="margin-top:4px;line-height:1.45;">
-          Отметь нужные мессенджеры в п.1 или нажми <strong>«📋 Выбрать мессенджеры и чаты»</strong> — там можно просканировать любой мессенджер (MAX, Telegram, WhatsApp и др.) и выбрать чаты галочками или рамкой.
+          <strong>Для общих чатов (напр. «Школьный чат»):</strong> сначала нажми <strong>«📋 1. Выбрать чаты»</strong>, затем <strong>«👥 2. Выбрать участников чата»</strong> — и отметь конкретных людей (классного руководителя и др.), за чьими сообщениями нужно следить.
         </div>
       </div>
 
@@ -2143,6 +2145,73 @@
   </div>
 </div>
 <div id="chatPickerMarquee"></div>
+
+<!-- MODAL: GROUP CHAT PARTICIPANTS / AUTHORS PICKER -->
+<div id="participantPickerModal" class="modal-backdrop" style="z-index:330;" onclick="if(event.target===this) closeParticipantPickerModal()">
+  <div class="chat-picker-card">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem;">👥 Выбор участников (аккаунтов) в общем чате</h2>
+        <div class="small" style="margin-top:2px;">
+          Выбери общий чат (например, «Школьный чат»), считай участников и отметь <strong>галочками</strong> или <strong>рамкой</strong> тех, за чьими сообщениями следить.
+        </div>
+      </div>
+      <button type="button" class="ghost modal-close-btn" onclick="closeParticipantPickerModal()" title="Закрыть">✕</button>
+    </div>
+
+    <div style="background:var(--surface-0);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin-bottom:8px;">
+      <div class="row" style="align-items:flex-end;gap:8px;">
+        <div style="flex:0 0 190px;">
+          <label for="partPickerMessenger">Мессенджер</label>
+          <select id="partPickerMessenger" onchange="refreshPartPickerDialogOptions()"></select>
+        </div>
+        <div style="flex:1 1 220px;">
+          <label for="partPickerDialog">Общий чат / группа</label>
+          <input id="partPickerDialog" list="partPickerDialogList" placeholder="напр.: Школьный чат 5Б" />
+          <datalist id="partPickerDialogList"></datalist>
+        </div>
+        <button type="button" class="primary" id="btnScanParticipants" style="flex:0 0 auto;padding:7px 12px;font-size:0.8rem;"
+                onclick="scanDialogParticipants()">🔍 Считать участников</button>
+      </div>
+    </div>
+
+    <div class="row" style="align-items:center;gap:8px;">
+      <input id="partPickerSearch" style="flex:1 1 240px;"
+             placeholder="🔎 Поиск участников по любому совпадению символов (напр.: мария, классн, @)..."
+             oninput="renderParticipantPickerModal()" />
+      <label class="check-row" style="flex:0 0 auto;margin:0;white-space:nowrap;">
+        <input id="partPickerUseRegex" type="checkbox" onchange="renderParticipantPickerModal()" />
+        <span><code>.*</code> RegExp</span>
+      </label>
+    </div>
+
+    <div class="row" style="align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="chip" onclick="partPickerSelectAllVisible(true)">☑ Выбрать всех видимых</button>
+        <button type="button" class="chip" onclick="partPickerSelectAllVisible(false)">☐ Снять все</button>
+        <span id="partPickerCountBadge" class="badge">Выбрано: 0</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input id="partPickerManualName" style="width:190px;padding:4px 8px;font-size:0.78rem;"
+               placeholder="Добавить имя/@ вручную..."
+               onkeydown="if(event.key==='Enter'){event.preventDefault();addManualParticipant();}" />
+        <button type="button" class="chip" onclick="addManualParticipant()">➕ Добавить</button>
+      </div>
+    </div>
+
+    <div id="partPickerScroll" class="chat-picker-scroll">
+      <div id="partPickerBody"></div>
+    </div>
+
+    <div id="partPickerStatus" class="small" style="margin-bottom:8px;"></div>
+
+    <div class="row" style="justify-content:flex-end;gap:8px;">
+      <button type="button" class="secondary" style="flex:0 0 auto;" onclick="closeParticipantPickerModal()">Отмена</button>
+      <button type="button" class="success" id="btnConfirmPartPicker" style="flex:0 0 auto;"
+              onclick="confirmParticipantPickerSelection()">✅ ОК — следить за выбранными (0)</button>
+    </div>
+  </div>
+</div>
 
 <script>
   let currentVramProfile = "live_dialogue";
@@ -4298,7 +4367,7 @@
   function updateChatPickerTriggerButton() {
     const btn = document.getElementById("btnOpenChatPicker");
     if (btn) {
-      btn.textContent = `📋 Выбрать мессенджеры и чаты (${cachedDiscoveredDialogs.length})`;
+      btn.textContent = `📋 1. Выбрать чаты (${cachedDiscoveredDialogs.length})`;
     }
   }
 
@@ -4753,6 +4822,282 @@
       }
     }
     closeChatPickerModal();
+  }
+
+  // ---- GROUP CHAT PARTICIPANTS / AUTHORS PICKER ----
+  let cachedGroupParticipants = [];
+  let partPickerSelected = new Set();
+  let partPickerMarqueeBound = false;
+
+  function refreshPartPickerDialogOptions() {
+    const cid = document.getElementById("partPickerMessenger")?.value || "";
+    const dl = document.getElementById("partPickerDialogList");
+    if (!dl) return;
+    ensureAllMessengersInCache();
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const grp = cachedDiscoveredMessengers.find(m => m.chat_id === cid);
+    const items = grp ? (grp.dialogs || []) : cachedDiscoveredDialogs.map(d => d.title);
+    dl.innerHTML = items.map(t => `<option value="${esc(t)}"></option>`).join("");
+  }
+
+  async function openParticipantPickerModal() {
+    const modal = document.getElementById("participantPickerModal");
+    if (!modal) return;
+    ensureAllMessengersInCache();
+
+    const sel = document.getElementById("partPickerMessenger");
+    if (sel) {
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      sel.innerHTML = cachedDiscoveredMessengers
+        .map(m => `<option value="${esc(m.chat_id)}">${esc(m.chat_name)}</option>`)
+        .join("");
+      const activeIds = getSelectedRuleChatIds();
+      if (activeIds.length && cachedDiscoveredMessengers.some(m => m.chat_id === activeIds[0])) {
+        sel.value = activeIds[0];
+      }
+    }
+    refreshPartPickerDialogOptions();
+
+    const dlgInput = document.getElementById("partPickerDialog");
+    if (dlgInput) {
+      const firstRuleDlg = (document.getElementById("ruleDialogFilter")?.value || "")
+        .split(",").map(s => s.trim()).filter(Boolean)[0] || "";
+      if (firstRuleDlg) dlgInput.value = firstRuleDlg;
+    }
+
+    partPickerSelected = new Set(
+      (document.getElementById("ruleSenderFilter")?.value || "")
+        .split(",").map(s => s.trim()).filter(Boolean)
+    );
+    cachedGroupParticipants = [...partPickerSelected];
+
+    const cid = sel ? sel.value : "";
+    const dlg = dlgInput ? dlgInput.value.trim() : "";
+    if (cid && dlg) {
+      try {
+        const res = await fetch(
+          `/api/chats/participants?chat_id=${encodeURIComponent(cid)}&dialog=${encodeURIComponent(dlg)}`
+        ).then(r => r.json());
+        if (Array.isArray(res.participants) && res.participants.length) {
+          cachedGroupParticipants = [...new Set([...cachedGroupParticipants, ...res.participants])];
+        }
+      } catch (e) {}
+    }
+
+    const searchEl = document.getElementById("partPickerSearch");
+    if (searchEl) searchEl.value = "";
+    const reEl = document.getElementById("partPickerUseRegex");
+    if (reEl) reEl.checked = false;
+
+    modal.classList.add("open");
+    bindPartPickerMarquee();
+    renderParticipantPickerModal();
+  }
+
+  function closeParticipantPickerModal() {
+    const modal = document.getElementById("participantPickerModal");
+    if (modal) modal.classList.remove("open");
+    const box = document.getElementById("chatPickerMarquee");
+    if (box) box.style.display = "none";
+  }
+
+  async function scanDialogParticipants() {
+    const cid = document.getElementById("partPickerMessenger")?.value || "";
+    const dlg = (document.getElementById("partPickerDialog")?.value || "").trim();
+    const st = document.getElementById("partPickerStatus");
+    const btn = document.getElementById("btnScanParticipants");
+    if (!cid || !dlg) {
+      if (st) st.innerHTML = '<span class="err">Выбери мессенджер и укажи название общего чата (например, «Школьный чат»).</span>';
+      return;
+    }
+    if (st) st.textContent = `⏳ Открываю чат «${dlg}» и собираю имена авторов сообщений и участников...`;
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch("/api/chats/participants/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: cid, dialog_name: dlg }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        if (st) st.innerHTML = `<span class="err">${data.detail || "Ошибка сканирования участников"}</span>`;
+        return;
+      }
+      const found = data.participants || [];
+      cachedGroupParticipants = [...new Set([...found, ...partPickerSelected])];
+      if (st) {
+        st.innerHTML = found.length
+          ? `<span class="ok-msg">✅ В чате «${data.dialog_name || dlg}» найдено участников/авторов: <strong>${found.length}</strong>. Отметь нужных галочками или рамкой!</span>`
+          : `<span>⚠️ ${data.message || "Участники автоматически не найдены — добавь имя вручную справа."}</span>`;
+      }
+      renderParticipantPickerModal();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function togglePartPickerItem(name, forceChecked) {
+    if (typeof forceChecked === "boolean") {
+      if (forceChecked) partPickerSelected.add(name);
+      else partPickerSelected.delete(name);
+    } else if (partPickerSelected.has(name)) {
+      partPickerSelected.delete(name);
+    } else {
+      partPickerSelected.add(name);
+    }
+    renderParticipantPickerModal();
+  }
+
+  function partPickerSelectAllVisible(checked) {
+    const q = (document.getElementById("partPickerSearch")?.value || "").trim();
+    const useRe = Boolean(document.getElementById("partPickerUseRegex")?.checked);
+    if (!checked && !q) {
+      partPickerSelected.clear();
+      renderParticipantPickerModal();
+      return;
+    }
+    cachedGroupParticipants.forEach(name => {
+      if (!chatPickerMatchesQuery(name, q, useRe)) return;
+      if (checked) partPickerSelected.add(name);
+      else partPickerSelected.delete(name);
+    });
+    renderParticipantPickerModal();
+  }
+
+  function addManualParticipant() {
+    const inp = document.getElementById("partPickerManualName");
+    const name = (inp?.value || "").trim();
+    if (!name) return;
+    if (!cachedGroupParticipants.includes(name)) cachedGroupParticipants.unshift(name);
+    partPickerSelected.add(name);
+    if (inp) inp.value = "";
+    renderParticipantPickerModal();
+  }
+
+  function renderParticipantPickerModal() {
+    const body = document.getElementById("partPickerBody");
+    if (!body) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const q = (document.getElementById("partPickerSearch")?.value || "").trim();
+    const useRe = Boolean(document.getElementById("partPickerUseRegex")?.checked);
+
+    const visible = cachedGroupParticipants.filter(name => chatPickerMatchesQuery(name, q, useRe));
+    body.innerHTML = visible.length
+      ? `<div class="chat-picker-grid">${visible.map(name => {
+          const isSel = partPickerSelected.has(name);
+          return `<label class="chat-picker-item${isSel ? " selected" : ""}" data-participant="${esc(name)}">
+            <input type="checkbox" ${isSel ? "checked" : ""}
+                   onchange="togglePartPickerItem(this.closest('.chat-picker-item').dataset.participant, this.checked)" />
+            <span title="${esc(name)}">👤 ${esc(name)}</span>
+          </label>`;
+        }).join("")}</div>`
+      : `<div class="small" style="padding:16px;text-align:center;">
+          ${q ? `По запросу «${esc(q)}» участников не найдено.` : "Нажми <strong>«🔍 Считать участников»</strong> сверху, чтобы подтянуть авторов сообщений из выбранного общего чата, или добавь нужное имя вручную."}
+        </div>`;
+
+    const cnt = partPickerSelected.size;
+    const b = document.getElementById("partPickerCountBadge");
+    if (b) b.textContent = `Выбрано: ${cnt}`;
+    const ok = document.getElementById("btnConfirmPartPicker");
+    if (ok) ok.textContent = `✅ ОК — следить за выбранными (${cnt})`;
+  }
+
+  function bindPartPickerMarquee() {
+    if (partPickerMarqueeBound) return;
+    partPickerMarqueeBound = true;
+    const area = document.getElementById("partPickerScroll");
+    const box = document.getElementById("chatPickerMarquee");
+    if (!area || !box) return;
+
+    let dragging = false;
+    let moved = false;
+    let suppressClickUntil = 0;
+    let startX = 0;
+    let startY = 0;
+    let uncheckMode = false;
+
+    area.addEventListener("click", (e) => {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    const getRect = (x1, y1, x2, y2) => ({
+      left: Math.min(x1, x2), top: Math.min(y1, y2),
+      right: Math.max(x1, x2), bottom: Math.max(y1, y2),
+    });
+    const intersects = (a, b) => !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+
+    area.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest("input, button, select, a")) return;
+      dragging = true; moved = false;
+      startX = e.clientX; startY = e.clientY;
+      uncheckMode = Boolean(e.altKey);
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      if (!moved && Math.abs(e.clientX - startX) < 6 && Math.abs(e.clientY - startY) < 6) return;
+      moved = true;
+      const r = getRect(startX, startY, e.clientX, e.clientY);
+      box.style.display = "block";
+      box.style.left = `${r.left}px`; box.style.top = `${r.top}px`;
+      box.style.width = `${r.right - r.left}px`; box.style.height = `${r.bottom - r.top}px`;
+      area.querySelectorAll(".chat-picker-item").forEach(el => {
+        el.classList.toggle("marquee-hit", intersects(r, el.getBoundingClientRect()));
+      });
+    });
+    window.addEventListener("mouseup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      box.style.display = "none";
+      if (!moved) return;
+      suppressClickUntil = Date.now() + 250;
+      const r = getRect(startX, startY, e.clientX, e.clientY);
+      let changed = false;
+      area.querySelectorAll(".chat-picker-item").forEach(el => {
+        el.classList.remove("marquee-hit");
+        if (intersects(r, el.getBoundingClientRect())) {
+          const name = el.dataset.participant;
+          if (name) {
+            if (uncheckMode) partPickerSelected.delete(name);
+            else partPickerSelected.add(name);
+            changed = true;
+          }
+        }
+      });
+      if (changed) renderParticipantPickerModal();
+    });
+  }
+
+  function confirmParticipantPickerSelection() {
+    const cid = document.getElementById("partPickerMessenger")?.value || "";
+    const dlg = (document.getElementById("partPickerDialog")?.value || "").trim();
+    const chosen = [...partPickerSelected];
+
+    if (cid) {
+      const cids = new Set(getSelectedRuleChatIds());
+      cids.add(cid);
+      renderRuleChatCheckboxes([...cids]);
+    }
+    if (dlg) {
+      appendDialogNameToField("ruleDialogFilter", dlg);
+    }
+    if (chosen.length) {
+      const senderInp = document.getElementById("ruleSenderFilter");
+      if (senderInp) senderInp.value = chosen.join(", ");
+      // Ensure AND logic so we watch ONLY these people INSIDE the selected group chat!
+      const logicSel = document.getElementById("ruleMatchLogic");
+      if (logicSel && dlg) logicSel.value = "and";
+      const st = document.getElementById("ruleDiscoverStatus");
+      if (st) {
+        st.innerHTML = `<span class="ok-msg">✅ Настроено слежение в чате <strong>«${dlg || "выбранном"}»</strong> за участниками: <strong>${chosen.length}</strong> (связь «И»).</span>`;
+      }
+    }
+    closeParticipantPickerModal();
   }
 
   function openChatRuleEditor(ruleId) {
@@ -6264,8 +6609,11 @@
   window.addEventListener("resize", scheduleUniformHeightSync);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      const picker = document.getElementById("chatPickerModal");
-      if (picker && picker.classList.contains("open")) {
+      const partPicker = document.getElementById("participantPickerModal");
+      const chatPicker = document.getElementById("chatPickerModal");
+      if (partPicker && partPicker.classList.contains("open")) {
+        closeParticipantPickerModal();
+      } else if (chatPicker && chatPicker.classList.contains("open")) {
         closeChatPickerModal();
       } else {
         closeAllDrawers();

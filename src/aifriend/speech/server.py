@@ -298,6 +298,11 @@ class ChatDiscoverPayload(BaseModel):
     chat_ids: list[str] = Field(default_factory=list)
 
 
+class ChatParticipantsDiscoverPayload(BaseModel):
+    chat_id: str
+    dialog_name: str = ""
+
+
 class ChatBrowserModePayload(BaseModel):
     show_browser: bool = False
 
@@ -2209,6 +2214,43 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail=f"Ошибка сканирования чатов: {exc}",
+            ) from exc
+
+    @app.get("/api/chats/participants")
+    async def chats_cached_participants(
+        chat_id: str | None = None, dialog: str | None = None
+    ) -> dict[str, Any]:
+        cached = chats_service.get_cached_participants(chat_id, dialog)
+        if chat_id and dialog:
+            key = f"{chat_id}::{dialog.strip().lower()}"
+            items = cached.get(key, [])
+            return {"participants": items, "count": len(items)}
+        return {"by_dialog": cached}
+
+    @app.post("/api/chats/participants/discover")
+    async def chats_discover_participants(
+        payload: ChatParticipantsDiscoverPayload,
+    ) -> dict[str, Any]:
+        act = activity.start(
+            kind="chats",
+            title=f"👥 Участники чата: {payload.dialog_name or payload.chat_id}",
+            detail="Открываю выбранный общий чат и собираю имена авторов/участников...",
+        )
+        act_id = act.id
+        try:
+            res = await chats_service.discover_dialog_participants(
+                payload.chat_id, payload.dialog_name
+            )
+            activity.succeed(act_id, detail=f"Найдено участников: {res['count']}")
+            return res
+        except ValueError as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(
+                status_code=500,
+                detail=f"Ошибка сканирования участников чата: {exc}",
             ) from exc
 
     @app.post("/api/vision/region")

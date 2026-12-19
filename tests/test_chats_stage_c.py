@@ -114,7 +114,8 @@ def test_one_line_and_or_not_and_regexp_expressions() -> None:
     )[0] is True
 
     # Curated presets & RegExp helper snippets coverage
-    assert len(CHAT_RULE_PRESETS) == 12
+    assert len(CHAT_RULE_PRESETS) >= 13
+    assert any(p["preset_id"] == "watch_group_specific_people" for p in CHAT_RULE_PRESETS)
     assert len(REGEX_HELPER_SNIPPETS) >= 8
     cats = {p["category"] for p in CHAT_RULE_PRESETS}
     assert {"digest", "watch_person", "trigger"} <= cats
@@ -242,7 +243,7 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
 
     # 6. Multi-messenger + RegExp + Cached dialogs endpoints
     r_state = client.get("/api/chats/rules").json()
-    assert len(r_state["presets"]) == 12
+    assert len(r_state["presets"]) >= 13
     assert len(r_state["regex_helpers"]) >= 8
 
     dlgs = client.get("/api/chats/dialogs")
@@ -319,3 +320,18 @@ def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
     qr_items, qr_login = extract_dialogs_from_snapshot(qr_snap)
     assert qr_items == []
     assert qr_login is True
+
+    # Group chat participants extraction (e.g. School chat -> Homeroom teacher)
+    from aifriend.chats.browser_cdp import parse_participants_payload
+
+    part_md = (
+        "### Result\n"
+        '"{\\"opened_dialog\\":\\"Школьный чат 5Б\\",'
+        '\\"participants\\":[\\"Классный руководитель\\",\\"Мария Ивановна\\"],'
+        '\\"messages_excerpt\\":\\"Классный руководитель: Завтра экскурсия в 9:00\\"}"\n'
+        "### Ran Playwright code"
+    )
+    p_res = parse_participants_payload(part_md)
+    assert p_res["opened_dialog"] == "Школьный чат 5Б"
+    assert p_res["participants"] == ["Классный руководитель", "Мария Ивановна"]
+    assert "экскурсия" in p_res["messages_excerpt"]

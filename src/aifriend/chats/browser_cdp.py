@@ -274,6 +274,175 @@ async def discover_dialogs_from_tab(ws_url: str) -> dict[str, Any]:
     return {"dialogs": [], "needs_login": False, "page_title": "", "url": ""}
 
 
+def build_discover_participants_js(dialog_name: str) -> str:
+    """
+    Build an async JS snippet that clicks the target group chat ``dialog_name``,
+    reads message authors (scrolling up slightly through recent history) and, if
+    available, inspects the group header/members panel to list participant names.
+    """
+    target_json = json.dumps((dialog_name or "").strip(), ensure_ascii=False)
+    return (
+        "(async () => {"
+        f"  const target = ({target_json}).toLowerCase();"
+        "  const sleep = ms => new Promise(r => setTimeout(r, ms));"
+        "  const found = new Set();"
+        "  let openedDialog = '';"
+        "  if (target) {"
+        "    const clickSels = ["
+        "      '.chatlist-chat', '.ListItem', '[data-testid=\"cell-frame-container\"]',"
+        "      '[role=\"listitem\"]', '[role=\"row\"]', '[role=\"option\"]',"
+        "      '[class*=\"dialog\"]', '[class*=\"chat-item\"]', 'aside a', 'aside button'"
+        "    ];"
+        "    let bestEl = null; let bestExact = false;"
+        "    for (const s of clickSels) {"
+        "      document.querySelectorAll(s).forEach(el => {"
+        "        if (!el || !el.offsetParent) return;"
+        "        const txt = (el.innerText || el.getAttribute('aria-label') || '').trim();"
+        "        const first = (txt.split(/\\r?\\n/)[0] || '').trim();"
+        "        if (!first) return;"
+        "        const low = first.toLowerCase();"
+        "        if (low === target && !bestExact) {"
+        "          bestEl = el; bestExact = true; openedDialog = first;"
+        "        }"
+        "        else if (!bestEl && low.includes(target)) { bestEl = el; openedDialog = first; }"
+        "      });"
+        "      if (bestExact) break;"
+        "    }"
+        "    if (bestEl) { bestEl.click(); await sleep(1500); }"
+        "  }"
+        "  const authorSels = ["
+        "    '.message-title', '.peer-title', '.sender-title', '.Message .message-title-name',"
+        "    '.bubble .name', '[data-testid=\"msg-meta\"]', '[data-testid*=\"author\"]',"
+        "    '[data-testid*=\"sender\"]', '[class*=\"sender\"]', '[class*=\"author\"]',"
+        "    '[class*=\"MessageSender\"]', '[class*=\"peer-name\"]', '[class*=\"member-name\"]',"
+        "    '[class*=\"participant\"]', '[class*=\"user-title\"]', '[class*=\"fullName\"]'"
+        "  ];"
+        "  const skipRe = /^(поиск|search|настройки|settings|архив|archive|меню|menu|чаты|chats|"
+        "контакты|звонки|участники|members|подписчики|subscribers|информация|info|закрыть|close|"
+        "переслано|forwarded|вы|you|вчера|сегодня|yesterday|today|online|"
+        "в сети|был\\(а\\)|last seen|"
+        "\\d{1,2}[:.]\\d{2}|\\d+)$/i;"
+        "  const collectAuthors = () => {"
+        "    const winMid = window.innerWidth * 0.22;"
+        "    for (const s of authorSels) {"
+        "      document.querySelectorAll(s).forEach(el => {"
+        "        if (!el || !el.offsetParent) return;"
+        "        const rect = el.getBoundingClientRect();"
+        "        if (rect.left < winMid && window.innerWidth > 700) return;"
+        "        const raw = (el.innerText || el.getAttribute('aria-label') || '').trim();"
+        "        if (!raw) return;"
+        "        const line = raw.split(/\\r?\\n/).map(x => x.trim())"
+        "          .find(x => x.length >= 2 && x.length <= 64 && !skipRe.test(x));"
+        "        if (!line || skipRe.test(line) || /^https?:\\/\\//i.test(line)) return;"
+        "        found.add(line);"
+        "      });"
+        "    }"
+        "  };"
+        "  const findMsgScroller = () => {"
+        "    const prefs = ['.MessageList', '.bubbles-inner',"
+        "      '[data-testid=\"conversation-panel-messages\"]',"
+        "      '[class*=\"messages\"]', '[class*=\"history\"]', 'main [class*=\"scroll\"]'];"
+        "    for (const ps of prefs) {"
+        "      const el = document.querySelector(ps);"
+        "      if (el && el.scrollHeight > el.clientHeight + 50) return el;"
+        "    }"
+        "    let best = null; let bestH = 0;"
+        "    document.querySelectorAll('div, main, section').forEach(el => {"
+        "      if (!el.offsetParent) return;"
+        "      const ov = getComputedStyle(el).overflowY;"
+        "      if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return;"
+        "      const r = el.getBoundingClientRect();"
+        "      if (r.left < window.innerWidth * 0.22 || r.width < 260) return;"
+        "      const extra = el.scrollHeight - el.clientHeight;"
+        "      if (extra > 80 && el.clientHeight > bestH) { bestH = el.clientHeight; best = el; }"
+        "    });"
+        "    return best;"
+        "  };"
+        "  collectAuthors();"
+        "  const sc = findMsgScroller();"
+        "  if (sc) {"
+        "    const orig = sc.scrollTop;"
+        "    const step = Math.max(320, Math.floor(sc.clientHeight * 0.85));"
+        "    for (let i = 0; i < 8 && found.size < 250; i++) {"
+        "      const prev = sc.scrollTop;"
+        "      sc.scrollTop = Math.max(0, prev - step);"
+        "      await sleep(220);"
+        "      collectAuthors();"
+        "      if (sc.scrollTop === prev) break;"
+        "    }"
+        "    sc.scrollTop = orig;"
+        "  }"
+        "  const mainEl = document.querySelector('.MessageList, .bubbles, main, [role=\"main\"]');"
+        "  const messagesText = mainEl ? (mainEl.innerText || '').slice(-4500) : '';"
+        "  return JSON.stringify({"
+        "    opened_dialog: openedDialog || target,"
+        "    participants: [...found].slice(0, 300),"
+        "    messages_excerpt: messagesText"
+        "  });"
+        "})()"
+    )
+
+
+def parse_participants_payload(raw_value: Any) -> dict[str, Any]:
+    """Parse JSON or double-encoded Markdown JSON from ``build_discover_participants_js``."""
+    if isinstance(raw_value, dict):
+        items = [str(x).strip() for x in (raw_value.get("participants") or []) if str(x).strip()]
+        return {
+            "opened_dialog": str(raw_value.get("opened_dialog") or ""),
+            "participants": list(dict.fromkeys(items)),
+            "messages_excerpt": str(raw_value.get("messages_excerpt") or ""),
+        }
+    text = str(raw_value or "").strip()
+    if not text:
+        return {"opened_dialog": "", "participants": [], "messages_excerpt": ""}
+
+    candidates: list[str] = [text]
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith(("{", '"')):
+            candidates.append(s)
+    s_i = text.find("{")
+    e_i = text.rfind("}")
+    if s_i != -1 and e_i > s_i:
+        candidates.append(text[s_i : e_i + 1])
+
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(obj, str):
+            try:
+                obj = json.loads(obj)
+            except Exception:
+                continue
+        if isinstance(obj, dict):
+            return parse_participants_payload(obj)
+    return {"opened_dialog": "", "participants": [], "messages_excerpt": ""}
+
+
+async def discover_participants_from_tab(ws_url: str, dialog_name: str) -> dict[str, Any]:
+    """Open ``dialog_name`` inside an already-open tab via CDP and collect participant names."""
+    expr = build_discover_participants_js(dialog_name)
+    async with websockets.connect(
+        ws_url, open_timeout=5, close_timeout=3, max_size=8_000_000
+    ) as ws:
+        req = {
+            "id": 3,
+            "method": "Runtime.evaluate",
+            "params": {"expression": expr, "returnByValue": True, "awaitPromise": True},
+        }
+        await ws.send(json.dumps(req))
+        for _ in range(25):
+            raw = await ws.recv()
+            msg = json.loads(raw)
+            if msg.get("id") != 3:
+                continue
+            val = (msg.get("result") or {}).get("result", {}).get("value", "{}")
+            return parse_participants_payload(val)
+    return {"opened_dialog": dialog_name, "participants": [], "messages_excerpt": ""}
+
+
 def get_cdp_launch_hint(cdp_port: int = 9222) -> dict[str, Any]:
     """Return cross-platform command hint to launch user's normal browser with CDP enabled."""
     if sys.platform.startswith("win"):

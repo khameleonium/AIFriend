@@ -326,6 +326,33 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
     },
     # --- 2. WATCH PERSON / CONTACTS ---
     {
+        "preset_id": "watch_group_specific_people",
+        "category": "watch_person",
+        "badge": "🏫 В группе",
+        "title": "Общий чат → конкретные люди (Школа → Классный руководитель)",
+        "summary": (
+            "Следит внутри выбранного общего чата (например, школьного или домового) "
+            "ТОЛЬКО за сообщениями конкретных участников."
+        ),
+        "rule": {
+            "name": "🏫 Школьный чат → Классный руководитель",
+            "mode": "watch_person",
+            "chat_ids": ["max_web", "telegram_web", "whatsapp_web"],
+            "dialog_filter": "Школьный чат",
+            "sender_filter": "Классный руководитель, Мария Ивановна",
+            "keywords": "",
+            "use_regex": False,
+            "match_logic": "and",
+            "interval_minutes": 15,
+            "action_notify_hud": True,
+            "action_ai_digest": True,
+            "sort_prompt": (
+                "Выпиши только важные сообщения от указанных участников в общем чате "
+                "(объявления, расписание, задания, сборы, просьбы) и проигнорируй общий флуд."
+            ),
+        },
+    },
+    {
         "preset_id": "watch_family_or",
         "category": "watch_person",
         "badge": "👤 Слежение",
