@@ -209,8 +209,10 @@ class VoiceAssistantLoop:
         require_wake_word: bool = True,
     ) -> str | None:
         """Transcribe a segmented utterance, check wake/stop intent, and reply if matched."""
+        self._emit("LISTENING", "Распознаю речь...")
         transcript = await self.transcribe_utterance(audio_f32)
         if not transcript:
+            self._emit("STANDBY", f"Слушаю ({self.segmenter.backend_name})...")
             return None
 
         match = self.matcher.analyze_transcript(transcript)
@@ -220,6 +222,8 @@ class VoiceAssistantLoop:
 
         in_followup = time.monotonic() <= self._followup_until
         if require_wake_word and not in_followup and match.wake_word is None:
+            words = ", ".join(self.settings.audio.wake_words)
+            self._emit("STANDBY", f"Жду ключевое слово ({words})...")
             return None
 
         query = match.cleaned_query or transcript

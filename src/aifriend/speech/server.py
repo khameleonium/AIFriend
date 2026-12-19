@@ -655,7 +655,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             tmp_path = Path(tmp.name)
         try:
             stt = stt_mgr.get(cfg.speech_server.stt.engine)
-            res = await asyncio.to_thread(stt.transcribe_file, tmp_path, cfg.app.language)
+            res = await asyncio.to_thread(
+                stt.transcribe_file, tmp_path, language=cfg.app.language
+            )
             return res.text
         finally:
             tmp_path.unlink(missing_ok=True)
