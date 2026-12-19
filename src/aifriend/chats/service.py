@@ -136,6 +136,7 @@ class ChatsService:
         self.mcp_hub = mcp_hub
         self.confirmations = confirmations
         self.platform = get_platform_adapter()
+        self._login_procs: list[subprocess.Popen[bytes]] = []
 
     def _profile_stats(self) -> dict[str, Any]:
         exists = self.profile_dir.is_dir()
@@ -200,7 +201,8 @@ class ChatsService:
                 "--no-default-browser-check",
                 target,
             ]
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._login_procs.append(proc)
             return {
                 "ok": True,
                 "launcher": Path(chromium).name,
@@ -224,7 +226,8 @@ class ChatsService:
                 str(self.profile_dir),
                 target,
             ]
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._login_procs.append(proc)
             return {
                 "ok": True,
                 "launcher": "playwright",
@@ -240,6 +243,18 @@ class ChatsService:
             "Не найден ни локальный Chrome/Edge/Chromium, ни npx/Playwright. "
             "Установите Chrome/Chromium или Node.js LTS."
         )
+
+    def close_login_browsers(self) -> int:
+        """Close any standalone persistent-profile login browsers launched by AIFriend."""
+        from aifriend.pc_control.mcp_client import terminate_process_tree
+
+        closed = 0
+        for proc in list(self._login_procs):
+            if proc.poll() is None:
+                terminate_process_tree(proc.pid)
+                closed += 1
+        self._login_procs.clear()
+        return closed
 
     async def read_web_chat_via_mcp(
         self,

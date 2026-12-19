@@ -77,3 +77,13 @@ def test_pause_toggle_and_cdp_status_api(tmp_path: Path, monkeypatch) -> None:
     p2 = client.post("/api/system/pause-toggle")
     assert p2.status_code == 200
     assert p2.json()["paused"] is False
+
+    # Full cleanup hook runs cleanly and reports cleaned subsystems
+    cl = client.post("/api/system/cleanup")
+    assert cl.status_code == 200
+    cleaned = cl.json()["cleaned"]
+    assert "chat_scheduler" in cleaned
+    assert "mcp_servers" in cleaned
+    assert "music_sidecar" in cleaned
+    assert "stt_tts_cuda" in cleaned
+    assert "hud_websockets" in cleaned

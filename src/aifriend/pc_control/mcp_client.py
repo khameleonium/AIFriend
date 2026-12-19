@@ -6,12 +6,44 @@ import asyncio
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from aifriend.config import Settings
 from aifriend.mcp_hub.registry import MCPServerSpec, build_mcp_servers
+
+
+def terminate_process_tree(pid: int | None) -> None:
+    """
+    Cross-platform process-tree terminator so no orphan child browsers (Playwright/Chromium),
+    Node.js wrappers (npx), or Python sidecars survive after AIFriend exits.
+    """
+    if not pid or pid <= 4:
+        return
+    if sys.platform.startswith("win"):
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+                check=False,
+            )
+        except Exception:
+            pass
+    else:
+        try:
+            pgid = os.getpgid(pid)
+            os.killpg(pgid, signal.SIGTERM)
+        except Exception:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
 
 
 @dataclass(frozen=True)
@@ -42,6 +74,9 @@ class MCPStdioClient:
             )
         env = os.environ.copy()
         env.update(self.spec.env)
+        spawn_kwargs: dict[str, Any] = {}
+        if not sys.platform.startswith("win"):
+            spawn_kwargs["start_new_session"] = True
         self._proc = await asyncio.create_subprocess_exec(
             cmd_path,
             *self.spec.args,
@@ -49,6 +84,7 @@ class MCPStdioClient:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
+            **spawn_kwargs,
         )
         await self._rpc(
             "initialize",
@@ -62,11 +98,19 @@ class MCPStdioClient:
 
     async def close(self) -> None:
         if self._proc is not None and self._proc.returncode is None:
-            self._proc.terminate()
+            pid = self._proc.pid
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+            await asyncio.to_thread(terminate_process_tree, pid)
             try:
                 await asyncio.wait_for(self._proc.wait(), timeout=3.0)
-            except TimeoutError:
-                self._proc.kill()
+            except (TimeoutError, Exception):
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
         self._proc = None
 
     async def _notify(self, method: str, params: dict[str, Any]) -> None:

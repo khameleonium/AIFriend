@@ -51,6 +51,15 @@ class HUDHub:
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
 
+    async def close_all(self) -> None:
+        """Close all connected HUD WebSockets so server shutdown never hangs."""
+        for ws in list(self._clients):
+            try:
+                await ws.close(code=1001, reason="AIFriend shutting down")
+            except Exception:
+                pass
+        self._clients.clear()
+
     async def publish(self, event: VoiceEvent) -> None:
         payload = asdict(event)
         self.last_event = payload

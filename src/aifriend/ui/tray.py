@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import subprocess
 import sys
 import threading
 import time
@@ -227,21 +226,15 @@ class AIFriendTray:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _restart_app(self) -> None:
-        self._notify("AIFriend v2", "Перезапускаю сервер...")
+        self._notify("AIFriend v2", "Выгружаю модели, браузер и перезапускаю сервер...")
         if self.on_restart:
+            self.stop()
             self.on_restart()
             return
-        try:
-            subprocess.Popen(
-                [sys.executable, "-m", "aifriend.cli", "run", "--no-tray"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
         self._quit_app()
 
     def _quit_app(self) -> None:
+        self._notify("AIFriend v2", "Выгружаю модели, закрываю браузерные движки и выхожу...")
         self.stop()
         if self.on_quit:
             self.on_quit()

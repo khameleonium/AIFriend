@@ -445,24 +445,55 @@ def run_all(
     if open_ui:
         _open_ui_when_ready(base_url, "/")
 
-    uv_config = uvicorn.Config(create_speech_app(settings), host=host, port=port)
+    uv_config = uvicorn.Config(
+        create_speech_app(settings),
+        host=host,
+        port=port,
+        timeout_graceful_shutdown=6,
+    )
     uv_server = uvicorn.Server(uv_config)
+    restart_requested = {"value": False}
 
     def _request_shutdown() -> None:
         uv_server.should_exit = True
 
-    tray = None if no_tray else wait_and_start_tray(base_url, on_quit=_request_shutdown)
+    def _request_restart() -> None:
+        restart_requested["value"] = True
+        uv_server.should_exit = True
+
+    tray = (
+        None
+        if no_tray
+        else wait_and_start_tray(
+            base_url,
+            on_quit=_request_shutdown,
+            on_restart=_request_restart,
+        )
+    )
     try:
         uv_server.run()
     finally:
         if tray is not None:
             tray.stop()
         if ollama_proc is not None and ollama_proc.poll() is None:
-            ollama_proc.terminate()
+            from aifriend.pc_control.mcp_client import terminate_process_tree
+
+            try:
+                ollama_proc.terminate()
+            except Exception:
+                pass
+            terminate_process_tree(ollama_proc.pid)
             try:
                 ollama_proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 ollama_proc.kill()
+        if restart_requested["value"]:
+            cmd = [sys.executable, "-m", "aifriend.cli", "run"]
+            if no_ollama:
+                cmd.append("--no-ollama")
+            if no_tray:
+                cmd.append("--no-tray")
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 @app.command("speech-server")

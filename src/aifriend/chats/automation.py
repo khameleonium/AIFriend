@@ -633,3 +633,16 @@ class ChatAutomationEngine:
                     await self.scheduler_tick()
 
         self._scheduler_task = loop.create_task(_loop())
+
+    async def stop_scheduler(self) -> None:
+        """Stop the background chat automation loop cleanly on exit."""
+        task = self._scheduler_task
+        self._scheduler_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass

@@ -1985,6 +1985,101 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if chat_automations.scheduler_enabled:
             chat_automations.ensure_scheduler_started()
 
+    async def _shutdown_all_resources() -> dict[str, Any]:
+        """
+        Cleanly tear down EVERY background task, browser engine, MCP subprocess tree,
+        sidecar, and GPU neural model so exiting AIFriend leaves zero orphan tails or VRAM usage.
+        """
+        import gc
+
+        report: dict[str, Any] = {"cleaned": []}
+
+        # 1. Stop live voice mic loop
+        try:
+            if _is_voice_running():
+                await asyncio.wait_for(assistant_voice_stop(), timeout=4.0)
+                report["cleaned"].append("voice_loop")
+        except Exception:
+            pass
+
+        # 2. Stop background chat scheduler
+        try:
+            await asyncio.wait_for(chat_automations.stop_scheduler(), timeout=3.0)
+            report["cleaned"].append("chat_scheduler")
+        except Exception:
+            pass
+
+        # 3. Terminate all MCP server process trees (Playwright + headless Chromium + desktop MCP)
+        try:
+            await asyncio.wait_for(mcp_hub.close_all(), timeout=6.0)
+            report["cleaned"].append("mcp_servers")
+        except Exception:
+            pass
+
+        # 4. Close any standalone persistent-profile login browser windows launched by AIFriend
+        try:
+            closed_browsers = await asyncio.to_thread(chats_service.close_login_browsers)
+            if closed_browsers:
+                report["cleaned"].append(f"login_browsers:{closed_browsers}")
+        except Exception:
+            pass
+
+        # 5. Unload ACE-Step 1.5 VRAM & stop music sidecar process tree
+        try:
+            await asyncio.wait_for(music_client.unload_vram(), timeout=4.0)
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(music_client.stop_sidecar)
+            report["cleaned"].append("music_sidecar")
+        except Exception:
+            pass
+
+        # 6. Unload local STT & TTS models and release PyTorch CUDA cache
+        try:
+            tts_mgr.unload_all()
+            stt_mgr.unload_all()
+            gc.collect()
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            report["cleaned"].append("stt_tts_cuda")
+        except Exception:
+            pass
+
+        # 7. Unload active Ollama LLMs from GPU VRAM (keep_alive: 0)
+        try:
+            unloaded = await asyncio.wait_for(vram_mgr.unload_all(), timeout=5.0)
+            if unloaded:
+                report["cleaned"].append(f"ollama_vram:{','.join(unloaded)}")
+        except Exception:
+            pass
+
+        # 8. Close open HUD WebSockets so Uvicorn exits immediately without hanging
+        try:
+            await asyncio.wait_for(hud_hub.close_all(), timeout=3.0)
+            report["cleaned"].append("hud_websockets")
+        except Exception:
+            pass
+
+        return report
+
+    app.state.shutdown_all_resources = _shutdown_all_resources
+
+    @app.on_event("shutdown")
+    async def _on_server_shutdown() -> None:
+        await _shutdown_all_resources()
+
+    @app.post("/api/system/cleanup")
+    async def system_cleanup_all() -> dict[str, Any]:
+        """Manually trigger full cleanup of models, MCP browsers, and background tasks."""
+        res = await _shutdown_all_resources()
+        return {"ok": True, **res}
+
     # ------------------------------------------------------------------
     # Stage C: Web Chats (Playwright MCP + Persistent Profile) & Channels
     # ------------------------------------------------------------------
