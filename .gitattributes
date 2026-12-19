@@ -1,0 +1,4 @@
+# Ensure cross-platform launcher scripts keep native line endings
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import platform
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from urllib.parse import urlparse
 
 import httpx
 import typer
@@ -309,12 +313,89 @@ def voice_loop(
         loop.stop()
 
 
+def _is_http_healthy(url: str, timeout: float = 1.5) -> bool:
+    try:
+        resp = httpx.get(url, timeout=timeout)
+        return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _open_ui_when_ready(base_url: str, path: str = "/", timeout_sec: float = 15.0) -> None:
+    """Wait until the local server responds to /health, then open the browser."""
+    health_url = f"{base_url.rstrip('/')}/health"
+
+    def _worker() -> None:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if _is_http_healthy(health_url, timeout=0.8):
+                open_web_ui(base_url, path)
+                return
+            time.sleep(0.25)
+        open_web_ui(base_url, path)
+
+    threading.Thread(target=_worker, daemon=True, name="aifriend-open-ui").start()
+
+
+def _ensure_ollama_running(settings: object) -> subprocess.Popen[bytes] | None:
+    """Auto-start local Ollama with portable paths if installed and not already running."""
+    from aifriend.config import Settings
+
+    assert isinstance(settings, Settings)
+    ollama_url = settings.ollama.base_url.rstrip("/")
+    if _is_http_healthy(f"{ollama_url}/api/tags", timeout=1.5):
+        console.print(f"[green]✓ Ollama уже работает:[/green] {ollama_url}")
+        return None
+
+    ollama_bin = _find_ollama_binary()
+    if not ollama_bin:
+        console.print(
+            "[yellow]ℹ Ollama не установлена.[/yellow] "
+            "Её можно установить в 1 клик во вкладке «🛠️ Мастер настройки» в браузере."
+        )
+        return None
+
+    paths = configure_portable_env(settings)
+    env = os.environ.copy()
+    env["OLLAMA_MODELS"] = str(paths["ollama_models"])
+    parsed = urlparse(ollama_url)
+    host_port = f"{parsed.hostname or '127.0.0.1'}:{parsed.port or 11434}"
+    env["OLLAMA_HOST"] = host_port
+    gpu = detect_nvidia_gpu()
+    if gpu is not None and not gpu.supports_bf16:
+        env["OLLAMA_FLASH_ATTENTION"] = "0"
+
+    console.print(f"[cyan]• Запускаю локальный сервер Ollama ({host_port})...[/cyan]")
+    proc = subprocess.Popen(
+        [ollama_bin, "serve"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            console.print("[yellow]⚠ Не удалось автоматически запустить Ollama.[/yellow]")
+            return None
+        if _is_http_healthy(f"{ollama_url}/api/tags", timeout=1.0):
+            console.print(f"[green]✓ Ollama готова:[/green] {ollama_url}")
+            return proc
+        time.sleep(0.4)
+    console.print("[yellow]• Ollama запускается в фоне...[/yellow]")
+    return proc
+
+
 @app.command("run")
 def run_all(
     open_ui: bool = typer.Option(
         False,
         "--open-ui",
         help="Automatically open Voice Lab & HUD in the default browser.",
+    ),
+    no_ollama: bool = typer.Option(
+        False,
+        "--no-ollama",
+        help="Skip auto-starting local Ollama if it is currently stopped.",
     ),
 ) -> None:
     """Sync portable OpenJarvis + MCP configs and run Speech Server, Voice Lab, and Live HUD."""
@@ -323,22 +404,48 @@ def run_all(
     from aifriend.speech import create_speech_app
 
     settings = load_settings()
-    sync_mcp_configuration(settings)
     host = settings.speech_server.host
     port = settings.speech_server.port
     base_url = f"http://{host}:{port}"
+
+    if _is_http_healthy(f"{base_url}/health", timeout=1.5):
+        console.print(
+            Panel(
+                f"[bold green]AIFriend уже запущен![/bold green]\n"
+                f"Студия и Live HUD: [bold]{base_url}/[/bold]\n"
+                f"Открываю страницу в браузере...",
+                title=f"AIFriend v{__version__}",
+                border_style="green",
+            )
+        )
+        if open_ui:
+            open_web_ui(base_url, "/")
+        return
+
+    sync_mcp_configuration(settings)
+    ollama_proc = None if no_ollama else _ensure_ollama_running(settings)
+
     console.print(
         Panel(
-            f"[bold green]Voice Lab:[/bold green] {base_url}/\n"
-            f"[bold cyan]Live HUD:[/bold cyan]  {base_url}/hud\n"
-            f"[bold]OpenAI Speech API:[/bold] {base_url}/v1/audio/speech",
+            f"[bold green]Веб-студия и Живой ассистент:[/bold green] {base_url}/\n"
+            f"[bold cyan]Отдельный Live HUD:[/bold cyan]           {base_url}/hud\n"
+            f"[bold]OpenAI Speech API:[/bold]            {base_url}/v1/audio/speech\n\n"
+            f"[dim]Чтобы остановить программу, закройте это окно или нажмите Ctrl+C.[/dim]",
             title=f"AIFriend v{__version__} (Portable)",
             border_style="green",
         )
     )
     if open_ui:
-        open_web_ui(base_url, "/")
-    uvicorn.run(create_speech_app(settings), host=host, port=port)
+        _open_ui_when_ready(base_url, "/")
+    try:
+        uvicorn.run(create_speech_app(settings), host=host, port=port)
+    finally:
+        if ollama_proc is not None and ollama_proc.poll() is None:
+            ollama_proc.terminate()
+            try:
+                ollama_proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                ollama_proc.kill()
 
 
 @app.command("speech-server")
