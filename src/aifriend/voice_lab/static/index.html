@@ -1912,13 +1912,13 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
           <div class="drawer-section-title" style="margin:0;">🔍 Выбор конкретных чатов из браузера</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="chip" id="btnScanChatsRule" onclick="discoverDialogsForRule()">🔍 Считать чаты</button>
+            <button type="button" class="chip" id="btnScanChatsRule" onclick="discoverDialogsForRule()">🔍 Считать отмеченные</button>
             <button type="button" class="primary" id="btnOpenChatPicker" style="padding:5px 11px;font-size:0.78rem;"
-                    onclick="openChatPickerModal()">📋 Выбрать найденные (0)</button>
+                    onclick="openChatPickerModal()">📋 Выбрать мессенджеры и чаты (0)</button>
           </div>
         </div>
         <div id="ruleDiscoverStatus" class="small" style="margin-top:4px;line-height:1.45;">
-          Нажми «🔍 Считать чаты», затем «📋 Выбрать найденные», чтобы отметить нужные мессенджеры и чаты галочками или рамкой.
+          Отметь нужные мессенджеры в п.1 или нажми <strong>«📋 Выбрать мессенджеры и чаты»</strong> — там можно просканировать любой мессенджер (MAX, Telegram, WhatsApp и др.) и выбрать чаты галочками или рамкой.
         </div>
       </div>
 
@@ -2070,6 +2070,19 @@
       <button type="button" class="ghost" onclick="closeChatPickerModal()">✕</button>
     </div>
 
+    <div style="background:var(--surface-0);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <span class="small" style="font-weight:600;color:var(--text);">1. Выбери мессенджеры для считывания списка чатов:</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="chip" style="padding:3px 8px;font-size:0.74rem;" onclick="toggleAllScanMessengers(true)">Все</button>
+          <button type="button" class="chip" style="padding:3px 8px;font-size:0.74rem;" onclick="toggleAllScanMessengers(false)">Сбросить</button>
+          <button type="button" class="primary" id="btnScanSelectedMessengers" style="padding:4px 11px;font-size:0.78rem;"
+                  onclick="scanSelectedMessengersFromPicker()">🔍 Считать выбранные</button>
+        </div>
+      </div>
+      <div id="chatPickerScanTargets" class="chips"></div>
+    </div>
+
     <div class="row" style="align-items:center;gap:8px;">
       <input id="chatPickerSearch" style="flex:1 1 260px;"
              placeholder="🔎 Поиск чатов по любому совпадению символов (напр.: жен, раб, дом)..."
@@ -2078,8 +2091,6 @@
         <input id="chatPickerUseRegex" type="checkbox" onchange="renderChatPickerModal()" />
         <span><code>.*</code> RegExp</span>
       </label>
-      <button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.78rem;"
-              onclick="discoverDialogsForRule(true)">🔄 Пересканировать</button>
     </div>
 
     <div class="row" style="align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
@@ -4173,37 +4184,127 @@
 
   let cachedDiscoveredMessengers = [];
   let chatPickerSelectedKeys = new Set(); // key format: `${chat_id}::${title}`
+  let chatPickerScanIds = new Set(); // which messengers to scan inside modal
   let chatPickerMarqueeBound = false;
 
   function chatPickerItemKey(chatId, title) {
     return `${chatId}::${title}`;
   }
 
+  function ensureAllMessengersInCache() {
+    const byId = new Map(cachedDiscoveredMessengers.map(m => [m.chat_id, m]));
+    (cachedWebChats || []).forEach(c => {
+      if (!byId.has(c.id)) {
+        byId.set(c.id, {
+          chat_id: c.id,
+          chat_name: c.name,
+          url: c.url,
+          source: "none",
+          status: "empty",
+          message: "Ещё не сканировался — нажми «🔍 Считать» справа.",
+          dialogs: [],
+        });
+      }
+    });
+    cachedDiscoveredMessengers = [...byId.values()];
+    cachedDiscoveredDialogs = [];
+    cachedDiscoveredMessengers.forEach(m => {
+      (m.dialogs || []).forEach(t => {
+        cachedDiscoveredDialogs.push({ chat_id: m.chat_id, chat_name: m.chat_name, title: t });
+      });
+    });
+  }
+
+  function mergeDiscoveredMessengers(incomingMessengers) {
+    ensureAllMessengersInCache();
+    const byId = new Map(cachedDiscoveredMessengers.map(m => [m.chat_id, m]));
+    (incomingMessengers || []).forEach(m => {
+      byId.set(m.chat_id, m);
+    });
+    cachedDiscoveredMessengers = [...byId.values()];
+    cachedDiscoveredDialogs = [];
+    cachedDiscoveredMessengers.forEach(m => {
+      (m.dialogs || []).forEach(t => {
+        cachedDiscoveredDialogs.push({ chat_id: m.chat_id, chat_name: m.chat_name, title: t });
+      });
+    });
+  }
+
   function updateChatPickerTriggerButton() {
     const btn = document.getElementById("btnOpenChatPicker");
     if (btn) {
-      btn.textContent = `📋 Выбрать найденные (${cachedDiscoveredDialogs.length})`;
+      btn.textContent = `📋 Выбрать мессенджеры и чаты (${cachedDiscoveredDialogs.length})`;
     }
+  }
+
+  function renderChatPickerScanTargets() {
+    const host = document.getElementById("chatPickerScanTargets");
+    if (!host) return;
+    ensureAllMessengersInCache();
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    host.innerHTML = cachedDiscoveredMessengers.map(m => {
+      const checked = chatPickerScanIds.has(m.chat_id) ? "checked" : "";
+      const cnt = (m.dialogs || []).length;
+      return `<label class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" value="${esc(m.chat_id)}" ${checked}
+               onchange="toggleScanMessengerTarget('${esc(m.chat_id)}', this.checked)"
+               style="width:14px;height:14px;margin:0;" />
+        <span>${esc(m.chat_name)}${cnt ? ` (${cnt})` : ""}</span>
+      </label>`;
+    }).join("");
+  }
+
+  function toggleScanMessengerTarget(chatId, checked) {
+    if (checked) chatPickerScanIds.add(chatId);
+    else chatPickerScanIds.delete(chatId);
+  }
+
+  function toggleAllScanMessengers(checked) {
+    ensureAllMessengersInCache();
+    chatPickerScanIds.clear();
+    if (checked) {
+      cachedDiscoveredMessengers.forEach(m => chatPickerScanIds.add(m.chat_id));
+    }
+    renderChatPickerScanTargets();
+  }
+
+  async function scanSelectedMessengersFromPicker() {
+    const ids = [...chatPickerScanIds];
+    if (!ids.length) {
+      const modalSt = document.getElementById("chatPickerStatus");
+      if (modalSt) modalSt.innerHTML = '<span class="err">Отметь хотя бы один мессенджер выше для сканирования.</span>';
+      return;
+    }
+    await discoverDialogsForRule(true, ids);
   }
 
   async function loadCachedDiscoveredDialogs() {
     try {
       const data = await fetch("/api/chats/dialogs").then(r => r.json());
-      cachedDiscoveredDialogs = data.dialogs || [];
       cachedDiscoveredMessengers = data.messengers || [];
+      ensureAllMessengersInCache();
       updateChatPickerTriggerButton();
     } catch (e) {}
   }
 
-  async function discoverDialogsForRule(fromModal = false) {
+  async function discoverDialogsForRule(fromModal = false, overrideChatIds = null) {
     const st = document.getElementById("ruleDiscoverStatus");
     const modalSt = document.getElementById("chatPickerStatus");
     const scanBtn = document.getElementById("btnScanChatsRule");
-    const cids = getSelectedRuleChatIds();
-    const busyMsg = "⏳ Считываю чаты из браузера (сначала открытые вкладки CDP 9222, затем профиль Playwright)...";
+    const modalScanBtn = document.getElementById("btnScanSelectedMessengers");
+    const cids = (Array.isArray(overrideChatIds) && overrideChatIds.length)
+      ? overrideChatIds
+      : getSelectedRuleChatIds();
+    const namesLabel = cids.map(id => {
+      const found = (cachedWebChats || []).find(c => c.id === id);
+      return found ? found.name : id;
+    }).join(", ");
+    const busyMsg = `⏳ Считываю чаты (${namesLabel}) из браузера (CDP 9222 / Playwright)...`;
     if (st) st.textContent = busyMsg;
-    if (modalSt && fromModal) modalSt.textContent = busyMsg;
+    if (modalSt) modalSt.textContent = busyMsg;
     if (scanBtn) scanBtn.disabled = true;
+    if (modalScanBtn) modalScanBtn.disabled = true;
 
     try {
       const resp = await fetch("/api/chats/discover", {
@@ -4215,17 +4316,17 @@
       if (!resp.ok) {
         const errHtml = `<span class="err">${data.detail || "Ошибка сканирования"}</span>`;
         if (st) st.innerHTML = errHtml;
-        if (modalSt && fromModal) modalSt.innerHTML = errHtml;
+        if (modalSt) modalSt.innerHTML = errHtml;
         return;
       }
 
-      cachedDiscoveredDialogs = data.dialogs || [];
-      cachedDiscoveredMessengers = data.messengers || [];
+      const scannedList = data.messengers || [];
+      mergeDiscoveredMessengers(scannedList);
       updateChatPickerTriggerButton();
 
       const esc = (v) => String(v ?? "")
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-      const perLines = cachedDiscoveredMessengers.map(m => {
+      const perLines = scannedList.map(m => {
         const icon = m.status === "ok" ? "✅" : (m.status === "needs_login" ? "🔑" : "⚠️");
         const extraBtn = m.status === "needs_login"
           ? ` <button type="button" class="chip" style="padding:1px 7px;font-size:0.72rem;" onclick="loginWebChat('${esc(m.chat_id)}')">🔑 Войти</button>`
@@ -4233,24 +4334,33 @@
         return `<div>${icon} <strong>${esc(m.chat_name)}:</strong> ${esc(m.message || ("найдено " + (m.dialogs || []).length))}${extraBtn}</div>`;
       }).join("");
 
-      const summaryHtml = cachedDiscoveredDialogs.length
-        ? `<div class="ok-msg">✅ Найдено чатов: <strong>${cachedDiscoveredDialogs.length}</strong>. Нажми <strong>«📋 Выбрать найденные»</strong>, чтобы отметить нужные!</div>${perLines}`
-        : `<div>⚠️ Чаты не найдены. ${!data.cdp_connected ? 'Если мессенджеры уже открыты в твоём браузере, подключи его через <strong>CDP 9222</strong> (кнопка «🚀 Запустить браузер с CDP» на вкладке Чаты) или войди через «🔑 Войти».' : ''}</div>${perLines}`;
+      const foundNow = (data.dialogs || []).length;
+      const summaryHtml = foundNow
+        ? `<div class="ok-msg">✅ Просканировано (${esc(namesLabel)}): найдено <strong>${foundNow}</strong> чатов (всего в списке: ${cachedDiscoveredDialogs.length}).</div>${perLines}`
+        : `<div>⚠️ В выбранных мессенджерах (${esc(namesLabel)}) чаты не найдены. ${!data.cdp_connected ? 'Если они уже открыты в твоём браузере, подключи <strong>CDP 9222</strong> (вкладка «💬 Чаты») или войди через «🔑 Войти».' : ''}</div>${perLines}`;
 
       if (st) st.innerHTML = summaryHtml;
       if (modalSt) modalSt.innerHTML = summaryHtml;
 
+      renderChatPickerScanTargets();
       if (fromModal || document.getElementById("chatPickerModal")?.classList.contains("open")) {
         renderChatPickerModal();
       }
     } finally {
       if (scanBtn) scanBtn.disabled = false;
+      if (modalScanBtn) modalScanBtn.disabled = false;
     }
   }
 
   function openChatPickerModal() {
     const modal = document.getElementById("chatPickerModal");
     if (!modal) return;
+    ensureAllMessengersInCache();
+
+    // Initialize scan target checkboxes from the rule's currently checked messengers
+    chatPickerScanIds = new Set(getSelectedRuleChatIds());
+    renderChatPickerScanTargets();
+
     // Pre-select chats that are already present in the rule's filter inputs
     chatPickerSelectedKeys = new Set();
     const existingTokens = [
@@ -4423,9 +4533,12 @@
             <span>💬 ${esc(m.chat_name)}</span>
             <span class="small">(${selectedInGroup}/${visible.length})</span>
           </label>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             ${srcBadge ? `<span class="badge">${srcBadge}</span>` : ""}
-            <span class="small">${esc(m.url || "")}</span>
+            <button type="button" class="chip" style="padding:2px 8px;font-size:0.74rem;"
+                    onclick="discoverDialogsForRule(true, ['${esc(m.chat_id)}'])">🔍 Считать</button>
+            <button type="button" class="chip" style="padding:2px 8px;font-size:0.74rem;"
+                    onclick="loginWebChat('${esc(m.chat_id)}')">🔑 Войти</button>
           </div>
         </div>
         ${itemsHtml}
