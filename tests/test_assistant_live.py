@@ -132,3 +132,49 @@ async def test_voice_loop_emits_text_before_synthesizing_speech() -> None:
     # Text MUST appear before TTS and playback for every sentence!
     assert order.index("text:Первое предложение.") < order.index("tts:Первое предложение.")
     assert order.index("tts:Первое предложение.") < order.index("play")
+
+
+async def test_prefetch_pipeline_synthesizes_next_sentence_during_playback() -> None:
+    import asyncio
+
+    from aifriend.audio import VoiceAssistantLoop
+    from aifriend.audio.thinking_sounds import generate_thinking_chime_wav
+
+    chime = generate_thinking_chime_wav()
+    assert chime.startswith(b"RIFF") and len(chime) > 1000
+
+    events: list[str] = []
+
+    class _FakeSession:
+        async def stream_sentences(self, query: str, *, web_mode: str = "auto"):
+            del query, web_mode
+            yield "Фраза один.", False
+            yield "Фраза два.", False
+
+    async def _fake_synth(sent: str) -> bytes:
+        events.append(f"synth:{sent}")
+        await asyncio.sleep(0.01)
+        return sent.encode("utf-8")
+
+    loop = VoiceAssistantLoop(
+        Settings(),
+        load_neural_vad=False,
+        session=_FakeSession(),  # type: ignore[arg-type]
+        synthesize_fn=_fake_synth,
+        speak_replies=True,
+        prefetch_pipeline=True,
+        thinking_cue="none",
+    )
+
+    async def _fake_play(wav: bytes) -> bool:
+        label = wav.decode("utf-8")
+        events.append(f"play_start:{label}")
+        await asyncio.sleep(0.06)
+        events.append(f"play_end:{label}")
+        return True
+
+    loop.player.play_wav = _fake_play  # type: ignore[method-assign]
+    await loop.process_user_text("Тест конвейера")
+
+    # Sentence #2 MUST be synthesized BEFORE sentence #1 finishes playing!
+    assert events.index("synth:Фраза два.") < events.index("play_end:Фраза один.")

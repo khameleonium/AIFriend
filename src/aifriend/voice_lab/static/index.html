@@ -968,6 +968,25 @@
             </div>
           </div>
 
+          <div class="row">
+            <div style="flex:1.5;">
+              <label for="hudThinkingCue">🎧 Звук при раздумье / ожидании</label>
+              <select id="hudThinkingCue" onchange="saveLiveSettings()">
+                <option value="none">🔇 Тишина (по умолчанию)</option>
+                <option value="chime">✨ Мягкий сигнал (Джарвис)</option>
+                <option value="filler">🗣️ Живая фраза («Секундочку...» / «Сейчас проверю...»)</option>
+              </select>
+            </div>
+            <div style="flex:0 0 auto;display:flex;align-items:flex-end;">
+              <button class="secondary" style="padding:9px 10px;font-size:0.8rem;" onclick="previewThinkingChime()" title="Послушать мягкий сигнал">▶ Сигнал</button>
+            </div>
+          </div>
+
+          <label class="check-row">
+            <input id="hudPrefetch" type="checkbox" checked onchange="saveLiveSettings()" />
+            <span>⚡ Конвейер речи (Pre-fetch — синтез следующей фразы в фоне, убирает паузы)</span>
+          </label>
+
           <label class="check-row">
             <input id="hudWakeWord" type="checkbox" onchange="saveLiveSettings(); scheduleSaveState();" />
             <span id="hudWakeWordsLabel">Ждать ключевое слово перед ответом (Джарвис / Друг / Ассистент)</span>
@@ -2433,6 +2452,8 @@
       web_mode: document.getElementById("hudWebMode").value,
       require_wake_word: document.getElementById("hudWakeWord").checked,
       speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
+      prefetch_pipeline: document.getElementById("hudPrefetch").checked,
+      thinking_cue: document.getElementById("hudThinkingCue").value || "none",
     };
     const resp = await fetch("/api/assistant/settings", {
       method: "PUT",
@@ -2551,7 +2572,16 @@
       }
       if (st.web_mode) document.getElementById("hudWebMode").value = st.web_mode;
       if (st.require_wake_word !== undefined) document.getElementById("hudWakeWord").checked = Boolean(st.require_wake_word);
+      if (st.prefetch_pipeline !== undefined) document.getElementById("hudPrefetch").checked = Boolean(st.prefetch_pipeline);
+      if (st.thinking_cue) document.getElementById("hudThinkingCue").value = st.thinking_cue;
     } catch (e) {}
+  }
+
+  function previewThinkingChime() {
+    const audioEl = document.getElementById("hudReplyAudio");
+    audioEl.src = `/api/assistant/thinking-chime?t=${Date.now()}`;
+    audioEl.style.display = "block";
+    audioEl.play().catch(() => {});
   }
 
   async function startLiveVoice() {

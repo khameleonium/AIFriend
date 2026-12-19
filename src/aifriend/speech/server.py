@@ -184,6 +184,8 @@ class AssistantSettingsPayload(BaseModel):
     web_mode: Literal["auto", "always", "off"] | None = None
     require_wake_word: bool | None = None
     speak_replies: bool | None = None
+    prefetch_pipeline: bool | None = None
+    thinking_cue: Literal["none", "chime", "filler"] | None = None
 
 
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
@@ -217,6 +219,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         "require_wake_word": False,
         "web_mode": "auto",
         "speak_replies": True,
+        "prefetch_pipeline": True,
+        "thinking_cue": "none",
         "speech_speed": 1.0,
         "voice_instructions": "",
         "input_device": None,
@@ -255,6 +259,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             ]
         if isinstance(_saved_live.get("followup_window_sec"), (int, float)):
             cfg.audio.followup_window_sec = float(_saved_live["followup_window_sec"])
+        if isinstance(_saved_live.get("prefetch_pipeline"), bool):
+            voice_runtime["prefetch_pipeline"] = _saved_live["prefetch_pipeline"]
+        if _saved_live.get("thinking_cue") in {"none", "chime", "filler"}:
+            voice_runtime["thinking_cue"] = str(_saved_live["thinking_cue"])
     bg_tasks: set[asyncio.Task[Any]] = set()
 
     app = FastAPI(title="AIFriend v2 Audio Studio & Speech Server", version=__version__)
@@ -747,6 +755,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "web_mode": voice_runtime["web_mode"],
             "require_wake_word": bool(voice_runtime["require_wake_word"]),
             "speak_replies": bool(voice_runtime["speak_replies"]),
+            "prefetch_pipeline": bool(voice_runtime.get("prefetch_pipeline", True)),
+            "thinking_cue": str(voice_runtime.get("thinking_cue") or "none"),
             **assistant_session.get_config_dict(),
         }
 
@@ -796,12 +806,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             voice_runtime["require_wake_word"] = payload.require_wake_word
         if payload.speak_replies is not None:
             voice_runtime["speak_replies"] = payload.speak_replies
+        if payload.prefetch_pipeline is not None:
+            voice_runtime["prefetch_pipeline"] = payload.prefetch_pipeline
+        if payload.thinking_cue is not None:
+            voice_runtime["thinking_cue"] = payload.thinking_cue
 
         # Hot-apply to running voice loop immediately (no mic restart needed!)
         loop_obj: VoiceAssistantLoop | None = voice_runtime.get("loop")
         if loop_obj is not None:
             loop_obj.web_mode = voice_runtime["web_mode"]
             loop_obj.speak_replies = bool(voice_runtime["speak_replies"])
+            loop_obj.prefetch_pipeline = bool(voice_runtime["prefetch_pipeline"])
+            loop_obj.thinking_cue = voice_runtime["thinking_cue"]
             loop_obj.matcher.wake_words = [w.lower() for w in cfg.audio.wake_words]
 
         saved = _current_live_settings()
@@ -857,6 +873,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             output_device=payload.output_device,
             web_mode=payload.web_mode,
             speak_replies=payload.speak_replies,
+            prefetch_pipeline=bool(voice_runtime.get("prefetch_pipeline", True)),
+            thinking_cue=voice_runtime.get("thinking_cue", "none"),
         )
 
         async def _runner() -> None:
@@ -890,6 +908,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             loop_obj.cancel_active_turn()
         return {"interrupted": True}
 
+    @app.get("/api/assistant/thinking-chime")
+    async def assistant_thinking_chime() -> Response:
+        from aifriend.audio.thinking_sounds import generate_thinking_chime_wav
+
+        return Response(content=generate_thinking_chime_wav(), media_type="audio/wav")
+
     @app.post("/api/assistant/clear")
     async def assistant_clear_history() -> dict[str, Any]:
         assistant_session.clear_history()
@@ -920,6 +944,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     output_device=voice_runtime.get("output_device"),
                     web_mode=payload.web_mode,
                     speak_replies=True,
+                    prefetch_pipeline=bool(voice_runtime.get("prefetch_pipeline", True)),
+                    thinking_cue=voice_runtime.get("thinking_cue", "none"),
                 )
                 temp_loop.web_mode = payload.web_mode
                 reply_text = await temp_loop.process_user_text(payload.text)

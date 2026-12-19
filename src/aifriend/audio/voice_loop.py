@@ -13,6 +13,7 @@ import numpy as np
 
 from aifriend.assistant import AssistantSession
 from aifriend.audio.duplex import AcousticEchoGate, InterruptibleAudioPlayer, stream_microphone
+from aifriend.audio.thinking_sounds import ThinkingFillerCache, generate_thinking_chime_wav
 from aifriend.audio.vad import SpeechSegmenter, VADConfig
 from aifriend.audio.wake_word import WakeWordMatcher
 from aifriend.config import Settings
@@ -52,6 +53,8 @@ class VoiceAssistantLoop:
         output_device: int | None = None,
         web_mode: str = "auto",
         speak_replies: bool = True,
+        prefetch_pipeline: bool = True,
+        thinking_cue: Literal["none", "chime", "filler"] = "none",
     ) -> None:
         self.settings = settings
         self.on_event = on_event
@@ -62,6 +65,9 @@ class VoiceAssistantLoop:
         self.output_device = output_device
         self.web_mode = web_mode
         self.speak_replies = speak_replies
+        self.prefetch_pipeline = prefetch_pipeline
+        self.thinking_cue: Literal["none", "chime", "filler"] = thinking_cue
+        self._filler_cache = ThinkingFillerCache()
         self.speech_base_url = (
             f"http://{settings.speech_server.host}:{settings.speech_server.port}"
         )
@@ -160,29 +166,116 @@ class VoiceAssistantLoop:
         if self.session is not None:
             spoken_parts: list[str] = []
             used_web = False
-            async for sentence, web_flag in self.session.stream_sentences(
-                query, web_mode=self.web_mode
-            ):
-                if self._cancel_turn.is_set():
-                    break
-                used_web = web_flag
-                spoken_parts.append(sentence)
-                current_text = " ".join(spoken_parts).strip()
-                detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
-                # Show text in HUD FIRST, before synthesizing and speaking the sentence!
-                self._emit(
-                    "SPEAKING",
-                    detail,
-                    assistant_text=current_text,
-                    assistant_partial=True,
-                )
-                if self.speak_replies:
-                    wav_bytes = await self.synthesize_sentence(sentence)
+            first_audio_ready = asyncio.Event()
+            will_search = (
+                self.session.should_use_web(query, self.web_mode)
+                if hasattr(self.session, "should_use_web")
+                else False
+            )
+
+            async def _thinking_watcher() -> None:
+                if not self.speak_replies or self.thinking_cue == "none":
+                    return
+                delay = 0.45 if will_search else 0.85
+                try:
+                    await asyncio.wait_for(first_audio_ready.wait(), timeout=delay)
+                    return  # First sentence arrived fast — no cue needed!
+                except TimeoutError:
+                    pass
+                if self._cancel_turn.is_set() or first_audio_ready.is_set():
+                    return
+                try:
+                    if self.thinking_cue == "chime":
+                        cue_wav = generate_thinking_chime_wav()
+                    else:
+                        voice_key = (
+                            f"{self.settings.speech_server.tts.engine}:"
+                            f"{self.settings.speech_server.tts.default_voice_preset}"
+                        )
+                        cue_wav = await self._filler_cache.get_filler_wav(
+                            voice_key=voice_key,
+                            is_web=will_search,
+                            synthesize_fn=self.synthesize_sentence,
+                        )
+                    if not self._cancel_turn.is_set() and not first_audio_ready.is_set():
+                        await self.player.play_wav(cue_wav)
+                except Exception:
+                    pass
+
+            cue_task = asyncio.create_task(_thinking_watcher())
+
+            if self.prefetch_pipeline and self.speak_replies:
+                # Parallel Producer (LLM -> HUD text -> TTS) & Consumer (Speaker)
+                audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=4)
+
+                async def _producer() -> None:
+                    nonlocal used_web
+                    try:
+                        async for sentence, web_flag in self.session.stream_sentences(
+                            query, web_mode=self.web_mode
+                        ):
+                            if self._cancel_turn.is_set():
+                                break
+                            used_web = web_flag
+                            spoken_parts.append(sentence)
+                            current_text = " ".join(spoken_parts).strip()
+                            detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
+                            self._emit(
+                                "SPEAKING",
+                                detail,
+                                assistant_text=current_text,
+                                assistant_partial=True,
+                            )
+                            wav_bytes = await self.synthesize_sentence(sentence)
+                            if self._cancel_turn.is_set():
+                                break
+                            first_audio_ready.set()
+                            await audio_queue.put(wav_bytes)
+                    finally:
+                        first_audio_ready.set()
+                        await audio_queue.put(None)
+
+                async def _consumer() -> None:
+                    while True:
+                        wav_bytes = await audio_queue.get()
+                        if wav_bytes is None or self._cancel_turn.is_set():
+                            break
+                        finished = await self.player.play_wav(wav_bytes)
+                        if not finished:
+                            self._cancel_turn.set()
+                            break
+
+                prod_task = asyncio.create_task(_producer())
+                cons_task = asyncio.create_task(_consumer())
+                await asyncio.gather(prod_task, cons_task)
+            else:
+                async for sentence, web_flag in self.session.stream_sentences(
+                    query, web_mode=self.web_mode
+                ):
                     if self._cancel_turn.is_set():
                         break
-                    finished = await self.player.play_wav(wav_bytes)
-                    if not finished:
-                        break
+                    used_web = web_flag
+                    spoken_parts.append(sentence)
+                    current_text = " ".join(spoken_parts).strip()
+                    detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
+                    self._emit(
+                        "SPEAKING",
+                        detail,
+                        assistant_text=current_text,
+                        assistant_partial=True,
+                    )
+                    if self.speak_replies:
+                        wav_bytes = await self.synthesize_sentence(sentence)
+                        if self._cancel_turn.is_set():
+                            break
+                        first_audio_ready.set()
+                        finished = await self.player.play_wav(wav_bytes)
+                        if not finished:
+                            break
+                first_audio_ready.set()
+
+            if not cue_task.done():
+                cue_task.cancel()
             reply = " ".join(spoken_parts).strip()
             if reply:
                 self._emit("SPEAKING", "Готово", assistant_text=reply, assistant_partial=False)
