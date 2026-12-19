@@ -178,3 +178,57 @@ async def test_prefetch_pipeline_synthesizes_next_sentence_during_playback() -> 
 
     # Sentence #2 MUST be synthesized BEFORE sentence #1 finishes playing!
     assert events.index("synth:Фраза два.") < events.index("play_end:Фраза один.")
+
+
+async def test_web_search_always_appends_source_links_and_skips_tts_footer() -> None:
+    from aifriend.assistant.session import extract_web_sources
+    from aifriend.speech.text_normalizer import clean_text_for_speech
+
+    sample_search = (
+        "### Python 3.12 Release | Python.org\n"
+        "Source: https://www.python.org/downloads/release/python-3120/\n"
+        "Summary: Python 3.12 was released in October 2023.\n"
+        "---\n"
+        "### PEP 693 – Schedule\n"
+        "Source: https://peps.python.org/pep-0693/\n"
+        "Summary: Security updates until 2028.\n"
+    )
+    sources = extract_web_sources(sample_search)
+    assert len(sources) == 2
+    assert sources[0]["url"] == "https://www.python.org/downloads/release/python-3120/"
+    assert sources[1]["title"] == "PEP 693 – Schedule"
+
+    session = AssistantSession(Settings())
+
+    async def _fake_fetch(_q: str) -> str:
+        return sample_search
+
+    async def _fake_stream_no_links(_url: str, _payload: dict):
+        yield "Python 3.12 вышел в октябре 2023 года.", []
+
+    session._fetch_web_context = _fake_fetch  # type: ignore[method-assign]
+    session._stream_ollama_once = _fake_stream_no_links  # type: ignore[method-assign]
+
+    turn = await session.ask("новости про Python 3.12", web_mode="always")
+    assert turn.used_web_search is True
+    assert len(turn.web_sources) == 2
+    assert "🔗 Источники:" in turn.assistant_text
+    assert "https://www.python.org/downloads/release/python-3120/" in turn.assistant_text
+    assert "https://peps.python.org/pep-0693/" in turn.assistant_text
+
+    # TTS normalizer MUST strip the sources block so voice doesn't read URLs aloud
+    spoken = clean_text_for_speech(turn.assistant_text)
+    assert "Python 3.12 вышел" in spoken
+    assert "http" not in spoken and "Источники" not in spoken
+
+    # If the model already included a real source URL, don't duplicate the footer
+    async def _fake_stream_with_link(_url: str, _payload: dict):
+        yield (
+            "По данным https://www.python.org/downloads/release/python-3120/ "
+            "релиз вышел в октябре 2023 года."
+        ), []
+
+    session._stream_ollama_once = _fake_stream_with_link  # type: ignore[method-assign]
+    turn2 = await session.ask("ещё про Python 3.12", web_mode="always")
+    assert "https://www.python.org/downloads/release/python-3120/" in turn2.assistant_text
+    assert "🔗 Источники:" not in turn2.assistant_text

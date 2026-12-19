@@ -14,6 +14,11 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from aifriend.chats.presets import (
+    CHAT_RULE_PRESETS,
+    REGEX_HELPER_SNIPPETS,
+    evaluate_filter_expression,
+)
 from aifriend.config import Settings
 
 if TYPE_CHECKING:
@@ -37,11 +42,14 @@ class ChatRule:
     id: str
     name: str
     chat_id: str
+    chat_ids: list[str] = field(default_factory=list)
     mode: RuleMode = "digest"  # digest | watch_person | trigger
     enabled: bool = False
     dialog_filter: str = ""
     sender_filter: str = ""
     keywords: list[str] = field(default_factory=list)
+    use_regex: bool = False
+    match_logic: Literal["and", "or"] = "and"
     interval_minutes: int = 30  # 0 = manual/daily only; >=5 = periodic check
     daily_time: str = ""  # e.g. "21:00"
     action_notify_hud: bool = True
@@ -55,8 +63,16 @@ class ChatRule:
     last_daily_date: str = ""
     last_snapshot_hash: str = ""
 
+    def effective_chat_ids(self) -> list[str]:
+        ids = [c.strip() for c in (self.chat_ids or []) if c.strip()]
+        if not ids and self.chat_id:
+            ids = [self.chat_id]
+        return list(dict.fromkeys(ids))
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d["chat_ids"] = self.effective_chat_ids()
+        return d
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> ChatRule:
@@ -71,15 +87,29 @@ class ChatRule:
         interval = int(raw.get("interval_minutes") or 0)
         if interval > 0:
             interval = max(5, min(1440, interval))
+        raw_cids = raw.get("chat_ids") or []
+        if isinstance(raw_cids, str):
+            cids = [c.strip() for c in raw_cids.split(",") if c.strip()]
+        else:
+            cids = [str(c).strip() for c in raw_cids if str(c).strip()]
+        primary_cid = str(raw.get("chat_id") or (cids[0] if cids else "telegram_web")).strip()
+        if not cids:
+            cids = [primary_cid]
+        logic = str(raw.get("match_logic") or "and").strip().lower()
+        if logic not in ("and", "or"):
+            logic = "and"
         return cls(
             id=str(raw.get("id") or f"rule_{uuid.uuid4().hex[:8]}"),
             name=str(raw.get("name") or "Новое правило").strip(),
-            chat_id=str(raw.get("chat_id") or "telegram_web").strip(),
+            chat_id=primary_cid,
+            chat_ids=cids,
             mode=mode,  # type: ignore[arg-type]
             enabled=bool(raw.get("enabled", False)),
             dialog_filter=str(raw.get("dialog_filter") or "").strip(),
             sender_filter=str(raw.get("sender_filter") or "").strip(),
             keywords=kws,
+            use_regex=bool(raw.get("use_regex", False)),
+            match_logic=logic,  # type: ignore[arg-type]
             interval_minutes=interval,
             daily_time=str(raw.get("daily_time") or "").strip(),
             action_notify_hud=bool(raw.get("action_notify_hud", True)),
@@ -113,47 +143,49 @@ class ChatEvent:
 
 def evaluate_text_against_rule(rule: ChatRule, text: str) -> tuple[bool, str]:
     """
-    Pure condition matcher for a ChatRule against scraped or test chat text.
-    Returns ``(matched, explanation_and_snippet)``.
+    Match chat text against a ChatRule supporting one-line AND / OR / NOT & RegExp expressions
+    across dialog_filter, sender_filter, and keywords.
     """
     body = (text or "").strip()
     if not body:
         return False, "Текст чата пуст."
-    low = body.lower()
 
-    if rule.dialog_filter and rule.dialog_filter.lower() not in low:
-        return False, f"Диалог «{rule.dialog_filter}» не найден в снимке."
+    checks: list[tuple[str, bool, list[str]]] = []
+    if rule.dialog_filter:
+        ok, hits = evaluate_filter_expression(rule.dialog_filter, body, use_regex=rule.use_regex)
+        checks.append(("диалог", ok, hits))
+    if rule.sender_filter:
+        ok, hits = evaluate_filter_expression(rule.sender_filter, body, use_regex=rule.use_regex)
+        checks.append(("отправитель", ok, hits))
+    if rule.keywords:
+        ok, hits = evaluate_filter_expression(rule.keywords, body, use_regex=rule.use_regex)
+        checks.append(("фразы", ok, hits))
 
-    if rule.sender_filter and rule.sender_filter.lower() not in low:
-        return False, f"Сообщений от «{rule.sender_filter}» не найдено."
-
-    if rule.mode == "digest" and not rule.keywords:
+    if not checks:
         return True, body[:450]
 
-    if rule.keywords:
-        hits = [kw for kw in rule.keywords if kw.lower() in low]
-        if not hits:
-            return False, f"Ключевые слова ({', '.join(rule.keywords)}) не встретились."
-        # Extract matching lines as a clean snippet
-        matched_lines = [
-            ln.strip()
-            for ln in body.splitlines()
-            if any(kw.lower() in ln.lower() for kw in hits)
-        ]
-        snippet = "\n".join(matched_lines[:6]) if matched_lines else body[:350]
-        return True, f"Найдено ({', '.join(hits)}):\n{snippet}"
+    if rule.match_logic == "or":
+        overall = any(ok for _, ok, _ in checks)
+    else:
+        overall = all(ok for _, ok, _ in checks)
 
-    # watch_person with sender_filter already satisfied above
-    if rule.sender_filter:
-        matched_lines = [
-            ln.strip()
-            for ln in body.splitlines()
-            if rule.sender_filter.lower() in ln.lower()
-        ]
-        snippet = "\n".join(matched_lines[:6]) if matched_lines else body[:350]
-        return True, f"Обнаружена активность «{rule.sender_filter}»:\n{snippet}"
+    if not overall:
+        failed = [name for name, ok, _ in checks if not ok]
+        return False, f"Условие не совпало ({', '.join(failed)})."
 
-    return True, body[:400]
+    all_hits: list[str] = []
+    for _, ok, hits in checks:
+        if ok:
+            all_hits.extend(h for h in hits if h and not h.startswith("!"))
+
+    matched_lines = [
+        ln.strip()
+        for ln in body.splitlines()
+        if any(h.lower() in ln.lower() for h in all_hits)
+    ]
+    snippet = "\n".join(matched_lines[:8]) if matched_lines else body[:400]
+    tag = ", ".join(dict.fromkeys(all_hits[:6]))
+    return True, (f"Совпадение ({tag}):\n{snippet}" if tag else snippet)
 
 
 def _default_seed_rules() -> list[ChatRule]:
@@ -289,6 +321,8 @@ class ChatAutomationEngine:
             },
             "rules": [r.to_dict() for r in self._rules],
             "events": list(self._events[:30]),
+            "presets": list(CHAT_RULE_PRESETS),
+            "regex_helpers": list(REGEX_HELPER_SNIPPETS),
             "default_sort_prompt": DEFAULT_SORT_PROMPT,
         }
 
@@ -383,17 +417,33 @@ class ChatAutomationEngine:
         if not rule:
             raise KeyError(f"Правило «{rule_id}» не найдено.")
 
-        chat = self.chats_service.registry.get(rule.chat_id)
-        chat_name = chat.name if chat else rule.chat_id
+        target_cids = rule.effective_chat_ids()
+        resolved_chats = [
+            c for cid in target_cids if (c := self.chats_service.registry.get(cid)) is not None
+        ]
+        chat = resolved_chats[0] if resolved_chats else None
+        chat_name = (
+            ", ".join(c.name for c in resolved_chats) if resolved_chats else ", ".join(target_cids)
+        )
         is_dry_test = sample_text is not None
 
         if is_dry_test:
             raw_text = str(sample_text or "")
         else:
-            if not chat:
-                raise ValueError(f"Связанный веб-чат «{rule.chat_id}» не найден.")
-            read_res = await self.chats_service.read_web_chat_via_mcp(chat, summarize=False)
-            raw_text = str(read_res.get("snapshot_preview") or "")
+            if not resolved_chats:
+                raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
+            parts: list[str] = []
+            for ch_entry in resolved_chats:
+                try:
+                    read_res = await self.chats_service.read_web_chat_via_mcp(
+                        ch_entry, summarize=False
+                    )
+                    chunk = str(read_res.get("snapshot_preview") or "").strip()
+                    if chunk:
+                        parts.append(f"=== {ch_entry.name} ===\n{chunk}")
+                except Exception as exc:
+                    parts.append(f"=== {ch_entry.name} (ошибка чтения: {exc}) ===")
+            raw_text = "\n\n".join(parts)
             snap_hash = hashlib.sha256(raw_text.encode("utf-8", errors="ignore")).hexdigest()[:16]
             rule.last_checked_at = time.time()
             if not force and snap_hash == rule.last_snapshot_hash:
@@ -401,7 +451,7 @@ class ChatAutomationEngine:
                 return {
                     "matched": False,
                     "skipped_unchanged": True,
-                    "message": f"В чате «{chat_name}» новых изменений нет.",
+                    "message": f"В чатах «{chat_name}» новых изменений нет.",
                 }
             rule.last_snapshot_hash = snap_hash
 

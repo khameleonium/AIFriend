@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+_SOURCES_FOOTER_RE = re.compile(r"\n*(?:🔗\s*)?Источники:[\s\S]*$", re.IGNORECASE)
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
@@ -39,7 +40,8 @@ def clean_text_for_speech(text: str) -> str:
     if not text:
         return ""
 
-    out = _CODE_BLOCK_RE.sub(" Код выведен в тексте. ", text)
+    out = _SOURCES_FOOTER_RE.sub("", text)
+    out = _CODE_BLOCK_RE.sub(" Код выведен в тексте. ", out)
     out = _INLINE_CODE_RE.sub(r"\1", out)
     out = _MD_LINK_RE.sub(r"\1", out)
     out = _URL_RE.sub(" ссылка ", out)

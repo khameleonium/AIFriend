@@ -19,7 +19,7 @@ from aifriend.audio.wake_word import WakeWordMatcher
 from aifriend.config import Settings
 from aifriend.jarvis_bridge import JarvisBridge
 from aifriend.speech.base import float_audio_to_wav_bytes
-from aifriend.speech.text_normalizer import split_sentences
+from aifriend.speech.text_normalizer import clean_text_for_speech, split_sentences
 
 VoiceState = Literal["IDLE", "STANDBY", "LISTENING", "THINKING", "SPEAKING", "FOLLOWUP"]
 
@@ -204,6 +204,17 @@ class VoiceAssistantLoop:
 
             cue_task = asyncio.create_task(_thinking_watcher())
 
+            def _join_parts(parts: list[str]) -> str:
+                out = ""
+                for chunk in parts:
+                    if not chunk:
+                        continue
+                    if not out or chunk.startswith("\n"):
+                        out += chunk
+                    else:
+                        out += " " + chunk
+                return out.strip()
+
             if self.prefetch_pipeline and self.speak_replies:
                 # Parallel Producer (LLM -> HUD text -> TTS) & Consumer (Speaker)
                 audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=4)
@@ -218,7 +229,7 @@ class VoiceAssistantLoop:
                                 break
                             used_web = web_flag
                             spoken_parts.append(sentence)
-                            current_text = " ".join(spoken_parts).strip()
+                            current_text = _join_parts(spoken_parts)
                             detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
                             self._emit(
                                 "SPEAKING",
@@ -226,6 +237,8 @@ class VoiceAssistantLoop:
                                 assistant_text=current_text,
                                 assistant_partial=True,
                             )
+                            if not clean_text_for_speech(sentence):
+                                continue
                             wav_bytes = await self.synthesize_sentence(sentence)
                             if self._cancel_turn.is_set():
                                 break
@@ -256,7 +269,7 @@ class VoiceAssistantLoop:
                         break
                     used_web = web_flag
                     spoken_parts.append(sentence)
-                    current_text = " ".join(spoken_parts).strip()
+                    current_text = _join_parts(spoken_parts)
                     detail = "Отвечаю (с веб-поиском)..." if used_web else "Отвечаю..."
                     self._emit(
                         "SPEAKING",
@@ -264,7 +277,7 @@ class VoiceAssistantLoop:
                         assistant_text=current_text,
                         assistant_partial=True,
                     )
-                    if self.speak_replies:
+                    if self.speak_replies and clean_text_for_speech(sentence):
                         wav_bytes = await self.synthesize_sentence(sentence)
                         if self._cancel_turn.is_set():
                             break
@@ -276,7 +289,7 @@ class VoiceAssistantLoop:
 
             if not cue_task.done():
                 cue_task.cancel()
-            reply = " ".join(spoken_parts).strip()
+            reply = _join_parts(spoken_parts)
             if reply:
                 self._emit("SPEAKING", "Готово", assistant_text=reply, assistant_partial=False)
         else:

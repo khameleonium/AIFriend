@@ -7,7 +7,14 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from aifriend.assistant import detect_explicit_studio_command
-from aifriend.chats import ChatRule, WebChatRegistry, evaluate_text_against_rule
+from aifriend.chats import (
+    CHAT_RULE_PRESETS,
+    REGEX_HELPER_SNIPPETS,
+    ChatRule,
+    WebChatRegistry,
+    evaluate_filter_expression,
+    evaluate_text_against_rule,
+)
 from aifriend.config import Settings
 from aifriend.speech.server import create_speech_app
 
@@ -70,6 +77,47 @@ def test_rule_condition_matcher_for_watch_trigger_and_digest() -> None:
     ok4, _ = evaluate_text_against_rule(trig, "Команда: всем доброе утро.")
     assert ok3 is True and "дедлайн" in snip3.lower()
     assert ok4 is False
+
+
+def test_one_line_and_or_not_and_regexp_expressions() -> None:
+    # One-line OR list
+    assert evaluate_filter_expression("Жена, Мама, Иван", "Мама: купи хлеб")[0] is True
+    assert evaluate_filter_expression("Жена, Мама, Иван", "Коллега: привет")[0] is False
+
+    # One-line AND (+ / И)
+    assert evaluate_filter_expression("Иван + срочно", "Иван: это срочно!")[0] is True
+    assert evaluate_filter_expression("Иван + срочно", "Иван: просто привет")[0] is False
+    assert evaluate_filter_expression("работ И дедлайн", "По работе завтра дедлайн")[0] is True
+
+    # Combined OR + AND
+    assert evaluate_filter_expression("Жена, Мама, Иван + срочно", "Жена: привет")[0] is True
+    assert evaluate_filter_expression("Жена, Мама, Иван + срочно", "Иван: привет")[0] is False
+    assert evaluate_filter_expression("Жена, Мама, Иван + срочно", "Иван: срочно!")[0] is True
+
+    # Negation (!)
+    assert evaluate_filter_expression("скидка + !реклама", "Скидка от друга")[0] is True
+    assert evaluate_filter_expression("скидка + !реклама", "Реклама: скидка 50%")[0] is False
+
+    # RegExp prefix (^Жен.* / \bЖен\w*) and complex regex with groups/classes/quantifiers
+    assert evaluate_filter_expression(r"^Жен.*", "Женя: я дома", use_regex=True)[0] is True
+    assert evaluate_filter_expression(r"^Жен.*", "Жена: позвони", use_regex=True)[0] is True
+    assert evaluate_filter_expression(r"^Жен.*", "Иван: я дома", use_regex=True)[0] is False
+    fin_expr = r"\b\d+[\s,.]?\d*\s?(?:руб|₽|р\.|\$|€), перевод"
+    assert evaluate_filter_expression(
+        fin_expr, "Оплатил 1 500 руб сегодня", use_regex=True
+    )[0] is True
+    assert evaluate_filter_expression(
+        fin_expr, "Просто текст без суммы", use_regex=True
+    )[0] is False
+    assert evaluate_filter_expression(
+        r"https?://\S+, релиз", "Глянь https://example.com/a", use_regex=True
+    )[0] is True
+
+    # Curated presets & RegExp helper snippets coverage
+    assert len(CHAT_RULE_PRESETS) == 12
+    assert len(REGEX_HELPER_SNIPPETS) >= 8
+    cats = {p["category"] for p in CHAT_RULE_PRESETS}
+    assert {"digest", "watch_person", "trigger"} <= cats
 
 
 def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatch) -> None:
@@ -191,3 +239,36 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     assert len(client.get("/api/chats/rules").json()["events"]) >= 1
 
     assert client.delete(f"/api/chats/rules/{rid}").status_code == 200
+
+    # 6. Multi-messenger + RegExp + Cached dialogs endpoints
+    r_state = client.get("/api/chats/rules").json()
+    assert len(r_state["presets"]) == 12
+    assert len(r_state["regex_helpers"]) >= 8
+
+    dlgs = client.get("/api/chats/dialogs")
+    assert dlgs.status_code == 200
+    assert isinstance(dlgs.json()["dialogs"], list)
+
+    multi = client.post(
+        "/api/chats/rules",
+        json={
+            "name": "Семья и Жен.*",
+            "chat_ids": ["max_web", "telegram_web", "whatsapp_web"],
+            "mode": "watch_person",
+            "sender_filter": r"^Жен.*, Мама, Иван",
+            "use_regex": True,
+            "match_logic": "or",
+            "interval_minutes": 15,
+            "action_notify_hud": True,
+            "action_ai_digest": False,
+        },
+    )
+    assert multi.status_code == 200
+    mid = multi.json()["rule"]["id"]
+    assert multi.json()["rule"]["chat_ids"] == ["max_web", "telegram_web", "whatsapp_web"]
+    h_re = client.post(
+        f"/api/chats/rules/{mid}/run",
+        json={"sample_text": "Женя: привет, я скоро буду!"},
+    )
+    assert h_re.status_code == 200 and h_re.json()["matched"] is True
+    assert client.delete(f"/api/chats/rules/{mid}").status_code == 200

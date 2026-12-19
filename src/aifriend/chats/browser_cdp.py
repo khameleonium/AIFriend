@@ -102,6 +102,59 @@ async def read_open_tab_text(ws_url: str, *, max_chars: int = 8000) -> str:
     return ""
 
 
+_DISCOVER_DIALOGS_JS = (
+    "(() => {"
+    "  const found = new Set();"
+    "  const sels = ["
+    "    '[role=\"listitem\"]', '[role=\"row\"]', '[role=\"option\"]',"
+    "    '.chatlist-chat', '.ListItem', '[data-testid=\"cell-frame-title\"]',"
+    "    '[class*=\"dialog\"]', '[class*=\"chat-item\"]', '[class*=\"peer-title\"]',"
+    "    'aside a', 'nav a', '[aria-label]'"
+    "  ];"
+    "  const skip = /^(поиск|search|настройки|settings|архив|archive|меню|menu|"
+    "чаты|chats|все чаты|контакты|звонки|папки)$/i;"
+    "  for (const s of sels) {"
+    "    document.querySelectorAll(s).forEach(el => {"
+    "      if (!el || !el.offsetParent) return;"
+    "      const raw = (el.innerText || el.getAttribute('aria-label') || '').trim();"
+    "      if (!raw) return;"
+    "      const firstLine = raw.split(/\\r?\\n/).map(x => x.trim())"
+    "        .find(x => x.length >= 2 && x.length <= 64);"
+    "      if (!firstLine || skip.test(firstLine) || /^\\d{1,2}:\\d{2}$/.test(firstLine)) return;"
+    "      found.add(firstLine);"
+    "    });"
+    "  }"
+    "  return JSON.stringify([...found].slice(0, 120));"
+    "})()"
+)
+
+
+async def discover_dialogs_from_tab(ws_url: str) -> list[str]:
+    """Extract visible chat/contact names from an already-open web chat tab via CDP."""
+    async with websockets.connect(
+        ws_url, open_timeout=5, close_timeout=3, max_size=4_000_000
+    ) as ws:
+        req = {
+            "id": 2,
+            "method": "Runtime.evaluate",
+            "params": {"expression": _DISCOVER_DIALOGS_JS, "returnByValue": True},
+        }
+        await ws.send(json.dumps(req))
+        for _ in range(10):
+            raw = await ws.recv()
+            msg = json.loads(raw)
+            if msg.get("id") != 2:
+                continue
+            val = (msg.get("result") or {}).get("result", {}).get("value", "[]")
+            try:
+                parsed = json.loads(str(val))
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                return []
+    return []
+
+
 def get_cdp_launch_hint(cdp_port: int = 9222) -> dict[str, Any]:
     """Return cross-platform command hint to launch user's normal browser with CDP enabled."""
     if sys.platform.startswith("win"):

@@ -275,12 +275,15 @@ class TelegramChannelPayload(BaseModel):
 class ChatRulePayload(BaseModel):
     id: str | None = None
     name: str = Field(..., min_length=1, max_length=120)
-    chat_id: str = Field(..., min_length=1)
+    chat_id: str = ""
+    chat_ids: list[str] = Field(default_factory=list)
     mode: Literal["digest", "watch_person", "trigger"] = "digest"
     enabled: bool = True
     dialog_filter: str = ""
     sender_filter: str = ""
     keywords: list[str] | str = Field(default_factory=list)
+    use_regex: bool = False
+    match_logic: Literal["and", "or"] = "and"
     interval_minutes: int = Field(default=30, ge=0, le=1440)
     daily_time: str = ""
     action_notify_hud: bool = True
@@ -289,6 +292,10 @@ class ChatRulePayload(BaseModel):
     action_shell_cmd: str = ""
     action_reply_text: str = ""
     require_confirm: bool = True
+
+
+class ChatDiscoverPayload(BaseModel):
+    chat_ids: list[str] = Field(default_factory=list)
 
 
 class ChatSchedulerPayload(BaseModel):
@@ -1107,7 +1114,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 return {
                     "user_text": payload.text,
                     "assistant_text": reply_text,
-                    "used_web_search": False,
+                    "used_web_search": bool(assistant_session.last_web_sources),
+                    "web_sources": list(assistant_session.last_web_sources),
                     "audio_base64": None,
                     "screenshot_data_url": assistant_session.last_screenshot_data_url or None,
                     "pending_actions": [
@@ -1160,6 +1168,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 "user_text": turn.user_text,
                 "assistant_text": turn.assistant_text,
                 "used_web_search": turn.used_web_search,
+                "web_sources": turn.web_sources,
                 "model": assistant_session.last_vision_model or turn.model,
                 "audio_base64": audio_b64,
                 "screenshot_data_url": assistant_session.last_screenshot_data_url or None,
@@ -2122,6 +2131,37 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             return await asyncio.to_thread(chats_service.launch_cdp_browser)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/chats/dialogs")
+    async def chats_cached_dialogs() -> dict[str, Any]:
+        cached = chats_service.get_cached_dialogs()
+        flat: list[dict[str, str]] = []
+        for cid, names in cached.items():
+            entry = chats_service.registry.get(cid)
+            cname = entry.name if entry else cid
+            for n in names:
+                flat.append({"chat_id": cid, "chat_name": cname, "title": n})
+        return {"dialogs": flat, "by_chat": cached}
+
+    @app.post("/api/chats/discover")
+    async def chats_discover_dialogs(payload: ChatDiscoverPayload) -> dict[str, Any]:
+        target_ids = payload.chat_ids or [c.id for c in chats_service.registry.list_chats()]
+        act = activity.start(
+            kind="chats",
+            title="🔍 Поиск диалогов в браузере",
+            detail="Считываю список чатов и контактов (CDP / Playwright)...",
+        )
+        act_id = act.id
+        try:
+            res = await chats_service.discover_chat_dialogs(target_ids)
+            activity.succeed(act_id, detail=f"Найдено диалогов: {res['count']}")
+            return res
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(
+                status_code=500,
+                detail=f"Ошибка сканирования чатов: {exc}",
+            ) from exc
 
     @app.post("/api/vision/region")
     async def vision_region_capture(payload: VisionRegionPayload) -> dict[str, Any]:

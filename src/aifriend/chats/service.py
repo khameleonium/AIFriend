@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 
 from aifriend.chats.browser_cdp import (
+    _DISCOVER_DIALOGS_JS,
+    discover_dialogs_from_tab,
     find_matching_open_tab,
     get_cdp_launch_hint,
     launch_browser_with_cdp,
@@ -248,6 +250,102 @@ class ChatsService:
 
     def launch_cdp_browser(self) -> dict[str, Any]:
         return launch_browser_with_cdp()
+
+    def _dialogs_cache_path(self) -> Path:
+        return self.data_dir / "discovered_dialogs.json"
+
+    def get_cached_dialogs(self, chat_id: str | None = None) -> dict[str, list[str]]:
+        p = self._dialogs_cache_path()
+        data: dict[str, list[str]] = {}
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = {
+                        str(k): [str(x) for x in v if str(x).strip()]
+                        for k, v in raw.items()
+                        if isinstance(v, list)
+                    }
+            except Exception:
+                pass
+        if chat_id:
+            return {chat_id: data.get(chat_id, [])}
+        return data
+
+    def _save_cached_dialogs(self, chat_id: str, dialogs: list[str]) -> None:
+        all_cached = self.get_cached_dialogs()
+        all_cached[chat_id] = list(dict.fromkeys(dialogs))[:150]
+        self._dialogs_cache_path().write_text(
+            json.dumps(all_cached, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    async def discover_chat_dialogs(self, chat_ids: list[str]) -> dict[str, Any]:
+        """
+        Scan the user's open browser (CDP 9222) or portable Playwright MCP profile
+        to list all real dialog/contact names for interactive search & multi-select.
+        """
+        open_tabs = await list_open_browser_tabs()
+        discovered: list[dict[str, str]] = []
+        sources: dict[str, str] = {}
+
+        for cid in chat_ids:
+            entry = self.registry.get(cid)
+            if not entry:
+                continue
+            names: list[str] = []
+            src = "none"
+
+            # Priority 1: Already-open browser tab (CDP 9222 — zero re-login!)
+            tab = find_matching_open_tab(open_tabs, entry.url)
+            if tab is not None:
+                try:
+                    names = await discover_dialogs_from_tab(tab.ws_url)
+                    if names:
+                        src = "browser_cdp"
+                except Exception:
+                    names = []
+
+            # Priority 2: Portable Playwright MCP profile
+            if not names:
+                try:
+                    await self.mcp_hub.call_server_tool(
+                        "playwright", "browser_navigate", {"url": entry.url}
+                    )
+                    await asyncio.sleep(2.5)
+                    eval_res = await self.mcp_hub.call_server_tool(
+                        "playwright",
+                        "browser_evaluate",
+                        {"function": f"() => {_DISCOVER_DIALOGS_JS}"},
+                    )
+                    m_json = eval_res.strip()
+                    start_i = m_json.find("[")
+                    end_i = m_json.rfind("]")
+                    if start_i != -1 and end_i > start_i:
+                        parsed = json.loads(m_json[start_i : end_i + 1])
+                        if isinstance(parsed, list):
+                            names = [str(x).strip() for x in parsed if str(x).strip()]
+                            src = "playwright_mcp"
+                except Exception:
+                    pass
+
+            if names:
+                self._save_cached_dialogs(cid, names)
+            else:
+                names = self.get_cached_dialogs(cid).get(cid, [])
+                if names:
+                    src = "cache"
+
+            sources[cid] = src
+            for n in names:
+                discovered.append({"chat_id": cid, "chat_name": entry.name, "title": n})
+
+        return {
+            "ok": True,
+            "dialogs": discovered,
+            "sources": sources,
+            "count": len(discovered),
+        }
 
     async def _summarize_chat_snapshot(self, chat_name: str, snapshot_text: str) -> str:
         try:

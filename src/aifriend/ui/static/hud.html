@@ -92,12 +92,34 @@
     FOLLOWUP: "#eab308",
   };
 
+  function renderRichText(div, text) {
+    const esc = (s) => String(s ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const slots = [];
+    let html = esc(text).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      const i = slots.length;
+      slots.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">${label}</a>`);
+      return `__HUD_LINK_${i}__`;
+    });
+    html = html.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+      const clean = url.replace(/[.,;:!?)]+$/, "");
+      return `<a href="${clean}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;word-break:break-all;">${clean}</a>${url.slice(clean.length)}`;
+    });
+    slots.forEach((tag, i) => { html = html.replace(`__HUD_LINK_${i}__`, tag); });
+    div.style.whiteSpace = "pre-wrap";
+    div.innerHTML = html;
+  }
+
   function appendMsg(role, text) {
     if (!text) return;
     const feed = document.getElementById("feed");
     const div = document.createElement("div");
     div.className = `msg ${role}`;
-    div.textContent = text;
+    if (role === "assistant") {
+      renderRichText(div, text);
+    } else {
+      div.textContent = text;
+    }
     feed.appendChild(div);
     feed.scrollTop = feed.scrollHeight;
   }

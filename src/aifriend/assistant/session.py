@@ -6,8 +6,9 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -28,9 +29,59 @@ if TYPE_CHECKING:
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 _WEB_HINT_RE = re.compile(
     r"\b(погод[аеу]|курс|новост|сегодня|вчера|сейчас|найд[иё]|поищи|загугл"
-    r"|сколько стоит|цена|счёт матча|weather|news|price)\b",
+    r"|в интернете|в сети|сколько стоит|цена|счёт матча|weather|news|price)\b",
     re.IGNORECASE,
 )
+_SOURCE_BLOCK_RE = re.compile(
+    r"###\s*(?P<title>[^\r\n]+)\r?\n\s*Source:\s*(?P<url>https?://[^\s<>)\]]+)",
+    re.IGNORECASE,
+)
+_RAW_URL_RE = re.compile(r"https?://[^\s<>)\"']+")
+
+
+def extract_web_sources(web_content: str, *, max_sources: int = 4) -> list[dict[str, str]]:
+    """Extract deduplicated ``[{title, url}]`` pairs from OpenJarvis web_search output."""
+    if not web_content:
+        return []
+    sources: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    for m in _SOURCE_BLOCK_RE.finditer(web_content):
+        url = m.group("url").rstrip(".,;:!?")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        title = m.group("title").strip().replace("[", "(").replace("]", ")")
+        if len(title) > 90:
+            title = title[:87].rstrip() + "..."
+        sources.append({"title": title or urlparse(url).netloc or url, "url": url})
+        if len(sources) >= max_sources:
+            return sources
+
+    for m in _RAW_URL_RE.finditer(web_content):
+        url = m.group(0).rstrip(".,;:!?")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        host = urlparse(url).netloc or url
+        sources.append({"title": host, "url": url})
+        if len(sources) >= max_sources:
+            break
+
+    return sources
+
+
+def format_web_sources_block(sources: list[dict[str, str]]) -> str:
+    """Format extracted web sources as a clean markdown links footer."""
+    if not sources:
+        return ""
+    lines = ["", "", "🔗 Источники:"]
+    for item in sources:
+        title = (item.get("title") or item.get("url") or "").strip()
+        url = (item.get("url") or "").strip()
+        if url:
+            lines.append(f"• [{title}]({url})")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -39,6 +90,7 @@ class ChatTurnResult:
     assistant_text: str
     used_web_search: bool = False
     model: str = ""
+    web_sources: list[dict[str, str]] = field(default_factory=list)
 
 
 class AssistantSession:
@@ -71,6 +123,7 @@ class AssistantSession:
         self.user_name: str = ""
         self.last_screenshot_data_url: str = ""
         self.last_vision_model: str = ""
+        self.last_web_sources: list[dict[str, str]] = []
         self._base_persona_text = self._load_persona()
 
     def build_system_prompt(self, active_voice_id: str = "") -> str:
@@ -229,6 +282,7 @@ class AssistantSession:
             return
         self.last_screenshot_data_url = ""
         self.last_vision_model = ""
+        self.last_web_sources = []
 
         # 0. Check if user is approving/rejecting a pending PC action by voice or chat
         if self.pc_executor is not None:
@@ -315,9 +369,13 @@ class AssistantSession:
 
         used_web = False
         web_context = ""
+        web_sources: list[dict[str, str]] = []
         if not effective_image_b64 and self.should_use_web(clean_query, web_mode):
             web_context = await self._fetch_web_context(clean_query)
             used_web = bool(web_context)
+            if used_web:
+                web_sources = extract_web_sources(web_context, max_sources=4)
+                self.last_web_sources = web_sources
 
         sys_prompt = self.build_system_prompt(self.settings.speech_server.tts.default_voice_preset)
         messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
@@ -327,7 +385,8 @@ class AssistantSession:
         if web_context:
             user_content = (
                 f"{clean_query}\n\n"
-                f"[Актуальные результаты веб-поиска для ответа — кратко опирайся на них]:\n"
+                "[Актуальные результаты веб-поиска — опирайся на них и ОБЯЗАТЕЛЬНО "
+                "укажи прямые ссылки (URL) на источники, откуда взята информация]:\n"
                 f"{web_context}"
             )
         user_msg: dict[str, Any] = {"role": "user", "content": user_content}
@@ -424,6 +483,15 @@ class AssistantSession:
                         yield token, used_web
 
         full_reply = "".join(collected).strip()
+        if used_web and web_sources and full_reply:
+            has_real_source_url = any(src["url"] in full_reply for src in web_sources)
+            if not has_real_source_url:
+                sources_block = format_web_sources_block(web_sources)
+                if sources_block:
+                    collected.append(sources_block)
+                    yield sources_block, used_web
+                    full_reply = "".join(collected).strip()
+
         if full_reply:
             self.history.append({"role": "user", "content": clean_query})
             self.history.append({"role": "assistant", "content": full_reply})
@@ -448,6 +516,13 @@ class AssistantSession:
             image_base64=image_base64,
         ):
             used_web = web_flag
+            if token.lstrip().startswith("🔗 Источники:"):
+                prev = buffer.strip()
+                if prev:
+                    yield prev, used_web
+                buffer = ""
+                yield token, used_web
+                continue
             buffer += token
             parts = _SENTENCE_BREAK_RE.split(buffer)
             if len(parts) > 1:
@@ -484,4 +559,5 @@ class AssistantSession:
             assistant_text="".join(chunks).strip(),
             used_web_search=used_web,
             model=model or self.settings.ollama.default_model,
+            web_sources=list(self.last_web_sources),
         )

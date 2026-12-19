@@ -1817,7 +1817,7 @@
 
 <!-- ==================== SLIDE-OVER DRAWER 7: CHAT AUTOMATION RULE BUILDER ==================== -->
 <div id="drawerChatRule" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
-  <aside class="drawer-panel" style="max-width:520px;" role="dialog" aria-label="Конструктор сценария для чатов">
+  <aside class="drawer-panel" style="max-width:580px;" role="dialog" aria-label="Конструктор сценария для чатов">
     <div class="drawer-head">
       <h2 id="ruleDrawerTitle">⚡ Новое правило для чатов</h2>
       <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
@@ -1826,39 +1826,88 @@
       <input id="ruleEditId" type="hidden" value="" />
 
       <div class="drawer-section">
-        <div class="drawer-section-title">1. Что за сценарий</div>
-        <label for="ruleName">Название правила</label>
-        <input id="ruleName" placeholder="напр.: Дневная выжимка по рабочему чату" />
-        <div class="row">
-          <div>
-            <label for="ruleMode">Режим работы</label>
-            <select id="ruleMode">
-              <option value="digest">📰 Дневная выжимка и сортировка</option>
-              <option value="watch_person">👤 Слежение за человеком</option>
-              <option value="trigger">⚡ Триггер по фразе → действие</option>
-            </select>
-          </div>
-          <div>
-            <label for="ruleChatId">Мессенджер / веб-чат</label>
-            <select id="ruleChatId"></select>
-          </div>
+        <div class="drawer-section-title">📚 Готовые шаблоны под каждую задачу (клик — заполнить)</div>
+        <div class="style-cats" style="margin:4px 0 8px;">
+          <button type="button" id="rpCat-all" class="cat-chip active" onclick="filterRulePresets('all')">Все (12)</button>
+          <button type="button" id="rpCat-digest" class="cat-chip" onclick="filterRulePresets('digest')">📰 Выжимки</button>
+          <button type="button" id="rpCat-watch_person" class="cat-chip" onclick="filterRulePresets('watch_person')">👤 Слежение</button>
+          <button type="button" id="rpCat-trigger" class="cat-chip" onclick="filterRulePresets('trigger')">⚡ Триггеры / Ответы</button>
         </div>
+        <div id="rulePresetsList" style="max-height:165px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-right:4px;"></div>
       </div>
 
       <div class="drawer-section">
-        <div class="drawer-section-title">2. ЕСЛИ (Условия фильтрации)</div>
+        <div class="drawer-section-title">1. Название, режим и мессенджеры (можно выбрать несколько)</div>
         <div class="row">
-          <div>
-            <label for="ruleDialogFilter">Конкретный диалог / канал (опционально)</label>
-            <input id="ruleDialogFilter" placeholder="напр.: Рабочий чат / Новости ИИ" />
+          <div style="flex:1.6;">
+            <label for="ruleName">Название правила</label>
+            <input id="ruleName" placeholder="напр.: Сообщения от Жены, Мамы, Ивана" />
           </div>
           <div>
-            <label for="ruleSenderFilter">От конкретного человека (опционально)</label>
-            <input id="ruleSenderFilter" placeholder="напр.: Иван Петров / @boss" />
+            <label for="ruleMode">Режим работы</label>
+            <select id="ruleMode">
+              <option value="digest">📰 Выжимка и сортировка</option>
+              <option value="watch_person">👤 Слежение за людьми</option>
+              <option value="trigger">⚡ Триггер → действие</option>
+            </select>
           </div>
         </div>
-        <label for="ruleKeywords">Фразы или слова-триггеры (через запятую; пусто = все сообщения)</label>
-        <input id="ruleKeywords" placeholder="напр.: срочно, дедлайн, сервер упал, созвон" />
+        <label style="margin-top:8px;">Мессенджеры для этого правила (ИЛИ — следит за всеми отмеченными)</label>
+        <div id="ruleChatIdsBox" class="chips" style="margin-top:4px;"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div class="drawer-section-title" style="margin:0;">🔍 Выбор конкретных чатов из браузера (с поиском)</div>
+          <button type="button" class="chip" onclick="discoverDialogsForRule()">🔍 Считать чаты</button>
+        </div>
+        <div class="row">
+          <input id="ruleDialogSearch" placeholder="Интерактивный поиск по чатам (поддерживает и RegExp, напр.: ^Жен.*)"
+                 oninput="renderDiscoveredDialogsPicker()" />
+          <button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:0.78rem;"
+                  onclick="addAllFilteredDialogsToRule()" title="Добавить все найденные в фильтр через запятую">✅ Выбрать найденные</button>
+        </div>
+        <div id="ruleDiscoverStatus" class="small" style="margin-top:4px;"></div>
+        <div id="ruleDiscoveredList" class="chips" style="max-height:110px;overflow-y:auto;margin-top:6px;"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">2. ЕСЛИ (И / ИЛИ / НЕ / RegExp в одну строку)</div>
+        <div class="small" style="margin-bottom:6px;">
+          <code>,</code> или <code>ИЛИ</code> = любое совпадение · <code>+</code> или <code>И</code> = оба вместе · <code>!</code> = исключить · <code>Жен.*</code> = RegExp
+        </div>
+        <div class="row">
+          <div>
+            <label for="ruleDialogFilter">Диалоги / каналы (через запятую или RegExp)</label>
+            <input id="ruleDialogFilter" onfocus="lastRuleFilterInput='ruleDialogFilter'"
+                   placeholder="напр.: Рабочий чат, Новости ИИ или ^Жен.*" />
+          </div>
+          <div>
+            <label for="ruleSenderFilter">От кого (люди через запятую или RegExp)</label>
+            <input id="ruleSenderFilter" onfocus="lastRuleFilterInput='ruleSenderFilter'"
+                   placeholder="напр.: Жена, Мама, Иван" />
+          </div>
+        </div>
+        <label for="ruleKeywords">Фразы / слова-триггеры (И / ИЛИ / НЕ / RegExp; пусто = всё)</label>
+        <input id="ruleKeywords" onfocus="lastRuleFilterInput='ruleKeywords'"
+               placeholder="напр.: срочно, дедлайн, сервер + упал, !реклама" />
+
+        <div class="row" style="margin-top:6px;">
+          <div>
+            <label for="ruleMatchLogic">Связь между полями (Диалог / От кого / Фразы)</label>
+            <select id="ruleMatchLogic">
+              <option value="and">И — должны совпасть все заполненные поля</option>
+              <option value="or">ИЛИ — достаточно совпадения любого поля</option>
+            </select>
+          </div>
+          <label class="check-row" style="margin-top:20px;">
+            <input id="ruleUseRegex" type="checkbox" />
+            <span><code>.*</code> Режим RegExp (регулярные выражения)</span>
+          </label>
+        </div>
+
+        <div class="small" style="margin-top:8px;">Готовые шаблоны выборок (клик — вставить в активное поле):</div>
+        <div id="ruleRegexHelperChips" class="chips" style="margin-top:4px;"></div>
       </div>
 
       <div class="drawer-section">
@@ -1895,7 +1944,7 @@
         </label>
 
         <label for="ruleSortPrompt">Промпт сортировки / выжимки (для ИИ)</label>
-        <textarea id="ruleSortPrompt" style="min-height:92px;font-size:0.8rem;"></textarea>
+        <textarea id="ruleSortPrompt" style="min-height:84px;font-size:0.8rem;"></textarea>
 
         <label for="ruleShellCmd">Выполнить команду / скрипт на ПК (опционально)</label>
         <input id="ruleShellCmd" placeholder="напр.: python D:\scripts\backup.py (опасные команды заблокированы)" />
@@ -3819,12 +3868,19 @@
   }
 
   let cachedChatRules = [];
+  let cachedRulePresets = [];
+  let cachedRegexHelpers = [];
+  let cachedDiscoveredDialogs = [];
+  let activeRulePresetCat = "all";
+  let lastRuleFilterInput = "ruleSenderFilter";
   let defaultChatSortPrompt = "";
 
   async function refreshChatRules() {
     try {
       const data = await fetch("/api/chats/rules").then(r => r.json());
       cachedChatRules = data.rules || [];
+      cachedRulePresets = data.presets || [];
+      cachedRegexHelpers = data.regex_helpers || [];
       defaultChatSortPrompt = data.default_sort_prompt || "";
       const sched = data.scheduler || {};
       const esc = (v) => String(v ?? "")
@@ -3849,9 +3905,12 @@
         watch_person: "👤 Слежение",
         trigger: "⚡ Триггер",
       };
-      const chatNameOf = (cid) => {
-        const found = cachedWebChats.find(c => c.id === cid);
-        return found ? found.name : cid;
+      const chatNamesOf = (r) => {
+        const ids = (r.chat_ids && r.chat_ids.length) ? r.chat_ids : [r.chat_id];
+        return ids.map(cid => {
+          const found = cachedWebChats.find(c => c.id === cid);
+          return found ? found.name : cid;
+        }).join(", ");
       };
 
       const rulesHost = document.getElementById("chatRulesList");
@@ -3862,9 +3921,9 @@
               ? `ежедневно в ${r.daily_time}`
               : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
             const conds = [];
-            if (r.dialog_filter) conds.push(`диалог: «${r.dialog_filter}»`);
+            if (r.dialog_filter) conds.push(`диалоги: «${r.dialog_filter}»`);
             if (r.sender_filter) conds.push(`от: «${r.sender_filter}»`);
-            if ((r.keywords || []).length) conds.push(`слова: ${r.keywords.join(", ")}`);
+            if ((r.keywords || []).length) conds.push(`фразы: ${r.keywords.join(", ")}`);
             const acts = [];
             if (r.action_ai_digest) acts.push("🧠 ИИ-сортировка");
             if (r.action_notify_hud) acts.push("🔔 HUD");
@@ -3876,11 +3935,12 @@
                   <strong>${esc(r.name)}</strong>
                   <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
                     <span class="badge">${modeLabels[r.mode] || r.mode}</span>
+                    ${r.use_regex ? '<span class="badge">.* RegExp</span>' : ""}
                     <span class="badge ${r.enabled ? "ok" : ""}">${r.enabled ? "ВКЛ" : "ВЫКЛ"}</span>
                   </span>
                 </div>
-                <div class="small">Чат: <strong>${esc(chatNameOf(r.chat_id))}</strong> · Расписание: <strong>${esc(schedTxt)}</strong></div>
-                ${conds.length ? `<div class="small">Если: ${esc(conds.join(" · "))}</div>` : ""}
+                <div class="small">Мессенджеры: <strong>${esc(chatNamesOf(r))}</strong> · Расписание: <strong>${esc(schedTxt)}</strong></div>
+                ${conds.length ? `<div class="small">Если (${(r.match_logic || "and").toUpperCase()}): ${esc(conds.join(" · "))}</div>` : ""}
                 <div class="small">То: ${esc(acts.join(" · ") || "только лог")}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
@@ -3891,7 +3951,7 @@
                 </div>
               </div>`;
           }).join("")
-          : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы создать выжимку, слежение или триггер!</div>';
+          : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы выбрать готовый шаблон или создать свой сценарий!</div>';
       }
 
       const evs = data.events || [];
@@ -3916,21 +3976,185 @@
     } catch (e) {}
   }
 
-  function openChatRuleEditor(ruleId) {
-    const sel = document.getElementById("ruleChatId");
+  function renderRuleChatCheckboxes(selectedIds) {
+    const box = document.getElementById("ruleChatIdsBox");
+    if (!box) return;
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    sel.innerHTML = cachedWebChats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+    const set = new Set((selectedIds && selectedIds.length) ? selectedIds : [cachedWebChats[0]?.id || "telegram_web"]);
+    box.innerHTML = cachedWebChats.map(c => `
+      <label class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:5px 10px;">
+        <input type="checkbox" class="rule-chat-cb" value="${esc(c.id)}" ${set.has(c.id) ? "checked" : ""} style="width:auto;margin:0;" />
+        <span>${esc(c.name)}</span>
+      </label>`).join("");
+  }
 
+  function getSelectedRuleChatIds() {
+    const cbs = [...document.querySelectorAll(".rule-chat-cb:checked")];
+    const ids = cbs.map(x => x.value).filter(Boolean);
+    return ids.length ? ids : [cachedWebChats[0]?.id || "telegram_web"];
+  }
+
+  function filterRulePresets(cat) {
+    activeRulePresetCat = cat;
+    document.querySelectorAll('[id^="rpCat-"]').forEach(b => b.classList.remove("active"));
+    const btn = document.getElementById(`rpCat-${cat}`);
+    if (btn) btn.classList.add("active");
+    renderRulePresetsList();
+  }
+
+  function renderRulePresetsList() {
+    const host = document.getElementById("rulePresetsList");
+    if (!host) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const filtered = activeRulePresetCat === "all"
+      ? cachedRulePresets
+      : cachedRulePresets.filter(p => p.category === activeRulePresetCat);
+    host.innerHTML = filtered.map(p => `
+      <button type="button" class="opt-btn" style="margin-top:0;padding:8px 10px;" onclick="applyRulePreset('${esc(p.preset_id)}')">
+        <div class="opt-title">${esc(p.badge)} ${esc(p.title)}</div>
+        <div class="opt-desc">${esc(p.summary)}</div>
+      </button>`).join("");
+  }
+
+  function applyRulePreset(presetId) {
+    const p = cachedRulePresets.find(x => x.preset_id === presetId);
+    if (!p || !p.rule) return;
+    const r = p.rule;
+    document.getElementById("ruleName").value = r.name || p.title;
+    document.getElementById("ruleMode").value = r.mode || "digest";
+    renderRuleChatCheckboxes(r.chat_ids || [r.chat_id]);
+    document.getElementById("ruleDialogFilter").value = r.dialog_filter || "";
+    document.getElementById("ruleSenderFilter").value = r.sender_filter || "";
+    document.getElementById("ruleKeywords").value = Array.isArray(r.keywords) ? r.keywords.join(", ") : (r.keywords || "");
+    document.getElementById("ruleUseRegex").checked = Boolean(r.use_regex);
+    document.getElementById("ruleMatchLogic").value = r.match_logic || "and";
+    document.getElementById("ruleIntervalMin").value = String(r.interval_minutes ?? 15);
+    document.getElementById("ruleDailyTime").value = r.daily_time || "";
+    document.getElementById("ruleActNotify").checked = r.action_notify_hud !== false;
+    document.getElementById("ruleActDigest").checked = Boolean(r.action_ai_digest);
+    document.getElementById("ruleSortPrompt").value = r.sort_prompt || defaultChatSortPrompt;
+    document.getElementById("ruleShellCmd").value = r.action_shell_cmd || "";
+    document.getElementById("ruleReplyText").value = r.action_reply_text || "";
+    document.getElementById("ruleRequireConfirm").checked = r.require_confirm !== false;
+  }
+
+  function renderRegexHelperChips() {
+    const host = document.getElementById("ruleRegexHelperChips");
+    if (!host) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    host.innerHTML = cachedRegexHelpers.map(h => `
+      <button type="button" class="chip" title="${esc(h.hint)}" onclick="insertRegexHelper('${esc(h.id)}')">
+        ${esc(h.label)}
+      </button>`).join("");
+  }
+
+  function insertRegexHelper(helperId) {
+    const h = cachedRegexHelpers.find(x => x.id === helperId);
+    if (!h) return;
+    const inp = document.getElementById(lastRuleFilterInput) || document.getElementById("ruleSenderFilter");
+    if (!inp) return;
+    const cur = inp.value.trim();
+    inp.value = cur ? `${cur}, ${h.pattern}` : h.pattern;
+    if (h.use_regex === "1") {
+      document.getElementById("ruleUseRegex").checked = true;
+    }
+    inp.focus();
+  }
+
+  async function loadCachedDiscoveredDialogs() {
+    try {
+      const data = await fetch("/api/chats/dialogs").then(r => r.json());
+      cachedDiscoveredDialogs = data.dialogs || [];
+      renderDiscoveredDialogsPicker();
+    } catch (e) {}
+  }
+
+  async function discoverDialogsForRule() {
+    const st = document.getElementById("ruleDiscoverStatus");
+    const cids = getSelectedRuleChatIds();
+    st.textContent = "🔍 Считываю открытые чаты и контакты из браузера (CDP / Playwright)...";
+    const resp = await fetch("/api/chats/discover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_ids: cids }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      st.innerHTML = `<span class="err">${data.detail}</span>`;
+      return;
+    }
+    cachedDiscoveredDialogs = data.dialogs || [];
+    st.innerHTML = cachedDiscoveredDialogs.length
+      ? `<span class="ok-msg">✅ Найдено диалогов/контактов: ${cachedDiscoveredDialogs.length}. Кликай по нужным ниже, чтобы добавить в фильтр!</span>`
+      : '<span class="small">Диалоги не найдены — убедись, что ты вошёл в чат (через «🔑 Войти» или открытый браузер CDP 9222).</span>';
+    renderDiscoveredDialogsPicker();
+  }
+
+  function getFilteredDiscoveredDialogs() {
+    const q = (document.getElementById("ruleDialogSearch")?.value || "").trim();
+    if (!q) return cachedDiscoveredDialogs;
+    let re = null;
+    try { re = new RegExp(q, "i"); } catch (e) {}
+    return cachedDiscoveredDialogs.filter(d => {
+      if (re) return re.test(d.title) || re.test(d.chat_name);
+      return d.title.toLowerCase().includes(q.toLowerCase());
+    });
+  }
+
+  function renderDiscoveredDialogsPicker() {
+    const host = document.getElementById("ruleDiscoveredList");
+    if (!host) return;
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const list = getFilteredDiscoveredDialogs();
+    if (!cachedDiscoveredDialogs.length) {
+      host.innerHTML = '<span class="small">Нажми «🔍 Считать чаты», чтобы увидеть живой список всех диалогов и контактов.</span>';
+      return;
+    }
+    if (!list.length) {
+      host.innerHTML = '<span class="small">По запросу ничего не найдено.</span>';
+      return;
+    }
+    host.innerHTML = list.slice(0, 60).map(d => `
+      <button type="button" class="chip" title="${esc(d.chat_name)}" onclick="appendDialogNameToRule('${esc(d.title)}')">
+        ➕ ${esc(d.title)}
+      </button>`).join("");
+  }
+
+  function appendDialogNameToRule(title) {
+    const targetId = (lastRuleFilterInput === "ruleDialogFilter" || lastRuleFilterInput === "ruleSenderFilter")
+      ? lastRuleFilterInput
+      : (document.getElementById("ruleMode").value === "watch_person" ? "ruleSenderFilter" : "ruleDialogFilter");
+    const inp = document.getElementById(targetId);
+    if (!inp) return;
+    const parts = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+    if (!parts.some(p => p.toLowerCase() === title.toLowerCase())) {
+      parts.push(title);
+      inp.value = parts.join(", ");
+    }
+  }
+
+  function addAllFilteredDialogsToRule() {
+    const list = getFilteredDiscoveredDialogs();
+    if (!list.length) return;
+    list.slice(0, 25).forEach(d => appendDialogNameToRule(d.title));
+  }
+
+  function openChatRuleEditor(ruleId) {
     const existing = ruleId ? cachedChatRules.find(r => r.id === ruleId) : null;
     document.getElementById("ruleDrawerTitle").textContent = existing ? "✏️ Редактировать правило" : "⚡ Новое правило для чатов";
     document.getElementById("ruleEditId").value = existing ? existing.id : "";
     document.getElementById("ruleName").value = existing ? existing.name : "";
     document.getElementById("ruleMode").value = existing ? existing.mode : "digest";
-    if (existing && existing.chat_id) sel.value = existing.chat_id;
+    renderRuleChatCheckboxes(existing ? (existing.chat_ids || [existing.chat_id]) : [cachedWebChats[0]?.id || "telegram_web"]);
     document.getElementById("ruleDialogFilter").value = existing ? (existing.dialog_filter || "") : "";
     document.getElementById("ruleSenderFilter").value = existing ? (existing.sender_filter || "") : "";
     document.getElementById("ruleKeywords").value = existing ? (existing.keywords || []).join(", ") : "";
+    document.getElementById("ruleUseRegex").checked = existing ? Boolean(existing.use_regex) : false;
+    document.getElementById("ruleMatchLogic").value = existing ? (existing.match_logic || "and") : "and";
     document.getElementById("ruleIntervalMin").value = existing ? String(existing.interval_minutes ?? 30) : "30";
     document.getElementById("ruleDailyTime").value = existing ? (existing.daily_time || "") : "";
     document.getElementById("ruleActNotify").checked = existing ? Boolean(existing.action_notify_hud) : true;
@@ -3940,6 +4164,9 @@
     document.getElementById("ruleReplyText").value = existing ? (existing.action_reply_text || "") : "";
     document.getElementById("ruleRequireConfirm").checked = existing ? Boolean(existing.require_confirm) : true;
     document.getElementById("ruleEnabled").checked = existing ? Boolean(existing.enabled) : true;
+    renderRulePresetsList();
+    renderRegexHelperChips();
+    loadCachedDiscoveredDialogs();
     openDrawer("drawerChatRule");
   }
 
@@ -3948,15 +4175,19 @@
     const name = document.getElementById("ruleName").value.trim();
     if (!name) { alert("Укажи название правила."); return; }
     const kwRaw = document.getElementById("ruleKeywords").value || "";
+    const selectedCids = getSelectedRuleChatIds();
     const payload = {
       id: document.getElementById("ruleEditId").value || null,
       name,
-      chat_id: document.getElementById("ruleChatId").value,
+      chat_id: selectedCids[0],
+      chat_ids: selectedCids,
       mode: document.getElementById("ruleMode").value,
       enabled: document.getElementById("ruleEnabled").checked,
       dialog_filter: document.getElementById("ruleDialogFilter").value.trim(),
       sender_filter: document.getElementById("ruleSenderFilter").value.trim(),
       keywords: kwRaw.split(",").map(s => s.trim()).filter(Boolean),
+      use_regex: document.getElementById("ruleUseRegex").checked,
+      match_logic: document.getElementById("ruleMatchLogic").value || "and",
       interval_minutes: parseInt(document.getElementById("ruleIntervalMin").value, 10) || 0,
       daily_time: document.getElementById("ruleDailyTime").value || "",
       action_notify_hud: document.getElementById("ruleActNotify").checked,
@@ -4399,11 +4630,52 @@
     const meter = document.getElementById("hudMicMeter");
     let activeAssistantBubble = null;
 
+    const setBubbleContent = (el, txt) => {
+      const esc = (s) => String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+      const raw = String(txt ?? "");
+      const placeholders = [];
+      let html = esc(raw).replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        (_, label, url) => {
+          const idx = placeholders.length;
+          placeholders.push(
+            `<a href="${url}" target="_blank" rel="noopener noreferrer" ` +
+            `style="color:#7dd3fc;text-decoration:underline;word-break:break-word;">${label}</a>`
+          );
+          return `__AIF_LINK_${idx}__`;
+        }
+      );
+      html = html.replace(
+        /(https?:\/\/[^\s<]+)/g,
+        (url) => {
+          const clean = url.replace(/[.,;:!?)]+$/, "");
+          const tail = url.slice(clean.length);
+          return (
+            `<a href="${clean}" target="_blank" rel="noopener noreferrer" ` +
+            `style="color:#7dd3fc;text-decoration:underline;word-break:break-all;">${clean}</a>${tail}`
+          );
+        }
+      );
+      placeholders.forEach((tag, idx) => {
+        html = html.replace(`__AIF_LINK_${idx}__`, tag);
+      });
+      el.style.whiteSpace = "pre-wrap";
+      el.innerHTML = html;
+    };
+
     const add = (role, txt) => {
       if (!txt) return null;
       const d = document.createElement("div");
       d.className = `hud-msg ${role}`;
-      d.textContent = txt;
+      if (role === "assistant") {
+        setBubbleContent(d, txt);
+      } else {
+        d.textContent = txt;
+      }
       feed.appendChild(d);
       feed.scrollTop = feed.scrollHeight;
       return d;
@@ -4448,12 +4720,12 @@
             if (!activeAssistantBubble) {
               activeAssistantBubble = add("assistant", ev.assistant_text);
             } else {
-              activeAssistantBubble.textContent = ev.assistant_text;
+              setBubbleContent(activeAssistantBubble, ev.assistant_text);
               feed.scrollTop = feed.scrollHeight;
             }
           } else {
             if (activeAssistantBubble) {
-              activeAssistantBubble.textContent = ev.assistant_text;
+              setBubbleContent(activeAssistantBubble, ev.assistant_text);
               feed.scrollTop = feed.scrollHeight;
               activeAssistantBubble = null;
             } else {
@@ -5033,6 +5305,16 @@
       title: "Текст автоответа в чат",
       desc: "Заготовка ответа, которая будет подготовлена при срабатывании правила.",
       ex: "Если включён безопасный режим, ответ сначала придёт на подтверждение в HUD.",
+    },
+    ruleMatchLogic: {
+      title: "Логика между полями (И / ИЛИ)",
+      desc: "Определяет, должны ли совпасть ВСЕ заполненные поля (Диалог + От кого + Фразы) или достаточно ЛЮБОГО одного.",
+      ex: "Внутри каждого отдельного поля всегда работают «,» (ИЛИ), «+» (И) и «!» (НЕ).",
+    },
+    ruleUseRegex: {
+      title: "Режим регулярных выражений (RegExp)",
+      desc: "Позволяет писать гибкие шаблоны поиска вместо точных слов.",
+      ex: "• ^Жен.* — всё, что начинается с «Жен» (Женя, Жена, Женский чат)\n• https?://\\S+ — любые ссылки\n• \\b\\d{1,2}:\\d{2}\\b — любое время (14:30)",
     },
   };
 
