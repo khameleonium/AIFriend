@@ -45,6 +45,9 @@ class PlatformAdapter:
     def read_clipboard(self) -> str:
         return ""
 
+    def write_clipboard(self, text: str) -> bool:
+        return False
+
     def launch_app(self, app_name: str) -> str:
         raise NotImplementedError("launch_app is not implemented for this OS")
 

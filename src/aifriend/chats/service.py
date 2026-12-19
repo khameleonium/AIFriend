@@ -13,6 +13,13 @@ from typing import Any
 
 import httpx
 
+from aifriend.chats.browser_cdp import (
+    find_matching_open_tab,
+    get_cdp_launch_hint,
+    launch_browser_with_cdp,
+    list_open_browser_tabs,
+    read_open_tab_text,
+)
 from aifriend.chats.store import WebChatEntry, WebChatRegistry
 from aifriend.config import Settings
 from aifriend.mcp_hub.channels import (
@@ -192,21 +199,55 @@ class ChatsService:
         *,
         summarize: bool = True,
     ) -> dict[str, Any]:
-        """Navigate to a web chat via `@playwright/mcp` and capture readable snapshot text."""
-        await self.mcp_hub.call_server_tool("playwright", "browser_navigate", {"url": chat.url})
-        await asyncio.sleep(2.5)
-        raw_snapshot = await self.mcp_hub.call_server_tool("playwright", "browser_snapshot", {})
-        trimmed = raw_snapshot[:8000]
+        """
+        Read a web chat cleanly as pure text (0 vision tokens!).
+        Priority 1: Already-open browser tab via CDP (127.0.0.1:9222) — zero re-login!
+        Priority 2: Portable Playwright MCP profile (`data/browser_profile/`).
+        """
+        source_mode = "playwright_mcp"
+        trimmed = ""
+
+        # Priority 1: Check already-open tabs via Chrome DevTools Protocol (no re-auth needed!)
+        open_tabs = await list_open_browser_tabs()
+        matched_tab = find_matching_open_tab(open_tabs, chat.url)
+        if matched_tab is not None:
+            try:
+                tab_text = await read_open_tab_text(matched_tab.ws_url, max_chars=8000)
+                if tab_text.strip():
+                    trimmed = f"[Открытая вкладка: {matched_tab.title}]\n{tab_text}"
+                    source_mode = "browser_cdp"
+            except Exception:
+                trimmed = ""
+
+        # Priority 2: Fallback to isolated portable Playwright MCP profile
+        if not trimmed:
+            await self.mcp_hub.call_server_tool("playwright", "browser_navigate", {"url": chat.url})
+            await asyncio.sleep(2.5)
+            raw_snapshot = await self.mcp_hub.call_server_tool("playwright", "browser_snapshot", {})
+            trimmed = raw_snapshot[:8000]
 
         summary = ""
         if summarize and trimmed.strip():
             summary = await self._summarize_chat_snapshot(chat.name, trimmed)
         return {
             "ok": True,
+            "source": source_mode,
             "chat": chat.to_dict(),
             "snapshot_preview": trimmed[:2500],
             "summary": summary or trimmed[:1000],
         }
+
+    async def inspect_cdp_status(self) -> dict[str, Any]:
+        tabs = await list_open_browser_tabs()
+        return {
+            "connected": len(tabs) > 0,
+            "tabs_count": len(tabs),
+            "tabs": [t.to_dict() for t in tabs[:20]],
+            "hint": get_cdp_launch_hint(),
+        }
+
+    def launch_cdp_browser(self) -> dict[str, Any]:
+        return launch_browser_with_cdp()
 
     async def _summarize_chat_snapshot(self, chat_name: str, snapshot_text: str) -> str:
         try:

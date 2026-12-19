@@ -1174,6 +1174,8 @@
           <div class="preset-bar-title" style="margin-top:4px;">Быстрые действия</div>
           <div class="chips" style="margin-top:0;">
             <button class="chip" onclick="lookAtScreen('Опиши кратко, что сейчас на моём экране.')">👁️ Что на экране?</button>
+            <button class="chip" onclick="captureScreenRegion('ocr')">✂️ Текст с области (OCR)</button>
+            <button class="chip" onclick="captureScreenRegion('translate')">🌍 Перевести область</button>
             <button class="chip" onclick="quickPcTool('pc_system_info', {})">📊 Состояние ПК</button>
             <button class="chip" onclick="quickPcTool('pc_list_windows', {})">🪟 Открытые окна</button>
             <button class="chip" onclick="sendHudChat('Что ты сейчас делаешь?')">⏳ Статус задач</button>
@@ -1267,7 +1269,21 @@
           </div>
         </div>
         <div class="card-body">
-          <div id="webChatsList" class="tracks-scroll small" style="max-height:310px;">Загрузка веб-чатов...</div>
+          <div class="preset-bar" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:0.8rem;">🔌 Уже открытый браузер (без повторного входа, 0 Vision-токенов)</strong>
+              <span id="chatsCdpBadge" class="badge">проверка CDP...</span>
+            </div>
+            <div id="chatsCdpInfo" class="small" style="margin-top:4px;">
+              Если запустить обычный Chrome/Edge с CDP (порт 9222), бот сам читает текст уже открытых вкладок (MAX, Telegram, WhatsApp) напрямую из DOM.
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              <button class="chip" onclick="refreshCdpStatus()">🔍 Проверить открытые вкладки</button>
+              <button class="chip" onclick="launchCdpBrowser()">⚡ Запустить браузер с CDP</button>
+            </div>
+          </div>
+
+          <div id="webChatsList" class="tracks-scroll small" style="max-height:260px;">Загрузка веб-чатов...</div>
 
           <div class="preset-bar" style="margin-top:12px;margin-bottom:0;">
             <div class="preset-bar-title">➕ Добавить любой свой веб-чат</div>
@@ -3736,7 +3752,70 @@
       }
       scheduleUniformHeightSync();
       await refreshChatRules();
+      await refreshCdpStatus();
     } catch (e) {}
+  }
+
+  async function refreshCdpStatus() {
+    try {
+      const data = await fetch("/api/chats/cdp/status").then(r => r.json());
+      const badge = document.getElementById("chatsCdpBadge");
+      const info = document.getElementById("chatsCdpInfo");
+      if (!badge || !info) return;
+      if (data.connected) {
+        badge.className = "badge ok";
+        badge.textContent = `Подключён ✅ (${data.tabs_count} вкл.)`;
+        const titles = (data.tabs || []).slice(0, 4).map(t => t.title).join(" · ");
+        info.textContent = `Найдены открытые вкладки: ${titles || "готово к чтению без повторного входа!"}`;
+      } else {
+        badge.className = "badge";
+        badge.textContent = "CDP 9222 не активен";
+        info.textContent = (data.hint && data.hint.explanation) || "Запусти браузер с --remote-debugging-port=9222 или используй кнопку «🔑 Войти» ниже.";
+      }
+    } catch (e) {}
+  }
+
+  async function launchCdpBrowser() {
+    const msg = document.getElementById("chatsActionMsg");
+    const resp = await fetch("/api/chats/cdp/launch", { method: "POST" });
+    const data = await resp.json();
+    if (msg) {
+      msg.innerHTML = resp.ok ? `<div class="ok-msg">⚡ ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
+    }
+    setTimeout(refreshCdpStatus, 2500);
+  }
+
+  async function captureScreenRegion(mode) {
+    const status = document.getElementById("hudChatStatus");
+    const out = document.getElementById("hudPcQuickOut");
+    if (status) status.textContent = "✂️ Выдели область экрана мышкой (Esc — отмена)...";
+    try {
+      const resp = await fetch("/api/vision/region", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode, target_lang: "русский", copy_to_clipboard: true }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        if (status) status.innerHTML = `<span class="err">${data.detail}</span>`;
+        return;
+      }
+      if (data.cancelled) {
+        if (status) status.textContent = "Выделение области отменено.";
+        return;
+      }
+      if (status) {
+        status.textContent = data.copied_to_clipboard
+          ? "✅ Готово! Текст добавлен в чат и скопирован в буфер обмена."
+          : "✅ Готово! Результат добавлен в чат.";
+      }
+      if (out) {
+        out.style.display = "block";
+        out.textContent = data.text || "(текст не найден)";
+      }
+    } catch (e) {
+      if (status) status.innerHTML = `<span class="err">${e}</span>`;
+    }
   }
 
   let cachedChatRules = [];
@@ -5297,7 +5376,12 @@
   applyLayoutPrefs(false);
   installParamHelpIcons();
   setTimeout(syncUniformBlockHeights, 500);
-  refreshAll();
+  refreshAll().then(() => {
+    const urlTab = new URLSearchParams(window.location.search).get("tab");
+    if (urlTab && document.getElementById(`tab-${urlTab}`)) {
+      switchTab(urlTab, false);
+    }
+  });
   connectInlineHUD();
   setInterval(pollActivity, 2000);
 </script>

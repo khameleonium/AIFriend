@@ -56,7 +56,12 @@ from aifriend.speech.tts_engines import TTSManager
 from aifriend.speech.voices import VoiceRegistry, persist_active_tts_choice
 from aifriend.ui.hud_hub import HUDHub
 from aifriend.ui.state_store import ActivityTracker, StudioStateStore
-from aifriend.vision import capture_screen, resolve_vision_model
+from aifriend.vision import (
+    analyze_region_image,
+    capture_screen,
+    capture_screen_region_interactive,
+    resolve_vision_model,
+)
 from aifriend.vision.screen import inspect_ollama_vision_models
 from aifriend.vram import MemoryGuardian, OllamaVRAMManager, VRAMProfile
 
@@ -210,6 +215,12 @@ class VisionScreenPayload(BaseModel):
     speak_target: Literal["browser", "server", "none"] = "browser"
     model: str | None = None
     max_side: int = Field(default=1280, ge=480, le=1920)
+
+
+class VisionRegionPayload(BaseModel):
+    mode: Literal["ocr", "translate", "describe"] = "ocr"
+    target_lang: str = "русский"
+    copy_to_clipboard: bool = True
 
 
 class PCActionPayload(BaseModel):
@@ -2100,6 +2111,123 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     async def chats_clear_events() -> dict[str, Any]:
         chat_automations.clear_events()
         return {"ok": True}
+
+    @app.get("/api/chats/cdp/status")
+    async def chats_cdp_status() -> dict[str, Any]:
+        return await chats_service.inspect_cdp_status()
+
+    @app.post("/api/chats/cdp/launch")
+    async def chats_cdp_launch() -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(chats_service.launch_cdp_browser)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/api/vision/region")
+    async def vision_region_capture(payload: VisionRegionPayload) -> dict[str, Any]:
+        mode_hints = {
+            "ocr": "AIFriend OCR: выделите область с текстом мышкой (Esc / ПКМ — отмена)",
+            "translate": (
+                f"AIFriend Перевод ({payload.target_lang}): выделите область мышкой (Esc — отмена)"
+            ),
+            "describe": "AIFriend Зрение: выделите фрагмент экрана мышкой (Esc — отмена)",
+        }
+        shot = await asyncio.to_thread(
+            capture_screen_region_interactive,
+            prompt_hint=mode_hints.get(payload.mode, mode_hints["ocr"]),
+        )
+        if shot is None:
+            return {"ok": True, "cancelled": True, "text": ""}
+
+        title_map = {
+            "ocr": "✂️ OCR: распознавание области экрана",
+            "translate": f"🌍 Перевод области ({payload.target_lang})",
+            "describe": "👁️ Анализ выделенной области",
+        }
+        act = activity.start(
+            kind="vision",
+            title=title_map.get(payload.mode, "✂️ Область экрана"),
+            detail=f"Фрагмент {shot.width}×{shot.height} — обрабатываю через Vision LLM...",
+        )
+        act_id = act.id
+        try:
+            await hud_hub.broadcast_json(
+                {
+                    "type": "screenshot",
+                    "screenshot": shot.to_meta_dict(),
+                    "prompt": title_map.get(payload.mode, "Область экрана"),
+                }
+            )
+            res = await analyze_region_image(
+                cfg,
+                image_base64=shot.image_base64,
+                mode=payload.mode,
+                target_lang=payload.target_lang,
+            )
+            text = res["text"]
+            copied = False
+            if payload.copy_to_clipboard and text:
+                copied = await asyncio.to_thread(pc_executor.platform.write_clipboard, text)
+            prefix = (
+                "✂️ Распознанный текст"
+                if payload.mode == "ocr"
+                else (
+                    f"🌍 Перевод ({payload.target_lang})"
+                    if payload.mode == "translate"
+                    else "👁️ Область"
+                )
+            )
+            suffix = " (скопировано в буфер обмена)" if copied else ""
+            await hud_hub.publish(
+                VoiceEvent(
+                    state="IDLE",
+                    detail=f"{prefix}{suffix}",
+                    assistant_text=f"{prefix}{suffix}:\n{text}",
+                    assistant_partial=False,
+                )
+            )
+            activity.succeed(act_id, detail=f"{prefix} готов{suffix}")
+            return {
+                "ok": True,
+                "cancelled": False,
+                "mode": payload.mode,
+                "model": res["model"],
+                "text": text,
+                "copied_to_clipboard": copied,
+                "screenshot": shot.to_meta_dict(),
+            }
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(status_code=500, detail=f"Ошибка анализа области: {exc}") from exc
+
+    system_pause_state: dict[str, Any] = {
+        "paused": False,
+        "was_voice_running": False,
+        "was_sched_enabled": False,
+    }
+
+    @app.post("/api/system/pause-toggle")
+    async def system_pause_toggle() -> dict[str, Any]:
+        if not system_pause_state["paused"]:
+            system_pause_state["was_voice_running"] = _is_voice_running()
+            system_pause_state["was_sched_enabled"] = chat_automations.scheduler_enabled
+            if _is_voice_running():
+                await assistant_voice_stop()
+            if chat_automations.scheduler_enabled:
+                chat_automations.update_scheduler(enabled=False)
+            system_pause_state["paused"] = True
+            return {
+                "paused": True,
+                "message": "Работа приостановлена (микрофон и автопроверка чатов на паузе).",
+            }
+
+        system_pause_state["paused"] = False
+        if system_pause_state["was_sched_enabled"]:
+            chat_automations.update_scheduler(enabled=True)
+        return {
+            "paused": False,
+            "message": "Работа возобновлена!",
+        }
 
     @app.get("/api/assistant/templates")
     async def assistant_list_templates() -> dict[str, Any]:

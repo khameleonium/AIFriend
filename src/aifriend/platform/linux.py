@@ -61,6 +61,14 @@ class LinuxPlatformAdapter(PlatformAdapter):
                     return res.stdout.strip()[:4000]
         return ""
 
+    def write_clipboard(self, text: str) -> bool:
+        for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+            if shutil.which(cmd[0]):
+                res = subprocess.run(cmd, input=text, text=True, timeout=4, check=False)
+                if res.returncode == 0:
+                    return True
+        return False
+
     def launch_app(self, app_name: str) -> str:
         clean = app_name.strip()
         key = clean.lower()

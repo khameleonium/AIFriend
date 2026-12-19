@@ -25,7 +25,7 @@ from aifriend.jarvis_bridge import JarvisBridge, sync_openjarvis_config
 from aifriend.mcp_hub import DEFAULT_WEB_CHAT_URLS, sync_mcp_configuration
 from aifriend.platform import detect_nvidia_gpu, get_platform_adapter
 from aifriend.portable import configure_portable_env
-from aifriend.ui import open_web_ui
+from aifriend.ui import open_web_ui, wait_and_start_tray
 from aifriend.vram import OllamaVRAMManager
 
 app = typer.Typer(
@@ -397,8 +397,13 @@ def run_all(
         "--no-ollama",
         help="Skip auto-starting local Ollama if it is currently stopped.",
     ),
+    no_tray: bool = typer.Option(
+        False,
+        "--no-tray",
+        help="Disable the desktop system tray icon.",
+    ),
 ) -> None:
-    """Sync portable OpenJarvis + MCP configs and run Speech Server, Voice Lab, and Live HUD."""
+    """Sync portable OpenJarvis + MCP configs and run Speech Server, Voice Lab, Live HUD & Tray."""
     import uvicorn
 
     from aifriend.speech import create_speech_app
@@ -429,17 +434,29 @@ def run_all(
         Panel(
             f"[bold green]Веб-студия и Живой ассистент:[/bold green] {base_url}/\n"
             f"[bold cyan]Отдельный Live HUD:[/bold cyan]           {base_url}/hud\n"
-            f"[bold]OpenAI Speech API:[/bold]            {base_url}/v1/audio/speech\n\n"
-            f"[dim]Чтобы остановить программу, закройте это окно или нажмите Ctrl+C.[/dim]",
+            f"[bold]OpenAI Speech API:[/bold]            {base_url}/v1/audio/speech\n"
+            f"[bold]Системный трей:[/bold]               "
+            f"{'выкл (--no-tray)' if no_tray else 'активен (иконка в трее ОС)'}\n\n"
+            f"[dim]Чтобы остановить программу, выберите «Выход» в трее или нажмите Ctrl+C.[/dim]",
             title=f"AIFriend v{__version__} (Portable)",
             border_style="green",
         )
     )
     if open_ui:
         _open_ui_when_ready(base_url, "/")
+
+    uv_config = uvicorn.Config(create_speech_app(settings), host=host, port=port)
+    uv_server = uvicorn.Server(uv_config)
+
+    def _request_shutdown() -> None:
+        uv_server.should_exit = True
+
+    tray = None if no_tray else wait_and_start_tray(base_url, on_quit=_request_shutdown)
     try:
-        uvicorn.run(create_speech_app(settings), host=host, port=port)
+        uv_server.run()
     finally:
+        if tray is not None:
+            tray.stop()
         if ollama_proc is not None and ollama_proc.poll() is None:
             ollama_proc.terminate()
             try:

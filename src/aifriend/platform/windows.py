@@ -131,6 +131,25 @@ class WindowsPlatformAdapter(PlatformAdapter):
         except Exception as exc:
             return f"Не удалось прочитать буфер обмена: {exc}"
 
+    def write_clipboard(self, text: str) -> bool:
+        try:
+            subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+                ],
+                input=text,
+                text=True,
+                encoding="utf-8",
+                timeout=5,
+                check=False,
+            )
+            return True
+        except Exception:
+            return False
+
     def launch_app(self, app_name: str) -> str:
         clean = app_name.strip()
         key = clean.lower()
