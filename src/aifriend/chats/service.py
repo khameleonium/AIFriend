@@ -524,13 +524,15 @@ class ChatsService:
         if tab is not None:
             try:
                 payload = await discover_participants_from_tab(tab.ws_url, clean_dialog)
-                participants = list(payload.get("participants") or [])
-                messages_excerpt = str(payload.get("messages_excerpt") or "")
-                opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
-                if participants or messages_excerpt:
-                    src = "browser_cdp"
-                    status = "ok"
-                    msg_text = f"Считано из открытой вкладки ({len(participants)} участников)."
+                found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
+                if found_dlg:
+                    participants = list(payload.get("participants") or [])
+                    messages_excerpt = str(payload.get("messages_excerpt") or "")
+                    opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                    if participants or messages_excerpt:
+                        src = "browser_cdp"
+                        status = "ok"
+                        msg_text = f"Считано из открытой вкладки ({len(participants)} участников)."
             except Exception as exc:
                 msg_text = f"CDP: {exc}"
 
@@ -548,25 +550,27 @@ class ChatsService:
                     {"function": f"async () => await {js_expr}"},
                 )
                 payload = parse_participants_payload(eval_res)
-                participants = list(payload.get("participants") or [])
-                messages_excerpt = str(payload.get("messages_excerpt") or "")
-                opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
-                if participants:
+                found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
+                if found_dlg:
+                    participants = list(payload.get("participants") or [])
+                    messages_excerpt = str(payload.get("messages_excerpt") or "")
+                    opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
+                if found_dlg and participants:
                     src = "playwright_mcp"
                     status = "ok"
                     msg_text = f"Считано через Playwright ({len(participants)} участников)."
-                elif messages_excerpt:
+                elif found_dlg and messages_excerpt:
                     src = "playwright_mcp"
-                    status = "empty"
+                    status = "ok"
                     msg_text = (
-                        "Чат открыт, но имена авторов не выделились автоматически — "
-                        "можешь добавить нужное имя вручную ниже."
+                        f"Чат «{opened_dialog or clean_dialog}» открыт и прочитан "
+                        "(имена авторов можно также добавить вручную)."
                     )
                 else:
                     status = "empty"
                     msg_text = (
-                        f"Не удалось открыть чат «{clean_dialog}» — проверь вход в "
-                        f"«{entry.name}» или точное название чата."
+                        f"Чат «{clean_dialog}» не найден в «{entry.name}» — проверь вход "
+                        "или точное название чата."
                     )
             except Exception as exc:
                 status = "error"

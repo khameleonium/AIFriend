@@ -2441,11 +2441,43 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         sample = payload.sample_text if payload else None
         force = payload.force if payload else True
+        if sample is not None:
+            try:
+                return await chat_automations.run_rule(rule_id, sample_text=sample, force=force)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Ошибка правила: {exc}") from exc
+
+        rule_obj = chat_automations.get_rule(rule_id)
+        if rule_obj is None:
+            raise HTTPException(status_code=404, detail=f"Правило «{rule_id}» не найдено.")
+        scope_lbl = rule_obj.dialog_filter or ", ".join(rule_obj.effective_chat_ids())
+        act = activity.start(
+            kind="chats",
+            title=f"⚡ Правило: {rule_obj.name}",
+            detail=f"Открываю чат ({scope_lbl}) и выполняю анализ...",
+        )
+        act_id = act.id
+        activity.register_cancel_hook(act_id, lambda: mcp_hub.close_server("playwright"))
         try:
-            return await chat_automations.run_rule(rule_id, sample_text=sample, force=force)
+            res = await chat_automations.run_rule(rule_id, sample_text=None, force=force)
+            if res.get("matched"):
+                activity.succeed(act_id, detail="Правило выполнено — результат в ленте событий!")
+            else:
+                activity.succeed(
+                    act_id,
+                    detail=str(res.get("message") or "Проверка завершена (совпадений нет)"),
+                )
+            return res
+        except asyncio.CancelledError:
+            await activity.cancel(act_id, reason="Выполнение правила остановлено пользователем")
+            return {"ok": False, "cancelled": True, "matched": False, "message": "Остановлено"}
         except KeyError as exc:
+            activity.fail(act_id, error=str(exc))
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
+            activity.fail(act_id, error=str(exc))
             raise HTTPException(status_code=500, detail=f"Ошибка правила: {exc}") from exc
 
     @app.post("/api/chats/digest/now")

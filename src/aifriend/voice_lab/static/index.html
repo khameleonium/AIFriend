@@ -5521,19 +5521,29 @@
 
   async function runChatRuleNow(ruleId) {
     const msg = document.getElementById("chatRulesActionMsg");
-    msg.textContent = "⏳ Открываю чат через Playwright MCP и выполняю правило...";
-    const resp = await fetch(`/api/chats/rules/${encodeURIComponent(ruleId)}/run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force: true }),
-    });
-    const data = await resp.json();
-    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
-    msg.innerHTML = data.matched
-      ? `<div class="ok-msg">✅ Правило выполнено! Смотри результат в ленте справа.</div>`
-      : `<div class="small">ℹ️ ${data.message || "Новых совпадений нет."}</div>`;
-    await refreshChatRules();
-    await refreshVisionAndPcStatus();
+    msg.innerHTML = '<div class="small">⏳ Открываю чат и выполняю правило (прогресс и кнопка «⏹ СТОП» в верхней полосе)...</div>';
+    msg.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setTimeout(pollActivity, 250);
+    try {
+      const resp = await fetch(`/api/chats/rules/${encodeURIComponent(ruleId)}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: true }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+      if (data.cancelled) {
+        msg.innerHTML = `<div class="small">⏹ Выполнение правила остановлено пользователем.</div>`;
+      } else if (data.matched) {
+        msg.innerHTML = `<div class="ok-msg">✅ Правило выполнено! Результат появился в «📰 Ленте выжимок и событий».</div>`;
+      } else {
+        msg.innerHTML = `<div class="small">ℹ️ ${data.message || "Новых совпадений нет."}</div>`;
+      }
+      await refreshChatRules();
+      await refreshVisionAndPcStatus();
+    } finally {
+      pollActivity();
+    }
   }
 
   async function runDailyDigestNow() {

@@ -433,23 +433,23 @@ class ChatAutomationEngine:
             if not resolved_chats:
                 raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
             parts: list[str] = []
-            # If rule targets specific group chat(s) + sender(s), open those dialogs to read
-            # real message authors inside the group (e.g. "Школьный чат" -> "Классный руководитель")
+            # If rule targets specific chat(s)/group(s) (e.g. "Defold Chat"), open each
+            # target dialog directly to read its real messages (digest, watch & trigger).
             target_dialogs = [
                 d.strip()
                 for d in rule.dialog_filter.split(",")
                 if d.strip() and not any(ch in d for ch in ("*", "\\", "^", "$", "[", "("))
             ]
             for ch_entry in resolved_chats:
-                if target_dialogs and (rule.sender_filter or rule.mode == "watch_person"):
-                    for dlg_name in target_dialogs[:3]:
+                if target_dialogs:
+                    for dlg_name in target_dialogs[:5]:
                         try:
                             p_res = await self.chats_service.discover_dialog_participants(
                                 ch_entry.id, dlg_name
                             )
                             excerpt = str(p_res.get("messages_excerpt") or "").strip()
-                            if excerpt:
-                                d_title = p_res.get("dialog_name", dlg_name)
+                            d_title = str(p_res.get("dialog_name") or dlg_name).strip()
+                            if excerpt and d_title:
                                 parts.append(f"=== {ch_entry.name} / {d_title} ===\n{excerpt}")
                         except Exception as exc:
                             parts.append(
