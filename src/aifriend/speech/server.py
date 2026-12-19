@@ -218,6 +218,15 @@ class MCPToolCallPayload(BaseModel):
     bypass_confirmation: bool = False
 
 
+class OllamaPullPayload(BaseModel):
+    model: str = Field(..., min_length=1)
+
+
+class MusicModelSelectPayload(BaseModel):
+    model: str = Field(..., min_length=1)
+    restart_server: bool = False
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     from aifriend.audio.duplex import list_audio_devices
@@ -276,6 +285,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     }
     activity = ActivityTracker()
     studio_store = StudioStateStore(data_dir)
+    _saved_music_model = studio_store.get_state().get("music_active_model")
+    if isinstance(_saved_music_model, str) and _saved_music_model.strip():
+        music_client.config_path = _saved_music_model.strip()
     # Restore persisted Live Assistant settings if saved earlier
     _saved_live = studio_store.get_state().get("live_assistant")
     if isinstance(_saved_live, dict):
@@ -1315,6 +1327,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         running = await music_client.is_running()
         return {
             "engine": "ACE-Step 1.5",
+            "active_model": music_client.config_path,
             "installed": music_client.is_installed(),
             "venv_ready": music_client.has_venv(),
             "running": running,
@@ -1528,5 +1541,80 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if not music_gallery.delete_track(track_id):
             raise HTTPException(status_code=404, detail="Трек не найден.")
         return {"deleted": track_id}
+
+    @app.get("/api/models/catalog")
+    async def models_catalog() -> dict[str, Any]:
+        return await setup_mgr.list_model_catalog(active_music_model=music_client.config_path)
+
+    @app.post("/api/models/ollama/pull")
+    async def models_pull_ollama(payload: OllamaPullPayload) -> dict[str, Any]:
+        model_name = payload.model.strip()
+        act = activity.start(
+            kind="setup",
+            title=f"⬇️ Ollama: загрузка/обновление «{model_name}»",
+            detail="Запускаю ollama pull...",
+        )
+        act_id = act.id
+
+        async def _runner() -> None:
+            try:
+                res = await setup_mgr.pull_ollama_model_by_name(
+                    model_name,
+                    report=lambda m, p: activity.update(act_id, detail=m, progress_pct=p),
+                )
+                activity.succeed(act_id, detail=str(res.get("message") or "Готово"))
+            except Exception as exc:
+                activity.fail(act_id, error=str(exc))
+
+        t = asyncio.create_task(_runner())
+        bg_tasks.add(t)
+        t.add_done_callback(bg_tasks.discard)
+        return {"started": True, "task_id": act_id, "model": model_name}
+
+    @app.post("/api/models/music/select")
+    async def models_select_music(payload: MusicModelSelectPayload) -> dict[str, Any]:
+        selected = payload.model.strip()
+        music_client.config_path = selected
+        studio_store.save_state({"music_active_model": selected})
+        restarted = False
+        if payload.restart_server:
+            await music_client.unload_vram()
+            music_client.stop_sidecar()
+            restarted = music_client.start_sidecar()
+        return {
+            "ok": True,
+            "active_model": selected,
+            "restarted": restarted,
+            "message": (
+                f"Выбрана музыкальная модель «{selected}». "
+                + (
+                    "Сервер ACE-Step перезапускается с новой моделью "
+                    "(при первом запуске веса догрузятся автоматически)."
+                    if restarted
+                    else (
+                        "Перезапустите сервер ACE-Step (или нажмите «Применить и перезапустить»), "
+                        "чтобы активировать её."
+                    )
+                )
+            ),
+        }
+
+    @app.post("/api/models/music/update")
+    async def models_update_music() -> dict[str, Any]:
+        act = activity.start(
+            kind="setup",
+            title="🔄 Обновление ACE-Step 1.5",
+            detail="Выполняю git pull...",
+        )
+        act_id = act.id
+        try:
+            res = await setup_mgr.update_acestep_engine(
+                report=lambda m, p: activity.update(act_id, detail=m, progress_pct=p)
+            )
+            activity.succeed(act_id, detail=str(res.get("message") or "Обновлено"))
+            return res
+        except Exception as exc:
+            activity.fail(act_id, error=str(exc))
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     return app

@@ -225,3 +225,43 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
 
     sax_search = client.get("/api/music/styles?q=саксофон").json()["styles"]
     assert any(s["id"] == "jazzhop_sax" for s in sax_search)
+
+
+def test_lyrics_language_resolution_and_model_catalog(tmp_path: Path, monkeypatch) -> None:
+    from aifriend.music.client import resolve_lyrics_language
+
+    assert resolve_lyrics_language("Ночная поездка под дождём", "auto") == "ru"
+    assert resolve_lyrics_language("Midnight neon rain drive", "auto") == "en"
+    assert resolve_lyrics_language("Ночная поездка", "en") == "en"
+    assert resolve_lyrics_language("Midnight drive", "ru") == "ru"
+    assert resolve_lyrics_language("Tokyo neon nights", "ja") == "ja"
+
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+
+    app = create_speech_app(settings)
+    client = TestClient(app)
+
+    cat = client.get("/api/models/catalog")
+    assert cat.status_code == 200
+    body = cat.json()
+    assert body["music_active_model"] == "acestep-v15-turbo"
+    assert len(body["music_catalog"]) >= 4
+
+    sel = client.post(
+        "/api/models/music/select",
+        json={"model": "acestep-v15-sft", "restart_server": False},
+    )
+    assert sel.status_code == 200
+    assert sel.json()["active_model"] == "acestep-v15-sft"
+    assert client.get("/api/music/status").json()["active_model"] == "acestep-v15-sft"
+
+    # UI must include '?' interactive parameter tooltips and lyrics language selector
+    html = client.get("/").text
+    assert 'id="lyricsLang"' in html
+    assert 'id="helpPopover"' in html
+    assert "installParamHelpIcons()" in html

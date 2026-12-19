@@ -871,3 +871,124 @@ class SetupManager:
             "ok": True,
             "message": f"Настроено {len(servers)} MCP-серверов ({manifest_path.name}).",
         }
+
+    async def list_model_catalog(self, active_music_model: str = "acestep-v15-turbo") -> dict[str, Any]:
+        """Return installed & available LLM, Vision, and Music models for 1-click switching/updating."""
+        ollama_ok, ollama_models = await self._check_ollama()
+        ckpt_dir = self.music_client.checkpoints_dir
+        downloaded_ckpts = sorted(
+            p.name for p in ckpt_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ) if ckpt_dir.exists() else []
+
+        music_catalog = [
+            {
+                "id": "acestep-v15-turbo",
+                "name": "ACE-Step 1.5 Turbo (рекомендуется)",
+                "steps_hint": "8 шагов",
+                "description": "Быстрая и стабильная модель, отлично работает на RTX 2080 Ti (11 ГБ).",
+                "downloaded": (ckpt_dir / "acestep-v15-turbo").is_dir(),
+                "active": active_music_model == "acestep-v15-turbo",
+            },
+            {
+                "id": "acestep-v15-sft",
+                "name": "ACE-Step 1.5 SFT (студийное качество)",
+                "steps_hint": "32–50 шагов",
+                "description": (
+                    "Максимальная детализация вокала и аранжировки (дольше рендерится; "
+                    "веса ~4.5 ГБ догрузятся автоматически при первом запуске)."
+                ),
+                "downloaded": (ckpt_dir / "acestep-v15-sft").is_dir(),
+                "active": active_music_model == "acestep-v15-sft",
+            },
+            {
+                "id": "acestep-v15-base",
+                "name": "ACE-Step 1.5 Base (экспериментальная)",
+                "steps_hint": "32–50 шагов",
+                "description": "Базовая модель с широким разнообразием тембров и поддержкой LoRA.",
+                "downloaded": (ckpt_dir / "acestep-v15-base").is_dir(),
+                "active": active_music_model == "acestep-v15-base",
+            },
+            {
+                "id": "acestep-v15-turbo-shift3",
+                "name": "ACE-Step 1.5 Turbo Shift-3",
+                "steps_hint": "8 шагов",
+                "description": "Вариант Turbo с более агрессивной динамикой и чёткими барабанами.",
+                "downloaded": (ckpt_dir / "acestep-v15-turbo-shift3").is_dir(),
+                "active": active_music_model == "acestep-v15-turbo-shift3",
+            },
+        ]
+
+        recommended_ollama = [
+            {
+                "id": "gemma3:4b",
+                "role": "Лёгкая LLM + Vision",
+                "size": "~3.3 ГБ",
+                "note": "Быстрая модель с поддержкой картинок, оставляет много VRAM.",
+            },
+            {
+                "id": "qwen2.5:7b",
+                "role": "Умный русский диалог + инструменты",
+                "size": "~4.7 ГБ",
+                "note": "Отличный русский язык, хорошо вызывает команды ПК.",
+            },
+            {
+                "id": "qwen2.5vl:7b",
+                "role": "Зрение (Vision) + экран",
+                "size": "~6.0 ГБ",
+                "note": "Точно читает мелкий текст и интерфейсы на скриншотах.",
+            },
+            {
+                "id": "qwen3:8b",
+                "role": "Универсальная LLM нового поколения",
+                "size": "~5.2 ГБ",
+                "note": "Сильное рассуждение, сочинение песен и диалог.",
+            },
+        ]
+
+        return {
+            "models_dir": str(self.models_dir),
+            "ollama_running": ollama_ok,
+            "ollama_installed": ollama_models,
+            "ollama_recommended": recommended_ollama,
+            "music_active_model": active_music_model,
+            "music_checkpoints_dir": str(ckpt_dir),
+            "music_downloaded_dirs": downloaded_ckpts,
+            "music_catalog": music_catalog,
+        }
+
+    async def pull_ollama_model_by_name(
+        self,
+        model_name: str,
+        report: Callable[[str, float | None], None] | None = None,
+    ) -> dict[str, Any]:
+        clean = model_name.strip()
+        if not clean:
+            raise ValueError("Укажите название модели Ollama, например qwen2.5:7b.")
+        ollama_bin = _find_ollama_bin()
+        if not ollama_bin:
+            raise RuntimeError("Ollama не установлена. Сначала установите её в Мастере настройки.")
+        if report:
+            report(f"Скачиваю / обновляю модель Ollama «{clean}»...", 20.0)
+        env = os.environ.copy()
+        env["OLLAMA_MODELS"] = str(self.paths["ollama_models"])
+        await self._run_subproc([ollama_bin, "pull", clean], env=env, timeout_sec=3600)
+        if report:
+            report(f"Модель «{clean}» готова!", 100.0)
+        return {"ok": True, "model": clean, "message": f"Модель «{clean}» скачана и готова к выбору!"}
+
+    async def update_acestep_engine(
+        self,
+        report: Callable[[str, float | None], None] | None = None,
+    ) -> dict[str, Any]:
+        install_dir = self.music_client.install_dir
+        if not (install_dir / ".git").exists():
+            raise RuntimeError("ACE-Step 1.5 не установлен через git в data/ace-step/.")
+        git_bin = shutil.which("git")
+        if not git_bin:
+            raise RuntimeError("Git не найден в PATH.")
+        if report:
+            report("Проверяю обновления ACE-Step 1.5 (git pull)...", 35.0)
+        out = await self._run_subproc([git_bin, "pull", "--ff-only"], cwd=install_dir, timeout_sec=300)
+        if report:
+            report("ACE-Step 1.5 обновлён!", 100.0)
+        return {"ok": True, "output": out, "message": f"Обновление ACE-Step 1.5 завершено: {out[:220]}"}

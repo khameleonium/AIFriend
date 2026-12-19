@@ -181,6 +181,41 @@
       border: 1px solid rgba(245, 158, 11, 0.4);
     }
 
+    /* Interactive '?' Parameter Help Tooltips */
+    .help-q {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 17px; height: 17px; margin-left: 6px; padding: 0;
+      border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.45);
+      background: rgba(59, 130, 246, 0.14); color: #93c5fd;
+      font-size: 0.72rem; font-weight: 700; line-height: 1;
+      vertical-align: middle; cursor: pointer; flex: 0 0 auto;
+    }
+    .help-q:hover, .help-q.active {
+      background: var(--accent); color: #fff; border-color: var(--accent);
+    }
+    #helpPopover {
+      position: fixed; z-index: 9999; display: none;
+      max-width: 370px; min-width: 230px; padding: 12px 14px;
+      border-radius: 12px; background: #0f172a; color: var(--text);
+      border: 1px solid rgba(59, 130, 246, 0.55);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68);
+      font-size: 0.84rem; line-height: 1.48;
+    }
+    #helpPopover.open { display: block; }
+    #helpPopover .hp-title {
+      font-weight: 700; color: #93c5fd; margin-bottom: 5px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    #helpPopover .hp-example {
+      margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+      background: rgba(30, 41, 59, 0.9); border-left: 3px solid var(--accent);
+      font-size: 0.8rem; color: #cbd5e1; white-space: pre-wrap;
+    }
+    .model-mgr-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px;
+    }
+    @media (max-width: 960px) { .model-mgr-grid { grid-template-columns: 1fr; } }
+
     /* Music Style Library */
     .style-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
     .cat-chip {
@@ -574,10 +609,29 @@
             </div>
           </div>
 
-          <label for="musicIdea">✨ Идея песни в 1 строчку (для авто-сочинения текста через Ollama)</label>
           <div class="row">
-            <input id="musicIdea" placeholder="например: ночная поездка по дождливому киберпанк-городу" oninput="scheduleSaveState()" />
-            <button id="lyricsBtn" class="secondary" style="flex:0 0 auto;" onclick="generateLyricsAI()">✨ Сочинить текст (Ollama)</button>
+            <div style="flex:2;">
+              <label for="musicIdea">✨ Идея песни в 1 строчку (для авто-сочинения текста через Ollama)</label>
+              <input id="musicIdea" placeholder="например: ночная поездка по дождливому киберпанк-городу" oninput="scheduleSaveState()" />
+            </div>
+            <div style="flex:1;min-width:170px;">
+              <label for="lyricsLang">🌐 Язык текста песни</label>
+              <select id="lyricsLang" onchange="scheduleSaveState()">
+                <option value="auto">Авто (по языку идеи)</option>
+                <option value="ru">Русский (ru)</option>
+                <option value="en">English (en)</option>
+                <option value="ja">日本語 / Японский (ja)</option>
+                <option value="de">Deutsch / Немецкий (de)</option>
+                <option value="es">Español / Испанский (es)</option>
+                <option value="fr">Français / Французский (fr)</option>
+                <option value="zh">中文 / Китайский (zh)</option>
+                <option value="ko">한국어 / Корейский (ko)</option>
+                <option value="it">Italiano / Итальянский (it)</option>
+              </select>
+            </div>
+            <div style="flex:0 0 auto;display:flex;align-items:flex-end;">
+              <button id="lyricsBtn" class="secondary" onclick="generateLyricsAI()">✨ Сочинить текст (Ollama)</button>
+            </div>
           </div>
 
           <div class="row">
@@ -1060,8 +1114,44 @@
       <div id="setupActionMsg" class="small"></div>
       <div id="setupCards" class="setup-grid">Загрузка диагностики...</div>
     </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; align-items: center;">
+        <div>
+          <h2 style="margin:0;">📦 Управление и обновление моделей (LLM + Музыка)</h2>
+          <div class="small" style="margin-top:4px;">
+            Скачивай новые модели Ollama, переключай музыкальные модели ACE-Step 1.5 (Turbo / SFT / Base) или обновляй движок в 1 клик.
+          </div>
+        </div>
+        <button class="secondary" style="flex:0 0 auto;" onclick="refreshModelCatalog()">↻ Обновить каталог</button>
+      </div>
+      <div id="modelMgrMsg" class="small" style="margin-top:8px;"></div>
+      <div class="model-mgr-grid">
+        <div class="preset-bar" style="margin:0;">
+          <div class="preset-bar-title">🧠 Языковые и Vision-модели (Ollama)</div>
+          <div id="ollamaInstalledList" class="small" style="margin-bottom:8px;">Загрузка...</div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="customOllamaPullInput" placeholder="Имя модели из ollama.com, напр.: qwen2.5:7b" />
+            <button style="flex:0 0 auto;" onclick="pullCustomOllamaModel()">⬇️ Скачать / Обновить</button>
+          </div>
+          <div class="small" style="margin-bottom:6px;">Рекомендуемые модели под 11 ГБ VRAM (клик — скачать/обновить):</div>
+          <div id="ollamaRecommendedChips" class="chips"></div>
+        </div>
+
+        <div class="preset-bar" style="margin:0;">
+          <div class="preset-bar-title">🎵 Музыкальные модели (ACE-Step 1.5)</div>
+          <div id="musicCatalogList" class="small">Загрузка...</div>
+          <div class="row" style="margin-top:10px;">
+            <button class="secondary" onclick="updateAceStepEngine()">⬆️ Обновить движок ACE-Step (git pull)</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 </div>
+
+<!-- GLOBAL INTERACTIVE '?' HELP POPOVER -->
+<div id="helpPopover" role="tooltip" aria-hidden="true"></div>
 
 <!-- SMART MEMORY GUARDIAN & VRAM/RAM MANAGER MODAL -->
 <div id="memGuardModal" class="modal-backdrop">
@@ -1138,6 +1228,7 @@
       ttsText: document.getElementById("ttsText").value,
       sttEngine: document.getElementById("sttEngine").value,
       musicIdea: document.getElementById("musicIdea").value,
+      lyricsLang: document.getElementById("lyricsLang").value,
       musicTitle: document.getElementById("musicTitle").value,
       musicLang: document.getElementById("musicLang").value,
       musicPrompt: document.getElementById("musicPrompt").value,
@@ -1201,6 +1292,7 @@
     if (st.ttsText) document.getElementById("ttsText").value = st.ttsText;
     if (st.sttEngine) setVal("sttEngine", st.sttEngine);
     if (st.musicIdea !== undefined) document.getElementById("musicIdea").value = st.musicIdea;
+    if (st.lyricsLang) setVal("lyricsLang", st.lyricsLang);
     if (st.musicTitle !== undefined) document.getElementById("musicTitle").value = st.musicTitle;
     if (st.musicLang) setVal("musicLang", st.musicLang);
     if (st.musicPrompt) document.getElementById("musicPrompt").value = st.musicPrompt;
@@ -1589,7 +1681,78 @@
             ${diagHtml}
           </div>`;
       }).join("");
+      await refreshModelCatalog();
     } catch (e) {}
+  }
+
+  async function refreshModelCatalog() {
+    try {
+      const cat = await fetch("/api/models/catalog").then(r => r.json());
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const inst = cat.ollama_installed || [];
+      document.getElementById("ollamaInstalledList").innerHTML =
+        `Установлены (${inst.length}): ` +
+        (inst.length ? inst.map(m => `<span class="badge ok">${esc(m)}</span>`).join(" ") : "нет моделей") +
+        `<div class="small" style="margin-top:4px;">Папка моделей: <code>${esc(cat.models_dir)}</code></div>`;
+
+      document.getElementById("ollamaRecommendedChips").innerHTML = (cat.ollama_recommended || []).map(r => `
+        <button class="chip" title="${esc(r.note)}" onclick="pullCustomOllamaModel('${esc(r.id)}')">
+          ⬇️ ${esc(r.id)} (${esc(r.size)}) — ${esc(r.role)}
+        </button>`).join("");
+
+      const mList = cat.music_catalog || [];
+      document.getElementById("musicCatalogList").innerHTML = mList.map(m => `
+        <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${esc(m.name)}</strong>
+            <span class="badge ${m.active ? "ok" : ""}">${m.active ? "✅ Активна" : (m.downloaded ? "На диске" : "Догрузится с HF")}</span>
+          </div>
+          <div class="small">${esc(m.description)} (${esc(m.steps_hint)})</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="chip" onclick="selectMusicModel('${esc(m.id)}', false)">Выбрать</button>
+            <button class="chip" onclick="selectMusicModel('${esc(m.id)}', true)">🔄 Применить и перезапустить</button>
+          </div>
+        </div>`).join("");
+    } catch (e) {}
+  }
+
+  async function pullCustomOllamaModel(overrideName = null) {
+    const inp = document.getElementById("customOllamaPullInput");
+    const name = (overrideName !== null ? overrideName : inp.value).trim();
+    const msg = document.getElementById("modelMgrMsg");
+    if (!name) { msg.innerHTML = '<span class="err">Введи название модели Ollama, например qwen2.5:7b.</span>'; return; }
+    msg.innerHTML = `<span class="ok-msg">⬇️ Запущена загрузка/обновление модели «${name}» — следи за прогрессом в верхней панели!</span>`;
+    const resp = await fetch("/api/models/ollama/pull", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: name }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) msg.innerHTML = `<span class="err">${data.detail}</span>`;
+    await pollActivity();
+  }
+
+  async function selectMusicModel(modelId, restartServer) {
+    const msg = document.getElementById("modelMgrMsg");
+    msg.textContent = `⏳ Переключаю музыкальную модель на ${modelId}...`;
+    const resp = await fetch("/api/models/music/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: modelId, restart_server: Boolean(restartServer) }),
+    });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<span class="ok-msg">✅ ${data.message}</span>` : `<span class="err">${data.detail}</span>`;
+    await refreshModelCatalog();
+    await refreshMusic();
+  }
+
+  async function updateAceStepEngine() {
+    const msg = document.getElementById("modelMgrMsg");
+    msg.textContent = "⏳ Проверяю обновления ACE-Step 1.5 (git pull)...";
+    const resp = await fetch("/api/models/music/update", { method: "POST" });
+    const data = await resp.json();
+    msg.innerHTML = resp.ok ? `<span class="ok-msg">✅ ${data.message}</span>` : `<span class="err">${data.detail}</span>`;
   }
 
   async function installSetupComponent(componentId) {
@@ -2096,12 +2259,13 @@
     btn.disabled = true;
     status.innerHTML = '<div class="small">✨ Ollama сочиняет текст и стиль...</div>';
     try {
+      const chosenLyricsLang = document.getElementById("lyricsLang").value || "auto";
       const resp = await fetch("/api/music/lyrics", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idea,
-          language: document.getElementById("musicLang").value,
+          language: chosenLyricsLang,
           style: document.getElementById("musicPrompt").value,
         }),
       });
@@ -2113,7 +2277,7 @@
       }
       if (data.lyrics) document.getElementById("musicLyrics").value = data.lyrics;
       scheduleSaveState();
-      status.innerHTML = '<div class="ok-msg">Текст и стиль готовы!</div>';
+      status.innerHTML = `<div class="ok-msg">✨ Текст сочинён (язык: <strong>${data.resolved_language || chosenLyricsLang}</strong>)! Проверь и жми «🎵 Сгенерировать трек».</div>`;
     } finally { btn.disabled = false; }
   }
 
@@ -3119,6 +3283,419 @@
     }
   }
 
+  // =========================================================================
+  // Interactive '?' Parameter Help System (Hover + Click Popover)
+  // =========================================================================
+  const PARAM_HELP = {
+    ttsEngine: {
+      title: "Движок синтеза речи (TTS)",
+      desc: "Выбирает нейросеть, которая превращает текст в голос.",
+      ex: "• Silero v5 — мгновенная озвучка на CPU (0 ГБ VRAM), отлично для живого диалога.\n• Qwen3-TTS — выразительный голос с клонированием по 5–15 сек образцу (~4 ГБ VRAM).\n• Edge TTS — облачные голоса Microsoft (требует интернет).",
+    },
+    voiceSelect: {
+      title: "Голос / Референс для клонирования",
+      desc: "Определяет тембр диктора. Для движков с клонированием здесь отображаются и ваши загруженные образцы из папки voices/.",
+      ex: "Для Silero v5: baya / kseniya (женские), aidar / eugene (мужские), xenia (мягкий женский).",
+    },
+    speedRange: {
+      title: "Скорость речи",
+      desc: "Ускоряет или замедляет темп произнесения фраз.",
+      ex: "1.0x — естественная речь, 1.15x — бодрее и динамичнее, 0.85x — спокойная диктовка.",
+    },
+    instructionsInput: {
+      title: "Инструкция стиля голоса (Qwen3-TTS)",
+      desc: "Текстовое описание эмоции, интонации или манеры речи. Поддерживаются подсказки на русском и английском.",
+      ex: "Примеры:\n• «Спокойный, тёплый, дружелюбный голос с лёгкой улыбкой»\n• «Шёпотом, таинственно и медленно»\n• «Энергичный диктор новостей»",
+    },
+    ttsText: {
+      title: "Текст для озвучки",
+      desc: "Любой текст, который будет озвучен выбранным голосом. Знаки препинания и паузы влияют на интонацию.",
+      ex: "Используй «—» и «...» для выразительных пауз, а «+» перед гласной (в Silero) для точного ударения: з+амок / зам+ок.",
+    },
+    newVoiceName: {
+      title: "Название образца голоса",
+      desc: "Понятное имя, под которым этот голос появится в списке клонируемых голосов.",
+      ex: "Например: «Мой голос», «Диктор радио», «Голос рассказчика».",
+    },
+    newVoiceFile: {
+      title: "Аудиофайл-референс",
+      desc: "Чистая запись речи длиной 5–15 секунд без фоновой музыки и шума.",
+      ex: "Подойдут WAV, MP3 или FLAC. Чем чище запись, тем точнее клон.",
+    },
+    newVoiceTranscript: {
+      title: "Текст из аудио-образца",
+      desc: "Точная расшифровка того, что произнесено в файле. Помогает Qwen3-TTS точнее скопировать дикцию.",
+      ex: "При записи с микрофона GigaAM v3 заполнит это поле автоматически.",
+    },
+    musicSrcTrack: {
+      title: "Исходный трек из галереи",
+      desc: "Трек, который вы хотите продлить (Extend), исправить на выбранном участке (Repaint) или переделать в другой жанр (Cover).",
+      ex: "Можно также кликнуть «⏩ Продолжить» или «🎨 Перерисовать» прямо на карточке любого трека в галерее справа.",
+    },
+    musicSrcFile: {
+      title: "Загрузить свой аудиофайл",
+      desc: "Позволяет загрузить любой трек с компьютера вместо выбора из галереи.",
+      ex: "Поддерживаются MP3, WAV, FLAC, OGG.",
+    },
+    musicRepaintStart: {
+      title: "Начало участка (От, сек)",
+      desc: "Секунда исходного трека, с которой модель начнёт генерировать новую музыку. Отрицательное число допишет вступление ДО начала трека!",
+      ex: "• Extend (продление): ставь конец старого трека, например 140.\n• Дописать интро 15 сек: поставь -15 (до 0).\n• Перерисовать припев: поставь 45.",
+    },
+    musicRepaintEnd: {
+      title: "Конец участка (До, сек)",
+      desc: "Секунда, до которой будет идти генерация. Если число больше текущей длины трека — трек плавно продлится (Outpaint)!",
+      ex: "Если трек 140с и ты хочешь дописать ещё 60с: От = 135, До = 200.",
+    },
+    musicRepaintMode: {
+      title: "Точность сохранения оригинала",
+      desc: "Как бережно модель сохраняет нетронутую часть исходного трека вокруг границ.",
+      ex: "• Conservative — максимально бережно (рекомендуется для продления).\n• Balanced — золотая середина.\n• Aggressive — больше свободы на стыке.",
+    },
+    musicRepaintStrength: {
+      title: "Сила перерисовки (Repaint Strength)",
+      desc: "Насколько сильно меняется выбранный отрезок относительно оригинала.",
+      ex: "0.3 — лёгкая правка деталей, 0.55 — заметная переаранжировка, 0.9–1.0 — сочинить отрезок заново.",
+    },
+    musicRepaintCrossfade: {
+      title: "Склейка границ (Crossfade, сек)",
+      desc: "Длительность плавного перехода между оригинальным аудио и сгенерированным участком.",
+      ex: "0.25с — чистый незаметный стык без щелчка. 0.5с — более мягкий перелив.",
+    },
+    musicCoverType: {
+      title: "Режим кавера / ремикса",
+      desc: "Определяет, насколько строго сохраняется исходная мелодия при смене жанра.",
+      ex: "• Cover — свободно меняет инструменты и стиль.\n• Cover No-FSQ — сохраняет вокальную линию и мелодию почти 1-в-1.",
+    },
+    musicCoverStrength: {
+      title: "Верность мелодии (Cover Strength)",
+      desc: "Сила привязки к структуре и мелодии исходного трека.",
+      ex: "0.8 — узнаваемый кавер; 0.4 — свободный ремикс по мотивам; 1.0 — строго по оригиналу.",
+    },
+    musicCoverNoise: {
+      title: "Близость тембра (Cover Noise)",
+      desc: "Сколько акустической фактуры/тембра оригинала переносится в новый трек.",
+      ex: "0.1–0.2 — полностью новое звучание нового жанра; 0.5+ — ближе к исходной записи.",
+    },
+    musicIdea: {
+      title: "Идея песни для ИИ-поэта",
+      desc: "Короткое описание сюжета или настроения, по которому локальная Ollama напишет полноценные куплеты и припев на 3–4 минуты.",
+      ex: "Пример: «Ночная дорога под дождём, свет фар, тоска по дому и надежда на рассвет».",
+    },
+    lyricsLang: {
+      title: "Язык сочинения текста песни",
+      desc: "Указывает Ollama, на каком языке писать стихи и название. В режиме «Авто» язык определяется по вашей идее.",
+      ex: "Если идея на русском — «Авто» сам выберет Русский, либо выберите нужный язык вручную (English, 日本語 и др.).",
+    },
+    musicTitle: {
+      title: "Название трека",
+      desc: "Имя файла и заголовок карточки в галерее треков. На саму музыку не влияет.",
+      ex: "Если оставить пустым — сгенерируется автоматически из начала стиля.",
+    },
+    musicLang: {
+      title: "Язык вокала (для ACE-Step)",
+      desc: "Подсказывает музыкальной нейросети фонетику произношения слов в песне.",
+      ex: "• Автоопределение — сам узнаёт русский/английский/японский по тексту.\n• Инструментал — без голоса, только музыка.",
+    },
+    musicPrompt: {
+      title: "Стиль, жанр, инструменты и вокал",
+      desc: "Главное описание звучания трека для ACE-Step 1.5 (лучше всего модель понимает английские теги через запятую).",
+      ex: "Пример: «atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood».",
+    },
+    musicLyrics: {
+      title: "Текст песни и структура",
+      desc: "Слова, которые споёт нейросеть. Метки в квадратных скобках задают форму композиции.",
+      ex: "Поддерживаемые метки: [intro], [verse], [pre-chorus], [chorus], [bridge], [guitar solo], [outro]. Оставьте пустым для чистого инструментала.",
+    },
+    musicDur: {
+      title: "Длительность трека",
+      desc: "Общая длина создаваемой композиции. Для длинных песен 3–4 минуты рекомендуем держать включённым 5Hz LM Thinking.",
+      ex: "30–60с — быстрый черновик за ~20с; 195–225с (3:15–3:45) — полноценная песня.",
+    },
+    musicBpm: {
+      title: "BPM (темп, ударов в минуту)",
+      desc: "Скорость ритма песни. Если оставить пустым — модель подберёт темп под стиль сама.",
+      ex: "70–85 — баллада/лоу-фай, 100–120 — поп/синтвейв, 128 — хаус/техно, 150–175 — панк/драм-н-бейс.",
+    },
+    musicSteps: {
+      title: "Шаги диффузии (Inference Steps)",
+      desc: "Количество проходов очистки звука. Больше шагов = дольше рендер.",
+      ex: "Для ACE-Step Turbo: 8 шагов — оптимум (10–12 для чуть большей гладкости). Для моделей SFT/Base нужно 32–50 шагов.",
+    },
+    musicSeed: {
+      title: "Seed (зерно случайности)",
+      desc: "Число, фиксирующее случайный шум. Один и тот же Seed + те же параметры воспроизводят ту же самую песню!",
+      ex: "Оставь пустым для нового уникального трека. Введи seed из карточки трека, чтобы повторить его или сделать ремикс с другими словами.",
+    },
+    musicKeyScale: {
+      title: "Тональность (Key / Scale)",
+      desc: "Музыкальный лад композиции: минор звучит глубже и лиричнее, мажор — светлее и бодрее.",
+      ex: "Примеры: «A minor» (ля минор), «C major» (до мажор), «F# minor», «D minor».",
+    },
+    musicTimeSig: {
+      title: "Музыкальный размер (Такт)",
+      desc: "Ритмическая сетка такта.",
+      ex: "4/4 — стандарт (поп, рок, электроника), 3/4 — вальс, 6/8 — лирическая баллада.",
+    },
+    musicInferMethod: {
+      title: "Метод диффузии (ODE / SDE)",
+      desc: "Математический алгоритм генерации аудио.",
+      ex: "• ODE (по умолчанию) — чистый, стабильный, точно повторяется по Seed.\n• SDE — добавляет микро-вариативность и «живость».",
+    },
+    musicShift: {
+      title: "Shift (баланс структура / детали)",
+      desc: "Сдвиг расписания шума диффузии. Влияет на плотность и чёткость ритма.",
+      ex: "3.0 — стандарт для Turbo. 2.0 — мягче и атмосфернее; 4.0 — более чёткий и пробивной ритм.",
+    },
+    musicFormat: {
+      title: "Формат сохранения аудио",
+      desc: "Формат файла трека в папке data/music/.",
+      ex: "MP3 — компактный (3–5 МБ), WAV/FLAC — без сжатия (для сведения и мастеринга).",
+    },
+    musicBatchSize: {
+      title: "Вариантов за раз (Batch Size)",
+      desc: "Сколько разных версий песни создать за один запуск (с последовательными Seed).",
+      ex: "1 — быстрее и меньше VRAM; 2 — сразу сравнить два варианта и выбрать лучший.",
+    },
+    musicGuidance: {
+      title: "Guidance Scale (CFG)",
+      desc: "Насколько строго нейросеть держится за ваш промпт стиля и текст.",
+      ex: "7.0 — баланс; 5.0 — больше свободы; 9.0–10.0 — строгое следование промпту (при слишком высоком возможен перегруз).",
+    },
+    musicLmTemp: {
+      title: "LM Temperature (креативность планировщика)",
+      desc: "Смелость музыкальных ходов 5Hz LM-планировщика (работает, когда включён Thinking).",
+      ex: "0.7 — предсказуемо и гладко; 0.85 — стандарт; 1.0+ — неожиданные повороты мелодии.",
+    },
+    musicLmCfg: {
+      title: "LM CFG Scale",
+      desc: "Сила следования 5Hz LM-планировщика вашему стилю и тексту.",
+      ex: "2.0 — рекомендуемое значение. 2.5 — строже держит заданный жанр.",
+    },
+    musicThinking: {
+      title: "5Hz LM-планировщик (Thinking)",
+      desc: "Включает встроенную музыкальную LLM, которая заранее размечает структуру на все 3–4 минуты, чтобы стиль не «разваливался» после 2:30.",
+      ex: "Рекомендуется держать ВКЛ для песен длиннее 90 секунд. Для коротких 30с-набросков можно выключить ради скорости.",
+    },
+    musicUseCotCaption: {
+      title: "CoT Caption (дописывание стиля нейросетью)",
+      desc: "Если включить — 5Hz LM сама перепишет и дополнит ваш промпт стиля. Иногда это уводит трек в другой жанр.",
+      ex: "Рекомендуем держать ВЫКЛ, чтобы ACE-Step строго слушался именно ваш стиль.",
+    },
+    sttEngine: {
+      title: "Движок распознавания речи (STT)",
+      desc: "Нейросеть, переводящая ваш голос с микрофона в текст.",
+      ex: "• GigaAM v3 ONNX (INT8) — рекордное качество русского языка с пунктуацией на CPU (~0.35с, 0 ГБ VRAM).\n• Faster-Whisper — универсальный мультиязычный вариант.",
+    },
+    sttFile: {
+      title: "Аудиофайл для расшифровки",
+      desc: "Загрузите готовую аудиозапись (голосовое сообщение, интервью, заметку), чтобы получить её текст.",
+      ex: "Поддерживаются WAV, MP3, FLAC, OGG.",
+    },
+    hudPersonaSelect: {
+      title: "Роль (персона) ассистента",
+      desc: "Задаёт характер, стиль общения и манеру ответов ИИ. Меняется мгновенно без перезапуска микрофона.",
+      ex: "Например: «Дружелюбный друг», «Джарвис (лаконичный помощник)», «Старший программист», «Учитель», «Юморист».",
+    },
+    hudTtsEngine: {
+      title: "Движок голоса в живом диалоге",
+      desc: "Какая нейросеть озвучивает ответы ассистента в реальном времени.",
+      ex: "Для максимально быстрого живого общения без расхода VRAM лучше всего подходит Silero v5.",
+    },
+    hudVoiceSelect: {
+      title: "Голос ассистента",
+      desc: "Тембр, которым ассистент разговаривает с вами в чате и по микрофону.",
+      ex: "Выбери голос и нажми «🔊 Проверить голос», чтобы сразу услышать пример.",
+    },
+    hudGender: {
+      title: "Пол (грамматический род в речи)",
+      desc: "Определяет, говорит ли ассистент о себе «я понял / готов» или «я поняла / готова».",
+      ex: "В режиме «Авто» род сам подстраивается под выбранный мужской или женский голос.",
+    },
+    hudSpeechSpeed: {
+      title: "Скорость речи ассистента",
+      desc: "Темп озвучивания ответов в живом режиме.",
+      ex: "1.0x — спокойно, 1.1x — чуть живее для быстрого диалога.",
+    },
+    hudOllamaModel: {
+      title: "Модель ИИ (Ollama)",
+      desc: "Локальная нейросеть («мозг»), отвечающая на вопросы и вызывающая инструменты ПК.",
+      ex: "Новые модели можно скачать в 1 клик во вкладке «🛠️ Мастер настройки» -> «Управление моделями».",
+    },
+    hudVerbosity: {
+      title: "Длина ответов",
+      desc: "Управляет тем, насколько кратко или подробно отвечает ассистент.",
+      ex: "Для голосового общения лучше «Короткие (1–2 фразы)» — ответы прилетают за 1–2 секунды.",
+    },
+    hudTemp: {
+      title: "Креативность (Temperature)",
+      desc: "Уровень разнообразия и фантазии ответов ИИ.",
+      ex: "0.2–0.4 — максимально точные и строгие ответы (код, факты); 0.7 — живое общение; 1.0+ — творчество и шутки.",
+    },
+    hudUserName: {
+      title: "Как к тебе обращаться",
+      desc: "Имя или обращение, которое ассистент будет использовать в разговоре.",
+      ex: "Например: «Алексей», «Саша», «Шеф».",
+    },
+    hudCustomInstr: {
+      title: "Дополнительные инструкции",
+      desc: "Ваши личные постоянные правила для ассистента поверх выбранной роли.",
+      ex: "Пример: «Объясняй сложные вещи простыми словами и приводи примеры из жизни».",
+    },
+    hudMicSelect: {
+      title: "Микрофон (вход)",
+      desc: "Аудиоустройство, с которого живой голосовой цикл слушает вашу речь.",
+      ex: "Обычно подходит «По умолчанию», либо выберите конкретную гарнитуру/USB-микрофон.",
+    },
+    hudSpkSelect: {
+      title: "Динамики / Наушники (выход ПК)",
+      desc: "Куда воспроизводится голос ассистента в режиме живого микрофона или «Потоково на колонках ПК».",
+      ex: "В наушниках полностью исключается эхо, и можно легко перебивать ассистента голосом.",
+    },
+    hudWebMode: {
+      title: "Веб-поиск (DuckDuckGo)",
+      desc: "Позволяет ассистенту подтягивать свежие данные из интернета (погода, курсы, новости).",
+      ex: "• Авто — ищет сам, когда видит слова «сегодня», «погода», «курс», «найди».\n• Выкл — 100% офлайн.",
+    },
+    hudSpeakTarget: {
+      title: "Куда озвучивать ответы чата",
+      desc: "Определяет способ воспроизведения при текстовых запросах.",
+      ex: "• В браузере — проигрывает в веб-плеере.\n• На колонках ПК — потоковое чтение по предложениям с минимальной задержкой.\n• Без озвучки — только текст.",
+    },
+    hudWakeWordsInput: {
+      title: "Ключевые слова активации (Wake Words)",
+      desc: "Слова, на которые ассистент откликается, когда включён режим ожидания ключевого слова.",
+      ex: "Через запятую, например: «джарвис, друг, ассистент».",
+    },
+    hudFollowupSec: {
+      title: "Окно продолжения диалога (сек)",
+      desc: "Сколько секунд после своего ответа ассистент продолжает слушать вас БЕЗ повторного произнесения ключевого слова.",
+      ex: "15 секунд — удобно задавать уточняющие вопросы как в обычной беседе.",
+    },
+    hudThinkingCue: {
+      title: "Звук при раздумье / ожидании",
+      desc: "Опциональный сигнал, если модель думает дольше ~0.85с (например, при веб-поиске).",
+      ex: "• Тишина — без лишних звуков.\n• Мягкий сигнал — короткий sci-fi тон.\n• Живая фраза — «Секундочку...», «Сейчас проверю...» текущим голосом.",
+    },
+    hudPrefetch: {
+      title: "Конвейер речи (Pre-fetch Pipeline)",
+      desc: "Пока озвучивается текущее предложение, следующее уже синтезируется в фоне в параллельной очереди.",
+      ex: "Убирает заметные паузы между фразами — рекомендуем держать всегда ВКЛ!",
+    },
+    hudWakeWord: {
+      title: "Ждать ключевое слово",
+      desc: "Если ВКЛ — микрофон игнорирует фоновые разговоры и отвечает только после обращения по имени. Если ВЫКЛ — реагирует на любую вашу фразу.",
+      ex: "Удобно включить, если рядом играют видео, фильм или говорят другие люди.",
+    },
+    hudPcEnabled: {
+      title: "Управление ПК в диалоге",
+      desc: "Разрешает ассистенту вызывать инструменты компьютера (проверка CPU/RAM, список окон, запуск программ, сайты, звук, команды).",
+      ex: "Скажи или напиши: «Сколько свободного места на диске?», «Какие окна открыты?», «Открой калькулятор».",
+    },
+    hudPcConfirm: {
+      title: "Подтверждать действия на ПК",
+      desc: "Безопасный режим: перед запуском программ, открытием сайтов, изменением звука или командами терминала ассистент спросит разрешение в HUD и голосом.",
+      ex: "Опасные команды (format, shutdown, rm -rf /) заблокированы всегда независимо от этого флажка.",
+    },
+  };
+
+  let helpHideTimer = null;
+  let helpPinnedKey = null;
+
+  function showParamHelp(key, anchorEl, pin = false) {
+    const info = PARAM_HELP[key];
+    const pop = document.getElementById("helpPopover");
+    if (!info || !pop || !anchorEl) return;
+    clearTimeout(helpHideTimer);
+    if (pin) helpPinnedKey = key;
+    document.querySelectorAll(".help-q.active").forEach(b => b.classList.remove("active"));
+    anchorEl.classList.add("active");
+
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    pop.innerHTML =
+      `<div class="hp-title"><span>❓ ${esc(info.title)}</span>` +
+      `<button type="button" class="secondary" style="padding:2px 7px;font-size:0.72rem;" onclick="hideParamHelp(true)">✕</button></div>` +
+      `<div>${esc(info.desc)}</div>` +
+      (info.ex ? `<div class="hp-example"><strong>💡 Примеры / советы:</strong>\n${esc(info.ex)}</div>` : "");
+    pop.classList.add("open");
+    pop.setAttribute("aria-hidden", "false");
+
+    const rect = anchorEl.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    let left = rect.right + 8;
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, rect.left - popRect.width - 8);
+    }
+    let top = rect.top - 6;
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, window.innerHeight - popRect.height - 12);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideParamHelp(force = false) {
+    if (!force && helpPinnedKey) return;
+    helpPinnedKey = null;
+    const pop = document.getElementById("helpPopover");
+    if (pop) {
+      pop.classList.remove("open");
+      pop.setAttribute("aria-hidden", "true");
+    }
+    document.querySelectorAll(".help-q.active").forEach(b => b.classList.remove("active"));
+  }
+
+  function installParamHelpIcons() {
+    const pop = document.getElementById("helpPopover");
+    if (pop) {
+      pop.addEventListener("mouseenter", () => clearTimeout(helpHideTimer));
+      pop.addEventListener("mouseleave", () => {
+        if (!helpPinnedKey) helpHideTimer = setTimeout(() => hideParamHelp(false), 180);
+      });
+    }
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#helpPopover") && !e.target.closest(".help-q")) {
+        hideParamHelp(true);
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") hideParamHelp(true);
+    });
+
+    const attachBtn = (container, key) => {
+      if (!PARAM_HELP[key] || container.querySelector(`.help-q[data-help-key="${key}"]`)) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "help-q";
+      btn.dataset.helpKey = key;
+      btn.textContent = "?";
+      btn.setAttribute("aria-label", `Справка: ${PARAM_HELP[key].title}`);
+      btn.addEventListener("mouseenter", () => {
+        if (!helpPinnedKey) showParamHelp(key, btn, false);
+      });
+      btn.addEventListener("mouseleave", () => {
+        if (!helpPinnedKey) helpHideTimer = setTimeout(() => hideParamHelp(false), 220);
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (helpPinnedKey === key) hideParamHelp(true);
+        else showParamHelp(key, btn, true);
+      });
+      container.appendChild(btn);
+    };
+
+    document.querySelectorAll("label[for]").forEach(lbl => {
+      attachBtn(lbl, lbl.getAttribute("for"));
+    });
+    document.querySelectorAll("label.check-row").forEach(lbl => {
+      const inp = lbl.querySelector("input[id]");
+      if (inp) attachBtn(lbl, inp.id);
+    });
+  }
+
+  installParamHelpIcons();
   refreshAll();
   connectInlineHUD();
   setInterval(pollActivity, 2000);

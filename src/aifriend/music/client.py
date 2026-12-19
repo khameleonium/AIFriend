@@ -310,9 +310,16 @@ class MusicTrackGallery:
 class AceStepClient:
     """Async HTTP client + sidecar manager for ACE-Step 1.5 REST API."""
 
-    def __init__(self, settings: Settings, *, base_url: str = "http://127.0.0.1:8001") -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        base_url: str = "http://127.0.0.1:8001",
+        config_path: str = "acestep-v15-turbo",
+    ) -> None:
         self.settings = settings
         self.base_url = base_url.rstrip("/")
+        self.config_path = config_path
         self.paths = configure_portable_env(settings)
         self.install_dir = settings.resolve_path(settings.app.data_dir) / "ace-step"
         self.checkpoints_dir = self.paths["hf_home"].parent / "ace-step"
@@ -392,7 +399,7 @@ class AceStepClient:
         env["ACESTEP_DTYPE"] = "bfloat16"
         env["ACESTEP_USE_FLASH_ATTENTION"] = "false" if is_pre_ampere else "true"
         env["ACESTEP_OFFLOAD_TO_CPU"] = "true"
-        env["ACESTEP_CONFIG_PATH"] = "acestep-v15-turbo"
+        env["ACESTEP_CONFIG_PATH"] = self.config_path or "acestep-v15-turbo"
 
         runner_script = str(Path(__file__).with_name("acestep_runner.py"))
         venv_py = self._venv_python()
@@ -793,29 +800,86 @@ class AceStepClient:
         }
 
 
+_LYRICS_LANG_LABELS: dict[str, tuple[str, str]] = {
+    "ru": (
+        "на русском языке",
+        "ОБЯЗАТЕЛЬНО пиши название (title) и весь текст песни (lyrics) СТРОГО на русском языке "
+        "(кириллицей). Английским должны быть ТОЛЬКО теги в поле style и структурные метки "
+        "[Verse 1], [Chorus], [Bridge], [Outro].",
+    ),
+    "en": (
+        "на английском языке (in English)",
+        "Write the title and full lyrics strictly in natural English.",
+    ),
+    "ja": (
+        "на японском языке (in Japanese)",
+        "Write the title and full lyrics strictly in Japanese.",
+    ),
+    "de": (
+        "на немецком языке (in German)",
+        "Write the title and full lyrics strictly in German.",
+    ),
+    "es": (
+        "на испанском языке (in Spanish)",
+        "Write the title and full lyrics strictly in Spanish.",
+    ),
+    "fr": (
+        "на французском языке (in French)",
+        "Write the title and full lyrics strictly in French.",
+    ),
+    "zh": (
+        "на китайском языке (in Chinese)",
+        "Write the title and full lyrics strictly in Chinese.",
+    ),
+    "ko": (
+        "на корейском языке (in Korean)",
+        "Write the title and full lyrics strictly in Korean.",
+    ),
+    "it": (
+        "на итальянском языке (in Italian)",
+        "Write the title and full lyrics strictly in Italian.",
+    ),
+}
+
+
+def resolve_lyrics_language(idea: str, language: str = "auto") -> str:
+    """Resolve explicit or auto-detected target language for AI song lyrics."""
+    lang = (language or "auto").strip().lower()
+    if lang in ("", "auto", "instrumental"):
+        return detect_vocal_language(idea, "")
+    return lang
+
+
 async def generate_song_lyrics_with_ollama(
     settings: Settings,
     *,
     idea: str,
-    language: str = "ru",
+    language: str = "auto",
     style: str = "",
 ) -> dict[str, str]:
-    """Use local Ollama LLM to draft structured [verse]/[chorus] lyrics and an English style tag."""
-    lang_hint = (
-        "на русском языке"
-        if language == "ru"
-        else ("in English" if language == "en" else f"in language '{language}' (or match the idea)")
+    """Use local Ollama LLM to draft structured [Verse]/[Chorus] lyrics in target language."""
+    resolved_lang = resolve_lyrics_language(idea, language)
+    lang_phrase, strict_rule = _LYRICS_LANG_LABELS.get(
+        resolved_lang,
+        (
+            f"на языке '{resolved_lang}'",
+            f"Пиши название (title) и весь текст песни (lyrics) строго на языке '{resolved_lang}'.",
+        ),
     )
     sys_msg = (
-        "Ты профессиональный сонграйтер. Ответь СТРОГО в JSON формате без markdown-обёрток: "
-        '{"title": "...", "style": "genre, mood, instruments, vocal type in English", '
-        '"lyrics": "[verse]\\n...\\n\\n[chorus]\\n..."}'
+        "Ты профессиональный поэт-песенник. Ответь СТРОГО в JSON формате без markdown-обёрток:\n"
+        '{"title": "Название песни", '
+        '"style": "genre, mood, instruments, vocal type in English", '
+        '"lyrics": "[Verse 1]\\n...\\n\\n[Chorus]\\n..."}\n'
+        f"{strict_rule}"
     )
     user_msg = (
         f"Напиши полноценную душевную песню на 3–4 минуты "
         f"(вступление, 2 куплета, припев, 3-й куплет, бридж и финальный припев "
-        f"— либо 4 развёрнутые строфы сплошных стихов, если лучше подходит к жанру) {lang_hint} "
-        f"по идее: «{idea}». Предпочтительный стиль: {style or 'подбери сам'}."
+        f"— либо 4 развёрнутые строфы сплошных стихов, если лучше подходит к жанру) {lang_phrase} "
+        f"по идее: «{idea}».\n"
+        f"Предпочтительный стиль (теги для style): {style or 'подбери сам на английском'}.\n"
+        f"Помни: {strict_rule}"
     )
     async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(
@@ -829,7 +893,7 @@ async def generate_song_lyrics_with_ollama(
                 "think": False,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.85, "num_predict": 1024},
+                "options": {"temperature": 0.85, "num_predict": 1200},
             },
         )
         resp.raise_for_status()
@@ -841,6 +905,12 @@ async def generate_song_lyrics_with_ollama(
             "title": str(parsed.get("title") or idea[:40]),
             "style": str(parsed.get("style") or style),
             "lyrics": str(parsed.get("lyrics") or content),
+            "resolved_language": resolved_lang,
         }
     except json.JSONDecodeError:
-        return {"title": idea[:40], "style": style, "lyrics": content}
+        return {
+            "title": idea[:40],
+            "style": style,
+            "lyrics": content,
+            "resolved_language": resolved_lang,
+        }
