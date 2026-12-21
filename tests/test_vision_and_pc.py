@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from aifriend.assistant.session import AssistantSession
-from aifriend.config import load_settings
+from aifriend.config import Settings, load_settings
 from aifriend.pc_control import (
     PCActionExecutor,
     PendingActionManager,
@@ -129,8 +130,14 @@ def test_assistant_session_voice_rejects_pending_action() -> None:
     asyncio.run(_run())
 
 
-def test_pc_and_vision_api_endpoints() -> None:
-    app = create_speech_app()
+def test_pc_and_vision_api_endpoints(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+    app = create_speech_app(settings)
     client = TestClient(app)
 
     res = client.get("/api/pc/status")

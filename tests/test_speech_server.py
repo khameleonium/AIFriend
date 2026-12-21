@@ -128,6 +128,19 @@ def test_speech_server_endpoints_and_voice_lab_ui(tmp_path: Path, monkeypatch) -
     listed = client.get("/api/voices").json()["voices"]
     assert any(v["id"] == voice_id for v in listed)
 
+    # Voice audio playback & transcript update endpoints
+    audio_resp = client.get(f"/api/voices/{voice_id}/audio")
+    assert audio_resp.status_code == 200
+    assert audio_resp.headers["content-type"] == "audio/wav"
+    assert audio_resp.content.startswith(b"RIFF")
+
+    upd_resp = client.put(
+        f"/api/voices/{voice_id}",
+        json={"transcript": "Обновлённая расшифровка для ICL"},
+    )
+    assert upd_resp.status_code == 200
+    assert upd_resp.json()["voice"]["transcript"] == "Обновлённая расшифровка для ICL"
+
     # Voice Lab synthesize & OpenAI-compat /v1/audio/speech
     synth = client.post(
         "/api/synthesize",
@@ -136,6 +149,11 @@ def test_speech_server_endpoints_and_voice_lab_ui(tmp_path: Path, monkeypatch) -
     assert synth.status_code == 200
     assert synth.headers["content-type"] == "audio/wav"
     assert synth.content.startswith(b"RIFF")
+    assert "ICL" in synth.headers.get("X-Clone-Mode", "")
+
+    act_resp = client.get("/api/activity")
+    assert act_resp.status_code == 200
+    assert isinstance(act_resp.json().get("model_slots"), list)
 
     oai_tts = client.post(
         "/v1/audio/speech",

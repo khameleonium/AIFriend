@@ -981,10 +981,11 @@
             <button id="recVoiceBtn" class="secondary" onclick="toggleVoiceSampleRecording()">🎙️ Записать с микрофона</button>
             <button onclick="uploadVoice()">Загрузить файл</button>
           </div>
+          <audio id="recordedSamplePreview" controls style="display:none;margin-top:8px;"></audio>
           <div id="uploadStatus"></div>
 
           <div class="preset-bar-title" style="margin-top:16px;">Сохранённые образцы (voices/)</div>
-          <div id="voicesList" class="small" style="flex:1;overflow-y:auto;max-height:240px;">Загрузка...</div>
+          <div id="voicesList" class="small" style="flex:1;overflow-y:auto;max-height:360px;">Загрузка...</div>
         </div>
       </article>
     </div>
@@ -2063,7 +2064,10 @@
   <aside class="drawer-panel" style="max-width:580px;" role="dialog" aria-label="Конструктор сценария для чатов">
     <div class="drawer-head">
       <h2 id="ruleDrawerTitle">⚡ Новое правило для чатов</h2>
-      <button class="ghost" onclick="closeAllDrawers()">✕ Закрыть</button>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="success" style="width:auto;height:auto;padding:6px 12px;font-size:0.8rem;" onclick="saveChatRule()">💾 Сохранить</button>
+        <button type="button" class="ghost" onclick="closeAllDrawers()" title="Закрыть">✕</button>
+      </div>
     </div>
     <div class="drawer-body">
       <input id="ruleEditId" type="hidden" value="" />
@@ -3148,15 +3152,33 @@
     populateVoicesForEngine();
     applyStateToDOM(savedState);
 
+    const escV = (s) => String(s ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const audioTs = Date.now();
     document.getElementById("voicesList").innerHTML = v.voices.length
-      ? v.voices.map(x => `
-        <div class="voice-item">
-          <div>
-            <strong>${x.name}</strong> <span class="small">(${x.id})</span>
-            <div class="small">${x.transcript ? x.transcript.slice(0, 70) : "без расшифровки"}</div>
+      ? v.voices.map(x => {
+        const hasTr = Boolean((x.transcript || "").trim());
+        const trBadge = hasTr
+          ? '<span class="badge ok" title="Расшифровка сохранена и передаётся в Qwen3-TTS (полный режим ICL)">✅ Расшифровка (ICL)</span>'
+          : '<span class="badge off" title="Без расшифровки клонируется только тембр (x-vector)">⚠️ Нет расшифровки</span>';
+        return `
+        <div class="voice-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${escV(x.name)}</strong> <span class="small">(${escV(x.id)})</span> ${trBadge}
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="chip" onclick="editVoiceTranscript('${escV(x.id)}')" title="Редактировать расшифровку образца">✏️ Текст</button>
+              <button class="chip" onclick="retranscribeVoice('${escV(x.id)}', this)" title="Заново расшифровать запись через GigaAM v3">🎧 Расшифровать</button>
+              <button class="danger" style="padding:4px 9px;font-size:0.76rem;" onclick="deleteVoice('${escV(x.id)}')">Удалить</button>
+            </div>
           </div>
-          <button class="danger" style="padding:5px 10px;font-size:0.78rem;" onclick="deleteVoice('${x.id}')">Удалить</button>
-        </div>`).join("")
+          <audio controls preload="metadata" src="/api/voices/${encodeURIComponent(x.id)}/audio?v=${audioTs}" style="margin-top:2px;"></audio>
+          <div class="small" style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 8px;white-space:pre-wrap;line-height:1.4;">
+            ${hasTr ? `📝 ${escV(x.transcript)}` : "<em>Расшифровка пуста — нажми «🎧 Расшифровать» или «✏️ Текст», чтобы повысить точность клонирования.</em>"}
+          </div>
+        </div>`;
+      }).join("")
       : "Пока нет образцов. Запиши с микрофона или загрузи WAV 5–15 сек выше.";
 
     const allEng = [...eng.stt, ...eng.tts];
@@ -4063,9 +4085,11 @@
       player.style.display = "block";
       player.play().catch(() => {});
       metricsEl.style.display = "block";
+      const cloneModeHdr = decodeURIComponent(resp.headers.get("X-Clone-Mode") || "");
       metricsEl.innerHTML =
         `Движок: <strong>${resp.headers.get("X-Engine")}</strong> · ` +
-        `Голос: <strong>${decodeURIComponent(resp.headers.get("X-Voice") || "")}</strong> · ` +
+        `Голос: <strong>${decodeURIComponent(resp.headers.get("X-Voice") || "")}</strong>` +
+        (cloneModeHdr ? ` · Режим: <strong>${cloneModeHdr}</strong>` : "") + ` · ` +
         `Время: <strong>${resp.headers.get("X-Elapsed-Sec")}с</strong> · ` +
         `Длительность: <strong>${resp.headers.get("X-Duration-Sec")}с</strong> · ` +
         `RTF: <strong>${resp.headers.get("X-RTF")}</strong>`;
@@ -4116,6 +4140,53 @@
   async function deleteVoice(voiceId) {
     await fetch(`/api/voices/${encodeURIComponent(voiceId)}`, { method: "DELETE" });
     await refreshAll();
+  }
+
+  async function editVoiceTranscript(voiceId) {
+    const v = cachedUserVoices.find(x => x.id === voiceId);
+    const cur = v ? (v.transcript || "") : "";
+    const next = window.prompt(
+      `Точная расшифровка речи для образца «${v ? v.name : voiceId}» (нужна Qwen3-TTS для максимального качества клонирования):`,
+      cur
+    );
+    if (next === null) return;
+    const statusEl = document.getElementById("uploadStatus");
+    const resp = await fetch(`/api/voices/${encodeURIComponent(voiceId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transcript: next.trim() }),
+    });
+    const data = await readJsonSafe(resp);
+    if (resp.ok) {
+      statusEl.innerHTML = `<div class="ok-msg">✅ Расшифровка голоса «${data.voice.name}» сохранена!</div>`;
+      await refreshAll();
+    } else {
+      statusEl.innerHTML = `<div class="err">${formatApiError(resp, data, "сохранение расшифровки")}</div>`;
+    }
+  }
+
+  async function retranscribeVoice(voiceId, btnEl = null) {
+    if (btnEl && btnEl.disabled) return;
+    const orig = btnEl ? btnEl.textContent : "";
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳..."; }
+    const statusEl = document.getElementById("uploadStatus");
+    statusEl.innerHTML = '<div class="small">⏳ Расшифровываю образец через GigaAM v3...</div>';
+    try {
+      const resp = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/transcribe`, {
+        method: "POST",
+      });
+      const data = await readJsonSafe(resp);
+      if (resp.ok) {
+        statusEl.innerHTML = `<div class="ok-msg">✅ Расшифровка обновлена и сохранена в voices/${voiceId}.json!</div>`;
+        await refreshAll();
+      } else {
+        statusEl.innerHTML = `<div class="err">${formatApiError(resp, data, "расшифровка образца")}</div>`;
+      }
+    } catch (e) {
+      statusEl.innerHTML = `<div class="err">${formatFetchException(e, "расшифровка образца")}</div>`;
+    } finally {
+      if (btnEl) { btnEl.textContent = orig; btnEl.disabled = false; }
+    }
   }
 
   async function sendAudioForSTT(blob, filename) {
@@ -4237,6 +4308,8 @@
       src.connect(sampleProc);
       sampleProc.connect(sampleCtx.destination);
       isRecordingSample = true;
+      // Clear previous sample transcript so a new recording always gets its own fresh STT
+      document.getElementById("newVoiceTranscript").value = "";
       btn.textContent = "■ Остановить и сохранить голос";
       btn.className = "danger";
       statusEl.innerHTML = '<div class="small">🎙️ Говорите 5–12 секунд спокойным голосом...</div>';
@@ -4246,13 +4319,18 @@
       sampleProc.disconnect();
       sampleStream.getTracks().forEach(t => t.stop());
       await sampleCtx.close();
-      btn.textContent = "🎙️ Записать с микрофона (5–15с)";
+      btn.textContent = "🎙️ Записать с микрофона";
       btn.className = "secondary";
 
       const wavBlob = encodeWav16kMono(sampleBuffers, sr);
+      const previewEl = document.getElementById("recordedSamplePreview");
+      if (previewEl) {
+        previewEl.src = URL.createObjectURL(wavBlob);
+        previewEl.style.display = "block";
+      }
       let transcript = document.getElementById("newVoiceTranscript").value.trim();
       if (!transcript) {
-        statusEl.innerHTML = '<div class="small">⏳ Расшифровываю образец через GigaAM v3...</div>';
+        statusEl.innerHTML = '<div class="small">⏳ Расшифровываю запись через GigaAM v3...</div>';
         const sttFd = new FormData();
         sttFd.append("file", wavBlob, "sample.wav");
         sttFd.append("engine", "gigaam_v3");
@@ -4270,11 +4348,11 @@
       fd.append("transcript", transcript);
       fd.append("file", wavBlob, "sample.wav");
       const upResp = await fetch("/api/voices", { method: "POST", body: fd });
-      const upData = await upResp.json();
+      const upData = await readJsonSafe(upResp);
       if (upResp.ok) {
-        statusEl.innerHTML = `<div class="ok-msg">Образец «${upData.voice.name}» сохранён!</div>`;
+        statusEl.innerHTML = `<div class="ok-msg">✅ Образец «${upData.voice.name}» сохранён${upData.voice.transcript ? " с расшифровкой" : ""}! Его можно прослушать ниже.</div>`;
         await refreshAll();
-      } else { statusEl.innerHTML = `<div class="err">${upData.detail}</div>`; }
+      } else { statusEl.innerHTML = `<div class="err">${formatApiError(upResp, upData, "сохранение голоса")}</div>`; }
     }
   }
 
@@ -5345,7 +5423,7 @@
       });
       const st = document.getElementById("ruleDiscoverStatus");
       if (st) {
-        st.innerHTML = `<span class="ok-msg">✅ В правило добавлено чатов: <strong>${chosenTitles.length}</strong>.</span>`;
+        st.innerHTML = `<span class="ok-msg">✅ В правило добавлено чатов: <strong>${chosenTitles.length}</strong> (${chosenTitles.slice(0, 3).join(", ")}). Не забудь нажать <strong>«💾 Сохранить»</strong> вверху или внизу!</span>`;
       }
     }
     closeChatPickerModal();
@@ -5886,6 +5964,8 @@
       if (!resp.ok) { msg.innerHTML = `<div class="err">${formatApiError(resp, data, "проверка правила")}</div>`; return; }
       if (data.cancelled) {
         msg.innerHTML = `<div class="small">⏹ Выполнение правила остановлено пользователем.</div>`;
+      } else if (data.error) {
+        msg.innerHTML = `<div class="err">⚠️ ${data.error}</div>`;
       } else if (data.matched) {
         msg.innerHTML = `<div class="ok-msg">✅ Правило выполнено! Результат появился в «📰 Ленте выжимок и событий».</div>`;
       } else {
@@ -5893,6 +5973,8 @@
       }
       await refreshChatRules();
       await refreshVisionAndPcStatus();
+      const evBox = document.getElementById("chatEventsList");
+      if (evBox && data.matched) evBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (e) {
       msg.innerHTML = `<div class="err">${formatFetchException(e, "проверка правила")}</div>`;
     } finally {

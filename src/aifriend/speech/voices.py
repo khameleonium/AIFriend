@@ -86,6 +86,39 @@ class VoiceRegistry:
         meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         return self._load_preset(audio_path)
 
+    def update_voice(
+        self,
+        voice_id: str,
+        *,
+        name: str | None = None,
+        transcript: str | None = None,
+        preferred_engine: str | None = None,
+        instructions: str | None = None,
+        language: str | None = None,
+    ) -> VoicePreset | None:
+        preset = self.get_voice(voice_id)
+        if preset is None:
+            return None
+        meta_path = self.voices_dir / f"{voice_id}.json"
+        meta = {
+            "id": voice_id,
+            "name": (name.strip() if name is not None else preset.name) or voice_id,
+            "transcript": (
+                transcript.strip() if transcript is not None else preset.transcript
+            ),
+            "preferred_engine": (
+                preferred_engine.strip()
+                if preferred_engine is not None
+                else preset.preferred_engine
+            ),
+            "instructions": (
+                instructions.strip() if instructions is not None else preset.instructions
+            ),
+            "language": (language.strip() if language is not None else preset.language) or "ru",
+        }
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self._load_preset(Path(preset.audio_path))
+
     def delete_voice(self, voice_id: str) -> bool:
         preset = self.get_voice(voice_id)
         if preset is None:

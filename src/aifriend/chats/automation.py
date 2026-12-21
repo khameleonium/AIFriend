@@ -383,14 +383,42 @@ class ChatAutomationEngine:
     def get_rule(self, rule_id: str) -> ChatRule | None:
         return next((r for r in self._rules if r.id == rule_id), None)
 
-    async def _run_ai_sort(self, rule: ChatRule, chat_name: str, text: str) -> str:
-        prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+    async def _resolve_ollama_model(self, client: httpx.AsyncClient, base_url: str) -> str:
+        desired = (self.settings.ollama.default_model or "").strip()
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            tags_resp = await client.get(f"{base_url}/api/tags", timeout=5.0)
+            if tags_resp.status_code == 200:
+                names = [
+                    str(m.get("name") or "").strip()
+                    for m in (tags_resp.json().get("models") or [])
+                    if m.get("name")
+                ]
+                if desired and any(
+                    n == desired or n == f"{desired}:latest" or n.split(":")[0] == desired
+                    for n in names
+                ):
+                    return desired
+                if names:
+                    # Prefer a non-vision chat model if available
+                    non_vis = [
+                        n for n in names if "vision" not in n.lower() and "vl" not in n.lower()
+                    ]
+                    return non_vis[0] if non_vis else names[0]
+        except Exception:
+            pass
+        return desired or "gemma4-local"
+
+    async def _run_ai_sort(self, rule: ChatRule, chat_name: str, text: str) -> tuple[str, str]:
+        """Return ``(summary_text, error_text)`` from Ollama chat sorting/digest."""
+        prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+        base_url = self.settings.ollama.base_url.rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                model_name = await self._resolve_ollama_model(client, base_url)
                 resp = await client.post(
-                    f"{self.settings.ollama.base_url.rstrip('/')}/api/chat",
+                    f"{base_url}/api/chat",
                     json={
-                        "model": self.settings.ollama.default_model,
+                        "model": model_name,
                         "messages": [
                             {"role": "system", "content": prompt},
                             {
@@ -411,10 +439,30 @@ class ChatAutomationEngine:
                     },
                 )
                 if resp.status_code == 200:
-                    return str(resp.json().get("message", {}).get("content", "")).strip()
+                    content = str(resp.json().get("message", {}).get("content", "")).strip()
+                    if content:
+                        return content, ""
+                    return "", f"Ollama ({model_name}) вернула пустой ответ."
+                detail = resp.text[:220].strip()
+                return (
+                    "",
+                    f"Ollama ({model_name}) ответила ошибкой HTTP {resp.status_code}: {detail}",
+                )
+        except httpx.TimeoutException:
+            return (
+                "",
+                "Превышено время ожидания ответа Ollama (180с). "
+                "Возможно, видеопамять занята другой моделью (проверь «📊 Память»).",
+            )
+        except httpx.ConnectError:
+            return (
+                "",
+                "Не удалось подключиться к Ollama (127.0.0.1:11434). "
+                "Проверь, что сервер Ollama запущен (вкладка «🛠️ Настройка»).",
+            )
         except Exception as exc:
-            return f"(Ollama недоступна для сортировки: {exc})"
-        return ""
+            err_desc = str(exc).strip() or type(exc).__name__
+            return "", f"Ошибка Ollama при составлении выжимки ({type(exc).__name__}): {err_desc}"
 
     async def run_rule(
         self,
@@ -480,9 +528,15 @@ class ChatAutomationEngine:
                             cnt = int(p_res.get("collected_count") or 0)
                             cnt_tag = f" · {cnt} сообщ." if cnt > 0 else ""
                             if excerpt and d_title:
+                                note_zero = (
+                                    "\n[Примечание: за выбранный период новых сообщений нет, "
+                                    "приведены последние видимые сообщения чата]\n"
+                                    if cnt == 0 and rule.time_window != "last_100"
+                                    else ""
+                                )
                                 parts.append(
                                     f"=== {ch_entry.name} / {d_title} "
-                                    f"({rule.time_window}{cnt_tag}) ===\n{excerpt}"
+                                    f"({rule.time_window}{cnt_tag}) ==={note_zero}\n{excerpt}"
                                 )
                             elif p_res.get("message"):
                                 diag_notes.append(f"{ch_entry.name}: {p_res['message']}")
@@ -530,12 +584,22 @@ class ChatAutomationEngine:
 
         actions_taken: list[str] = []
         summary = snippet
+        ai_error = ""
+        no_dialog_tip = (
+            "\n\n💡 Подсказка: в правиле не указан конкретный чат в поле «Диалоги» "
+            "(например, Defold Chat), поэтому проанализирована общая открытая страница мессенджера."
+            if not is_dry_test and not rule.dialog_filter.strip()
+            else ""
+        )
 
         if rule.action_ai_digest:
-            sorted_text = await self._run_ai_sort(rule, chat_name, raw_text)
+            sorted_text, ai_error = await self._run_ai_sort(rule, chat_name, raw_text)
             if sorted_text:
-                summary = sorted_text
+                summary = sorted_text + no_dialog_tip
                 actions_taken.append("🧠 ИИ-сортировка / выжимка")
+            elif ai_error:
+                summary = f"❌ {ai_error}\n\nФрагмент собранных сообщений:\n{snippet[:600]}"
+                actions_taken.append("⚠️ Ошибка ИИ-выжимки (Ollama)")
 
         if rule.action_shell_cmd:
             outcome = await self.pc_executor.execute_tool(
@@ -566,13 +630,16 @@ class ChatAutomationEngine:
             "watch_person": "alert",
             "trigger": "trigger",
         }
+        ev_kind: Literal["digest", "alert", "trigger", "error"] = (
+            "error" if ai_error else kind_map.get(rule.mode, "trigger")
+        )
         ev = self._record_event(
             ChatEvent(
                 id=f"ev_{uuid.uuid4().hex[:8]}",
                 rule_id=rule.id,
                 rule_name=("🧪 " + rule.name) if is_dry_test else rule.name,
                 chat_name=chat_name,
-                kind=kind_map.get(rule.mode, "trigger"),
+                kind=ev_kind,
                 summary=summary,
                 matched_snippet=snippet[:600],
                 actions_taken=actions_taken,
@@ -589,6 +656,7 @@ class ChatAutomationEngine:
             "matched": True,
             "event": ev,
             "summary": summary,
+            "error": ai_error,
             "actions_taken": actions_taken,
         }
 

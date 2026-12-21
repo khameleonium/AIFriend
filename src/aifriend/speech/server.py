@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
+import httpx
 from fastapi import (
     FastAPI,
     File,
@@ -92,6 +93,13 @@ class VoiceLabSynthesizePayload(BaseModel):
 class ActiveVoicePayload(BaseModel):
     engine: str
     voice_id: str = "default"
+
+
+class VoiceUpdatePayload(BaseModel):
+    name: str | None = None
+    transcript: str | None = None
+    instructions: str | None = None
+    language: str | None = None
 
 
 class VRAMProfilePayload(BaseModel):
@@ -581,6 +589,39 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     async def list_voices() -> dict[str, Any]:
         return {"voices": [v.to_dict() for v in voices.list_voices()]}
 
+    @app.get("/api/voices/{voice_id}/audio")
+    async def get_voice_audio(voice_id: str) -> Response:
+        preset = voices.get_voice(voice_id)
+        if preset is None:
+            raise HTTPException(status_code=404, detail=f"Голос '{voice_id}' не найден.")
+        audio_path = Path(preset.audio_path)
+        if not audio_path.is_file():
+            raise HTTPException(status_code=404, detail="Аудиофайл образца голоса не найден.")
+        ext_map = {
+            ".wav": "audio/wav",
+            ".mp3": "audio/mpeg",
+            ".flac": "audio/flac",
+            ".ogg": "audio/ogg",
+        }
+        media_type = ext_map.get(audio_path.suffix.lower(), "audio/wav")
+        return Response(content=audio_path.read_bytes(), media_type=media_type)
+
+    async def _auto_transcribe_voice_file(audio_path: Path, language: str = "ru") -> str:
+        for cand_id in ("gigaam_v3", "faster_whisper"):
+            eng = stt_mgr.engines.get(cand_id)
+            if eng is None:
+                continue
+            try:
+                if not eng.info().installed:
+                    continue
+                res = await asyncio.to_thread(eng.transcribe_file, audio_path, language=language)
+                txt = (res.text or "").strip()
+                if txt:
+                    return txt
+            except Exception:
+                continue
+        return ""
+
     @app.post("/api/voices")
     async def upload_voice(
         name: Annotated[str, Form(...)],
@@ -602,7 +643,44 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             instructions=instructions,
             language=language,
         )
+        # If user uploaded a file without transcript, auto-transcribe for high-quality ICL cloning
+        if not preset.transcript.strip():
+            auto_txt = await _auto_transcribe_voice_file(Path(preset.audio_path), language=language)
+            if auto_txt:
+                updated = voices.update_voice(preset.id, transcript=auto_txt)
+                if updated is not None:
+                    preset = updated
         return {"voice": preset.to_dict()}
+
+    @app.put("/api/voices/{voice_id}")
+    async def update_voice(voice_id: str, payload: VoiceUpdatePayload) -> dict[str, Any]:
+        updated = voices.update_voice(
+            voice_id,
+            name=payload.name,
+            transcript=payload.transcript,
+            instructions=payload.instructions,
+            language=payload.language,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Голос '{voice_id}' не найден.")
+        return {"voice": updated.to_dict()}
+
+    @app.post("/api/voices/{voice_id}/transcribe")
+    async def transcribe_saved_voice(voice_id: str) -> dict[str, Any]:
+        preset = voices.get_voice(voice_id)
+        if preset is None:
+            raise HTTPException(status_code=404, detail=f"Голос '{voice_id}' не найден.")
+        audio_path = Path(preset.audio_path)
+        if not audio_path.is_file():
+            raise HTTPException(status_code=404, detail="Аудиофайл образца голоса не найден.")
+        txt = await _auto_transcribe_voice_file(audio_path, language=preset.language or "ru")
+        if not txt:
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось расшифровать запись (проверь GigaAM v3 / Faster-Whisper).",
+            )
+        updated = voices.update_voice(voice_id, transcript=txt) or preset
+        return {"voice": updated.to_dict(), "transcript": txt}
 
     @app.delete("/api/voices/{voice_id}")
     async def delete_voice(voice_id: str) -> dict[str, Any]:
@@ -722,12 +800,19 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             activity.fail(act.id, error=msg)
             raise HTTPException(status_code=500, detail=msg) from exc
 
+        if ref_audio and ref_audio.exists() and (ref_text or "").strip():
+            clone_mode = "ICL (с расшифровкой)"
+        elif ref_audio and ref_audio.exists():
+            clone_mode = "x-vector (без расшифровки)"
+        else:
+            clone_mode = "встроенный"
         return Response(
             content=result.wav_bytes,
             media_type="audio/wav",
             headers={
                 "X-Engine": result.engine,
                 "X-Voice": quote(result.voice, safe=""),
+                "X-Clone-Mode": quote(clone_mode, safe=""),
                 "X-Sample-Rate": str(result.sample_rate),
                 "X-Duration-Sec": str(result.duration_sec),
                 "X-Elapsed-Sec": str(result.elapsed_sec),
@@ -881,8 +966,65 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     async def get_activity() -> dict[str, Any]:
         gpu = detect_nvidia_gpu()
         ollama_ok = await vram_mgr.is_running()
-        loaded = await vram_mgr.list_loaded_models() if ollama_ok else []
+        ollama_ps: list[dict[str, Any]] = []
+        if ollama_ok:
+            try:
+                async with httpx.AsyncClient(timeout=1.5) as _c:
+                    _r = await _c.get(f"{vram_mgr.base_url}/api/ps")
+                    if _r.status_code == 200:
+                        ollama_ps = list(_r.json().get("models", []))
+            except Exception:
+                ollama_ps = []
+        loaded = [str(m.get("name", "")) for m in ollama_ps if m.get("name")]
         ace_running = await music_client.is_running()
+
+        # Lightweight live model_slots for System Tray dynamic submenu (0 extra GPU overhead)
+        model_slots: list[dict[str, Any]] = []
+        for om in ollama_ps:
+            m_name = str(om.get("name") or "").strip()
+            if not m_name:
+                continue
+            m_mb = int(om.get("size_vram", 0) or 0) // (1024 * 1024)
+            model_slots.append(
+                {
+                    "id": f"ollama:{m_name}",
+                    "label": f"🧠 Ollama: {m_name}",
+                    "loaded": True,
+                    "vram_mb": m_mb,
+                }
+            )
+        if ace_running:
+            model_slots.append(
+                {
+                    "id": "acestep",
+                    "label": "🎵 ACE-Step 1.5 (Музыка)",
+                    "loaded": True,
+                    "vram_mb": 4200,
+                }
+            )
+        for eid, lbl, est_mb, mgr in (
+            ("qwen3_tts", "🧬 Qwen3-TTS (Голос)", 2100, tts_mgr),
+            ("silero_v5", "🗣️ Silero TTS v5 (CPU)", 0, tts_mgr),
+            ("faster_whisper", "🎧 Faster-Whisper (STT)", 1600, stt_mgr),
+            ("gigaam_v3", "🎧 GigaAM v3 (STT CPU)", 0, stt_mgr),
+        ):
+            eng = mgr.engines.get(eid)
+            is_l = bool(
+                eng is not None
+                and (
+                    (callable(getattr(eng, "is_loaded", None)) and eng.is_loaded())
+                    or getattr(eng, "_model", None) is not None
+                )
+            )
+            model_slots.append(
+                {
+                    "id": eid,
+                    "label": lbl,
+                    "loaded": is_l,
+                    "vram_mb": est_mb if is_l else 0,
+                }
+            )
+
         return {
             "active": activity.active_items(),
             "recent": activity.list_items()[:10],
@@ -891,6 +1033,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "ollama_loaded_models": loaded,
             "acestep_running": ace_running,
             "vram_profile": vram_mgr.active_profile,
+            "model_slots": model_slots,
         }
 
     async def _post_cancel_side_effects(items: list[dict[str, Any]]) -> None:

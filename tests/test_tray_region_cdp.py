@@ -94,6 +94,23 @@ def test_pause_toggle_and_cdp_status_api(tmp_path: Path, monkeypatch) -> None:
     c_404 = client.post("/api/activity/nonexistent_id/cancel")
     assert c_404.status_code == 404
 
+    # Tray loaded-model filtering only surfaces models currently in memory
+    from aifriend.ui.tray import AIFriendTray
+
+    tray = AIFriendTray("http://127.0.0.1:8765")
+    tray._model_slots = [
+        {
+            "id": "ollama:gemma4-local",
+            "label": "Ollama: gemma4-local",
+            "loaded": True,
+            "vram_mb": 4200,
+        },
+        {"id": "qwen3_tts", "label": "Qwen3-TTS", "loaded": False, "vram_mb": 0},
+        {"id": "faster_whisper", "label": "Faster-Whisper", "loaded": True, "vram_mb": 1600},
+    ]
+    loaded_ids = [s["id"] for s in tray._loaded_model_slots()]
+    assert loaded_ids == ["ollama:gemma4-local", "faster_whisper"]
+
 
 async def test_activity_tracker_cancel_and_hooks() -> None:
     import asyncio

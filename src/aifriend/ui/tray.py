@@ -81,6 +81,8 @@ class AIFriendTray:
         self._state_key: str = "idle"
         self._seen_finished_ids: set[str] = set()
         self._seen_pending_ids: set[str] = set()
+        self._model_slots: list[dict[str, Any]] = []
+        self._model_slots_sig: tuple[tuple[str, int], ...] = ()
 
     def _notify(self, title: str, message: str) -> None:
         if self._icon is None:
@@ -187,6 +189,22 @@ class AIFriendTray:
                     if new_state != self._state_key:
                         self._state_key = new_state
                         self._icon.icon = build_tray_icon_image(new_state)
+
+                slots = act.get("model_slots")
+                if isinstance(slots, list):
+                    self._model_slots = slots
+                    sig = tuple(
+                        (str(s.get("id") or ""), int(s.get("vram_mb") or 0) // 100)
+                        for s in slots
+                        if s.get("loaded")
+                    )
+                    if sig != self._model_slots_sig:
+                        self._model_slots_sig = sig
+                        if self._icon is not None:
+                            try:
+                                self._icon.update_menu()
+                            except Exception:
+                                pass
         finally:
             client.close()
 
@@ -233,11 +251,61 @@ class AIFriendTray:
             return
         self._quit_app()
 
+    def _loaded_model_slots(self) -> list[dict[str, Any]]:
+        return [s for s in self._model_slots if s.get("loaded")]
+
     def _unload_single_model(self, model_id: str, label: str) -> None:
         self._post_bg(
             "/api/vram/resolve",
             {"action": "unload_model", "targets": [model_id]},
             label=f"🧹 Выгружено: {label}",
+        )
+
+    def _build_unload_menu_items(self) -> Any:
+        import pystray
+
+        loaded = self._loaded_model_slots()
+        if not loaded:
+            yield pystray.MenuItem(
+                "🟢 Нет загруженных моделей (память свободна)",
+                None,
+                enabled=False,
+            )
+            return
+
+        for slot in loaded:
+            mid = str(slot.get("id") or "")
+            label = str(slot.get("label") or mid)
+            vram_mb = int(slot.get("vram_mb") or 0)
+            mem_tag = (
+                f" ({vram_mb / 1024:.1f} ГБ)"
+                if vram_mb >= 1024
+                else (f" ({vram_mb} МБ)" if vram_mb > 0 else "")
+            )
+            title = f"✅ {label}{mem_tag}"
+            yield pystray.MenuItem(
+                title,
+                lambda _ic, _it, _m=mid, _l=label: self._unload_single_model(_m, _l),
+            )
+
+        yield pystray.Menu.SEPARATOR
+        yield pystray.MenuItem(
+            f"🧹 Выгрузить ВСЕ модели разом ({len(loaded)})",
+            lambda: self._post_bg(
+                "/api/vram/resolve",
+                {
+                    "action": "unload_all_models",
+                    "targets": [
+                        "acestep",
+                        "ollama",
+                        "qwen3_tts",
+                        "silero_v5",
+                        "faster_whisper",
+                        "gigaam_v3",
+                    ],
+                },
+                label="🧹 Все модели выгружены",
+            ),
         )
 
     def _quit_app(self) -> None:
@@ -316,52 +384,12 @@ class AIFriendTray:
                 ),
             ),
             pystray.MenuItem(
-                "🧹 Выгрузить конкретную модель...",
-                pystray.Menu(
-                    pystray.MenuItem(
-                        "🧠 Ollama (LLM / Vision)",
-                        lambda: self._unload_single_model("ollama", "Ollama LLM"),
-                    ),
-                    pystray.MenuItem(
-                        "🎵 ACE-Step 1.5 (Музыка)",
-                        lambda: self._unload_single_model("acestep", "ACE-Step 1.5"),
-                    ),
-                    pystray.MenuItem(
-                        "🧬 Qwen3-TTS (Клонирование голоса)",
-                        lambda: self._unload_single_model("qwen3_tts", "Qwen3-TTS"),
-                    ),
-                    pystray.MenuItem(
-                        "🗣️ Silero TTS v5",
-                        lambda: self._unload_single_model("silero_v5", "Silero TTS v5"),
-                    ),
-                    pystray.MenuItem(
-                        "🎧 Faster-Whisper (STT)",
-                        lambda: self._unload_single_model("faster_whisper", "Faster-Whisper"),
-                    ),
-                    pystray.MenuItem(
-                        "🎧 GigaAM v3 (STT)",
-                        lambda: self._unload_single_model("gigaam_v3", "GigaAM v3"),
-                    ),
-                    pystray.Menu.SEPARATOR,
-                    pystray.MenuItem(
-                        "🧹 Выгрузить ВСЕ модели разом",
-                        lambda: self._post_bg(
-                            "/api/vram/resolve",
-                            {
-                                "action": "unload_all_models",
-                                "targets": [
-                                    "acestep",
-                                    "ollama",
-                                    "qwen3_tts",
-                                    "silero_v5",
-                                    "faster_whisper",
-                                    "gigaam_v3",
-                                ],
-                            },
-                            label="🧹 Все модели выгружены",
-                        ),
-                    ),
+                lambda _it: (
+                    f"🧹 Выгрузить модель ({len(self._loaded_model_slots())} в памяти)..."
+                    if self._loaded_model_slots()
+                    else "🧹 Модели в памяти (0 — свободно)"
                 ),
+                pystray.Menu(self._build_unload_menu_items),
             ),
             pystray.MenuItem("🔄 Перезапустить сервер", lambda: self._restart_app()),
             pystray.Menu.SEPARATOR,

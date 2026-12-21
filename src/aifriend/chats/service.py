@@ -371,10 +371,33 @@ class ChatsService:
 
         # Priority 2: Fallback to isolated portable Playwright MCP profile
         if not trimmed:
-            await self.mcp_hub.call_server_tool("playwright", "browser_navigate", {"url": chat.url})
+            await self._call_playwright("browser_navigate", {"url": chat.url})
             await asyncio.sleep(2.5)
-            raw_snapshot = await self.mcp_hub.call_server_tool("playwright", "browser_snapshot", {})
-            trimmed = raw_snapshot[:8000]
+            # Extract clean visible page text instead of raw accessibility YAML boilerplate
+            eval_txt = await self._call_playwright(
+                "browser_evaluate",
+                {
+                    "function": (
+                        "() => (document.body ? (document.body.innerText || '') : '')"
+                        ".slice(0, 8000)"
+                    )
+                },
+            )
+            cleaned_eval = ""
+            if eval_txt and "### Result" in eval_txt:
+                after = eval_txt.split("### Result", 1)[1]
+                after = after.split("### Ran Playwright", 1)[0].strip()
+                try:
+                    decoded = json.loads(after)
+                    if isinstance(decoded, str):
+                        cleaned_eval = decoded.strip()
+                except Exception:
+                    cleaned_eval = after.strip()
+            if len(cleaned_eval) >= 40:
+                trimmed = cleaned_eval[:8000]
+            else:
+                raw_snapshot = await self._call_playwright("browser_snapshot", {})
+                trimmed = raw_snapshot[:8000]
 
         summary = ""
         if summarize and trimmed.strip():
