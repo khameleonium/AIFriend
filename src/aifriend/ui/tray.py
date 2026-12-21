@@ -233,8 +233,15 @@ class AIFriendTray:
             return
         self._quit_app()
 
+    def _unload_single_model(self, model_id: str, label: str) -> None:
+        self._post_bg(
+            "/api/vram/resolve",
+            {"action": "unload_model", "targets": [model_id]},
+            label=f"🧹 Выгружено: {label}",
+        )
+
     def _quit_app(self) -> None:
-        self._notify("AIFriend v2", "Выгружаю модели, закрываю браузерные движки и выхожу...")
+        self._notify("AIFriend v2", "Останавливаю задачи, выгружаю модели и выхожу...")
         self.stop()
         if self.on_quit:
             self.on_quit()
@@ -309,11 +316,51 @@ class AIFriendTray:
                 ),
             ),
             pystray.MenuItem(
-                "🧹 Выгрузить модели из VRAM",
-                lambda: self._post_bg(
-                    "/api/vram/resolve",
-                    {"action": "unload_all_models", "targets": ["acestep", "ollama", "qwen3_tts"]},
-                    label="🧹 Видеопамять очищена",
+                "🧹 Выгрузить конкретную модель...",
+                pystray.Menu(
+                    pystray.MenuItem(
+                        "🧠 Ollama (LLM / Vision)",
+                        lambda: self._unload_single_model("ollama", "Ollama LLM"),
+                    ),
+                    pystray.MenuItem(
+                        "🎵 ACE-Step 1.5 (Музыка)",
+                        lambda: self._unload_single_model("acestep", "ACE-Step 1.5"),
+                    ),
+                    pystray.MenuItem(
+                        "🧬 Qwen3-TTS (Клонирование голоса)",
+                        lambda: self._unload_single_model("qwen3_tts", "Qwen3-TTS"),
+                    ),
+                    pystray.MenuItem(
+                        "🗣️ Silero TTS v5",
+                        lambda: self._unload_single_model("silero_v5", "Silero TTS v5"),
+                    ),
+                    pystray.MenuItem(
+                        "🎧 Faster-Whisper (STT)",
+                        lambda: self._unload_single_model("faster_whisper", "Faster-Whisper"),
+                    ),
+                    pystray.MenuItem(
+                        "🎧 GigaAM v3 (STT)",
+                        lambda: self._unload_single_model("gigaam_v3", "GigaAM v3"),
+                    ),
+                    pystray.Menu.SEPARATOR,
+                    pystray.MenuItem(
+                        "🧹 Выгрузить ВСЕ модели разом",
+                        lambda: self._post_bg(
+                            "/api/vram/resolve",
+                            {
+                                "action": "unload_all_models",
+                                "targets": [
+                                    "acestep",
+                                    "ollama",
+                                    "qwen3_tts",
+                                    "silero_v5",
+                                    "faster_whisper",
+                                    "gigaam_v3",
+                                ],
+                            },
+                            label="🧹 Все модели выгружены",
+                        ),
+                    ),
                 ),
             ),
             pystray.MenuItem("🔄 Перезапустить сервер", lambda: self._restart_app()),

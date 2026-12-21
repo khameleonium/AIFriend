@@ -21,7 +21,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from aifriend import __version__
@@ -350,6 +350,48 @@ class ChatRuleRunPayload(BaseModel):
     force: bool = True
 
 
+def humanize_server_error(exc: BaseException, context: str = "") -> str:
+    """Turn raw Python/CUDA/HTTP tracebacks into clear Russian explanations with hints."""
+    raw = str(exc).strip() or type(exc).__name__
+    low = raw.lower()
+    prefix = f"{context}: " if context else ""
+
+    if isinstance(exc, (asyncio.CancelledError, InterruptedError)):
+        return f"⏹ {prefix}Операция остановлена пользователем."
+    if "out of memory" in low or "cuda oom" in low:
+        return (
+            f"{prefix}Не хватило видеопамяти (CUDA Out of Memory). "
+            "Нажми на индикатор GPU вверху и выгрузи неиспользуемые модели "
+            "(например, Ollama или ACE-Step), затем попробуй снова."
+        )
+    if "device-side assert" in low or "cuda error" in low:
+        return (
+            f"{prefix}Ошибка GPU (CUDA): {raw[:180]}. "
+            "Попробуй выгрузить эту модель в диспетчере VRAM и запустить снова."
+        )
+    if (
+        isinstance(exc, ConnectionError)
+        or "connection refused" in low
+        or "connecterror" in low
+        or "all connection attempts failed" in low
+    ):
+        return (
+            f"{prefix}Не удалось подключиться к локальному сервису ({raw[:120]}). "
+            "Проверь во вкладке «🛠️ Мастер настройки», запущены ли Ollama / ACE-Step."
+        )
+    if "timeout" in low or "timed out" in low:
+        return (
+            f"{prefix}Превышено время ожидания ответа ({raw[:120]}). "
+            "Возможно, модель ещё загружается с диска или перегружена — повтори запрос."
+        )
+    if "offline mode" in low or "huggingface" in low and "cannot reach" in low:
+        return (
+            f"{prefix}Нет доступа к Hugging Face для загрузки файлов модели. "
+            "Проверь интернет/VPN или установи модель во вкладке «🛠️ Мастер настройки»."
+        )
+    return f"{prefix}{raw}"
+
+
 def create_speech_app(settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible STT/TTS and Voice Lab UI."""
     from aifriend.audio.duplex import list_audio_devices
@@ -371,6 +413,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         vram_mgr=vram_mgr,
         music_client=music_client,
         tts_mgr=tts_mgr,
+        stt_mgr=stt_mgr,
     )
     setup_mgr = SetupManager(cfg)
     setup_errors: dict[str, dict[str, Any]] = {}
@@ -477,6 +520,13 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     app.state.pc_executor = pc_executor
     app.state.pending_actions = pending_actions_mgr
     app.state.mcp_hub = mcp_hub
+
+    @app.exception_handler(Exception)
+    async def _global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content={"detail": humanize_server_error(exc, "Внутренняя ошибка сервера")},
+        )
 
     @app.get("/", response_class=HTMLResponse)
     async def voice_lab_ui() -> HTMLResponse:
@@ -652,14 +702,23 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             title=f"Озвучка ({info.id} / {voice_id})",
             detail=f"Синтез речи: «{text[:45]}...»",
         )
+        req_cancel = getattr(eng, "request_cancel", None)
+        if callable(req_cancel):
+            activity.register_cancel_hook(act.id, req_cancel)
         try:
             result = await asyncio.to_thread(eng.synthesize, req)
             activity.succeed(
                 act.id,
                 detail=f"Готово: {result.duration_sec}с аудио за {result.elapsed_sec}с",
             )
+        except (asyncio.CancelledError, InterruptedError):
+            await activity.cancel(act.id, reason="Синтез речи остановлен пользователем")
+            return JSONResponse(
+                status_code=499,
+                content={"detail": "⏹ Синтез речи остановлен пользователем.", "cancelled": True},
+            )
         except Exception as exc:
-            msg = f"Ошибка синтеза ({info.id}): {exc}"
+            msg = humanize_server_error(exc, f"Ошибка синтеза ({info.id})")
             activity.fail(act.id, error=msg)
             raise HTTPException(status_code=500, detail=msg) from exc
 
@@ -706,6 +765,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         file: UploadFile,
         engine_id: str | None,
         language: str,
+        *,
+        whisper_model: str | None = None,
+        task: str = "transcribe",
+        beam_size: int = 5,
+        vad_filter: bool = True,
+        initial_prompt: str = "",
     ) -> dict[str, Any]:
         try:
             eng = stt_mgr.get(engine_id)
@@ -728,17 +793,45 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             tmp.write(raw)
             tmp_path = Path(tmp.name)
 
+        is_cold = not (callable(getattr(eng, "is_loaded", None)) and eng.is_loaded())
+        cold_note = (
+            " (первый запуск: скачивание/загрузка модели может занять 1–3 мин)"
+            if is_cold and info.id == "faster_whisper"
+            else ""
+        )
         act = activity.start(
             kind="stt",
             title=f"Распознавание речи ({info.id})",
-            detail=f"Обработка {file.filename or 'audio.wav'}...",
+            detail=f"Обработка {file.filename or 'audio.wav'}{cold_note}...",
         )
         try:
-            res = await asyncio.to_thread(eng.transcribe_file, tmp_path, language=language)
+            if info.id == "faster_whisper":
+                res = await asyncio.to_thread(
+                    eng.transcribe_file,
+                    tmp_path,
+                    language=language,
+                    model_size=whisper_model or None,
+                    task=task,
+                    beam_size=beam_size,
+                    vad_filter=vad_filter,
+                    initial_prompt=initial_prompt,
+                )
+            else:
+                res = await asyncio.to_thread(eng.transcribe_file, tmp_path, language=language)
             activity.succeed(act.id, detail=f"Распознано за {res.elapsed_sec}с: {res.text[:50]}")
+        except (asyncio.CancelledError, InterruptedError):
+            await activity.cancel(act.id, reason="Распознавание остановлено пользователем")
+            return {
+                "text": "",
+                "language": language,
+                "elapsed_sec": 0.0,
+                "engine": info.id,
+                "cancelled": True,
+            }
         except Exception as exc:
-            activity.fail(act.id, error=f"Ошибка STT ({info.id}): {exc}")
-            raise HTTPException(status_code=500, detail=f"Ошибка STT ({info.id}): {exc}") from exc
+            msg = humanize_server_error(exc, f"Ошибка STT ({info.id})")
+            activity.fail(act.id, error=msg)
+            raise HTTPException(status_code=500, detail=msg) from exc
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -754,8 +847,22 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         file: Annotated[UploadFile, File(...)],
         engine: Annotated[str | None, Form()] = None,
         language: Annotated[str, Form()] = "ru",
+        whisper_model: Annotated[str | None, Form()] = None,
+        task: Annotated[str, Form()] = "transcribe",
+        beam_size: Annotated[int, Form()] = 5,
+        vad_filter: Annotated[bool, Form()] = True,
+        initial_prompt: Annotated[str, Form()] = "",
     ) -> dict[str, Any]:
-        return await _run_stt(file, engine, language)
+        return await _run_stt(
+            file,
+            engine,
+            language,
+            whisper_model=whisper_model,
+            task=task,
+            beam_size=beam_size,
+            vad_filter=vad_filter,
+            initial_prompt=initial_prompt,
+        )
 
     @app.post("/v1/audio/transcriptions")
     async def openai_audio_transcriptions(
@@ -791,6 +898,11 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if "chats" in kinds:
             try:
                 await mcp_hub.close_server("playwright")
+            except Exception:
+                pass
+        if "tts" in kinds:
+            try:
+                tts_mgr.request_cancel_all()
             except Exception:
                 pass
         if "assistant" in kinds:
@@ -2072,31 +2184,42 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
 
     async def _shutdown_all_resources() -> dict[str, Any]:
         """
-        Cleanly tear down EVERY background task, browser engine, MCP subprocess tree,
-        sidecar, and GPU neural model so exiting AIFriend leaves zero orphan tails or VRAM usage.
+        Cleanly tear down EVERY active task, browser engine, MCP subprocess tree,
+        sidecar, and GPU neural model WITHOUT ever waking or loading GPU models on exit!
         """
         import gc
+        import sys
 
         report: dict[str, Any] = {"cleaned": []}
+
+        # 0. Immediately cancel ALL running activities & signal Qwen3-TTS to stop generating
+        try:
+            tts_mgr.request_cancel_all()
+            await asyncio.wait_for(
+                activity.cancel_all(reason="Выход из программы"), timeout=2.5
+            )
+            report["cleaned"].append("active_tasks")
+        except Exception:
+            pass
 
         # 1. Stop live voice mic loop
         try:
             if _is_voice_running():
-                await asyncio.wait_for(assistant_voice_stop(), timeout=4.0)
+                await asyncio.wait_for(assistant_voice_stop(), timeout=3.0)
                 report["cleaned"].append("voice_loop")
         except Exception:
             pass
 
         # 2. Stop background chat scheduler
         try:
-            await asyncio.wait_for(chat_automations.stop_scheduler(), timeout=3.0)
+            await asyncio.wait_for(chat_automations.stop_scheduler(), timeout=2.0)
             report["cleaned"].append("chat_scheduler")
         except Exception:
             pass
 
         # 3. Terminate all MCP server process trees (Playwright + headless Chromium + desktop MCP)
         try:
-            await asyncio.wait_for(mcp_hub.close_all(), timeout=6.0)
+            await asyncio.wait_for(mcp_hub.close_all(), timeout=5.0)
             report["cleaned"].append("mcp_servers")
         except Exception:
             pass
@@ -2109,9 +2232,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             pass
 
-        # 5. Unload ACE-Step 1.5 VRAM & stop music sidecar process tree
+        # 5. Unload ACE-Step 1.5 VRAM ONLY if running, & stop music sidecar process tree
         try:
-            await asyncio.wait_for(music_client.unload_vram(), timeout=4.0)
+            if await asyncio.wait_for(music_client.is_running(), timeout=1.5):
+                await asyncio.wait_for(music_client.unload_vram(), timeout=3.0)
         except Exception:
             pass
         try:
@@ -2120,33 +2244,32 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             pass
 
-        # 6. Unload local STT & TTS models and release PyTorch CUDA cache
+        # 6. Unload local STT & TTS models WITHOUT initializing CUDA if torch wasn't loaded
         try:
             tts_mgr.unload_all()
             stt_mgr.unload_all()
             gc.collect()
-            try:
-                import torch
-
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except Exception:
-                pass
+            torch_mod = sys.modules.get("torch")
+            if torch_mod is not None and torch_mod.cuda.is_initialized():
+                torch_mod.cuda.empty_cache()
             report["cleaned"].append("stt_tts_cuda")
         except Exception:
             pass
 
-        # 7. Unload active Ollama LLMs from GPU VRAM (keep_alive: 0)
+        # 7. Unload ONLY currently resident Ollama models (never loads anything!)
         try:
-            unloaded = await asyncio.wait_for(vram_mgr.unload_all(), timeout=5.0)
-            if unloaded:
-                report["cleaned"].append(f"ollama_vram:{','.join(unloaded)}")
+            if await asyncio.wait_for(vram_mgr.is_running(), timeout=1.5):
+                loaded = await asyncio.wait_for(vram_mgr.list_loaded_models(), timeout=2.0)
+                if loaded:
+                    unloaded = await asyncio.wait_for(vram_mgr.unload_all(), timeout=4.0)
+                    if unloaded:
+                        report["cleaned"].append(f"ollama_vram:{','.join(unloaded)}")
         except Exception:
             pass
 
         # 8. Close open HUD WebSockets so Uvicorn exits immediately without hanging
         try:
-            await asyncio.wait_for(hud_hub.close_all(), timeout=3.0)
+            await asyncio.wait_for(hud_hub.close_all(), timeout=2.0)
             report["cleaned"].append("hud_websockets")
         except Exception:
             pass

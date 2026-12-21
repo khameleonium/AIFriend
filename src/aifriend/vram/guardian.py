@@ -59,9 +59,10 @@ _BROWSER_PROCESS_NAMES = {
 MODEL_VRAM_ESTIMATES_MB: dict[str, tuple[str, int]] = {
     "ollama": ("Ollama LLM", 5800),
     "acestep": ("ACE-Step 1.5 (генерация музыки)", 5400),
-    "qwen3_tts": ("Qwen3-TTS 0.6B (клонирование голоса)", 4100),
+    "qwen3_tts": ("Qwen3-TTS 0.6B (клонирование голоса)", 2400),
     "silero_v5": ("Silero TTS v5 (CPU)", 0),
-    "gigaam_v3": ("GigaAM v3 STT (CPU)", 0),
+    "faster_whisper": ("Faster-Whisper (STT)", 1600),
+    "gigaam_v3": ("GigaAM v3 STT (CPU)", 400),
 }
 
 _SAFETY_HEADROOM_MB = 512
@@ -220,10 +221,23 @@ class MemoryGuardian:
         vram_mgr: OllamaVRAMManager,
         music_client: AceStepClient,
         tts_mgr: Any,
+        stt_mgr: Any = None,
     ) -> None:
         self.vram_mgr = vram_mgr
         self.music_client = music_client
         self.tts_mgr = tts_mgr
+        self.stt_mgr = stt_mgr
+
+    def _is_engine_loaded(self, mgr: Any, eng_id: str) -> bool:
+        if mgr is None or not hasattr(mgr, "engines"):
+            return False
+        eng = mgr.engines.get(eng_id)
+        if eng is None:
+            return False
+        fn = getattr(eng, "is_loaded", None)
+        if callable(fn):
+            return bool(fn())
+        return getattr(eng, "_model", None) is not None or getattr(eng, "_api", None) is not None
 
     async def _query_ollama_ps(self) -> list[dict[str, Any]]:
         try:
@@ -236,8 +250,7 @@ class MemoryGuardian:
         return []
 
     def _is_qwen3_loaded(self) -> bool:
-        eng = self.tts_mgr.engines.get("qwen3_tts") if hasattr(self.tts_mgr, "engines") else None
-        return bool(eng is not None and getattr(eng, "_model", None) is not None)
+        return self._is_engine_loaded(self.tts_mgr, "qwen3_tts")
 
     async def inspect(self) -> dict[str, Any]:
         """Collect complete VRAM, RAM, and per-process / per-model breakdown."""
@@ -248,6 +261,7 @@ class MemoryGuardian:
             self._query_ollama_ps(),
             self.music_client.get_vram_stats(),
         )
+        ace_vram = ace_vram or {}
 
         self_pid = os.getpid()
         ace_pid = ace_vram.get("pid")
@@ -256,9 +270,80 @@ class MemoryGuardian:
             int(m.get("size_vram", 0) or 0) // (1024 * 1024) for m in ollama_ps
         )
         qwen_loaded = self._is_qwen3_loaded()
+        silero_loaded = self._is_engine_loaded(self.tts_mgr, "silero_v5")
+        whisper_loaded = self._is_engine_loaded(self.stt_mgr, "faster_whisper")
+        gigaam_loaded = self._is_engine_loaded(self.stt_mgr, "gigaam_v3")
 
         consumers: list[MemoryConsumer] = []
         seen_model_ids: set[str] = set()
+
+        # Per-model slots so Web UI & System Tray can unload ANY single model selectively
+        model_slots: list[dict[str, Any]] = []
+        for om in ollama_ps:
+            m_name = str(om.get("name", "")).strip()
+            if not m_name:
+                continue
+            m_mb = int(om.get("size_vram", 0) or 0) // (1024 * 1024)
+            model_slots.append(
+                {
+                    "id": f"ollama:{m_name}",
+                    "label": f"🧠 Ollama: {m_name}",
+                    "loaded": True,
+                    "vram_mb": m_mb,
+                    "kind": "llm",
+                }
+            )
+        if not ollama_ps:
+            model_slots.append(
+                {
+                    "id": "ollama",
+                    "label": "🧠 Ollama (LLM / Vision)",
+                    "loaded": False,
+                    "vram_mb": 0,
+                    "kind": "llm",
+                }
+            )
+        model_slots.extend(
+            [
+                {
+                    "id": "acestep",
+                    "label": "🎵 ACE-Step 1.5 (Музыка)",
+                    "loaded": bool(ace_vram.get("models_loaded")),
+                    "vram_mb": int(ace_vram.get("reserved_mb") or 0),
+                    "kind": "music",
+                },
+                {
+                    "id": "qwen3_tts",
+                    "label": "🧬 Qwen3-TTS 0.6B (Клонирование)",
+                    "loaded": qwen_loaded,
+                    "vram_mb": MODEL_VRAM_ESTIMATES_MB["qwen3_tts"][1] if qwen_loaded else 0,
+                    "kind": "tts",
+                },
+                {
+                    "id": "silero_v5",
+                    "label": "🗣️ Silero TTS v5 (CPU/RAM)",
+                    "loaded": silero_loaded,
+                    "vram_mb": 200 if silero_loaded else 0,
+                    "kind": "tts",
+                },
+                {
+                    "id": "faster_whisper",
+                    "label": "🎧 Faster-Whisper (STT)",
+                    "loaded": whisper_loaded,
+                    "vram_mb": (
+                        MODEL_VRAM_ESTIMATES_MB["faster_whisper"][1] if whisper_loaded else 0
+                    ),
+                    "kind": "stt",
+                },
+                {
+                    "id": "gigaam_v3",
+                    "label": "🎧 GigaAM v3 ONNX (STT)",
+                    "loaded": gigaam_loaded,
+                    "vram_mb": MODEL_VRAM_ESTIMATES_MB["gigaam_v3"][1] if gigaam_loaded else 0,
+                    "kind": "stt",
+                },
+            ]
+        )
 
         for pid, name, mb in raw_procs:
             low = name.lower()
@@ -407,6 +492,7 @@ class MemoryGuardian:
                 ),
             },
             "loaded_models": [c.model_id for c in consumers if c.kind == "model" and c.model_id],
+            "model_slots": model_slots,
             "consumers": [c.to_dict() for c in consumers[:12]],
         }
 
@@ -582,22 +668,49 @@ class MemoryGuardian:
         act = action.strip().lower()
 
         if act in {"unload_unused", "sequential", "unload_all_models"}:
-            to_unload = targets or ["acestep", "ollama", "qwen3_tts"]
-            if "acestep" in to_unload:
-                res = await self.music_client.unload_vram()
-                if res.get("unloaded"):
-                    freed_notes.append(f"ACE-Step 1.5 выгружен (-{res.get('freed_mb', 0)} МБ)")
-                else:
-                    # Fallback: terminate ACE-Step process if running without /aifriend/unload
-                    await self._terminate_acestep_fallback()
-                    freed_notes.append("ACE-Step 1.5 остановлен для освобождения VRAM")
-            if "ollama" in to_unload:
-                unloaded = await self.vram_mgr.unload_all()
-                if unloaded:
-                    freed_notes.append(f"Ollama выгружена ({', '.join(unloaded)})")
-            if "qwen3_tts" in to_unload:
-                self.tts_mgr.unload_all()
-                freed_notes.append("Qwen3-TTS выгружен")
+            to_unload = targets or [
+                "acestep",
+                "ollama",
+                "qwen3_tts",
+                "silero_v5",
+                "faster_whisper",
+                "gigaam_v3",
+            ]
+            for item in to_unload:
+                if item == "acestep":
+                    if await self.music_client.is_running():
+                        res = await self.music_client.unload_vram()
+                        if res.get("unloaded"):
+                            freed_notes.append(
+                                f"ACE-Step 1.5 выгружен (-{res.get('freed_mb', 0)} МБ)"
+                            )
+                        else:
+                            await self._terminate_acestep_fallback()
+                            freed_notes.append("ACE-Step 1.5 остановлен для освобождения VRAM")
+                elif item == "ollama":
+                    unloaded = await self.vram_mgr.unload_all()
+                    if unloaded:
+                        freed_notes.append(f"Ollama выгружена ({', '.join(unloaded)})")
+                elif item.startswith("ollama:"):
+                    m_name = item.split(":", 1)[1].strip()
+                    if m_name:
+                        try:
+                            await self.vram_mgr.unload_model(m_name)
+                            freed_notes.append(f"Ollama модель «{m_name}» выгружена")
+                        except Exception:
+                            pass
+                elif item in {"qwen3_tts", "silero_v5", "chatterbox", "f5_tts"}:
+                    if hasattr(self.tts_mgr, "unload_engine"):
+                        self.tts_mgr.unload_engine(item)
+                    else:
+                        self.tts_mgr.unload_all()
+                    freed_notes.append(f"TTS «{item}» выгружен")
+                elif item in {"faster_whisper", "gigaam_v3"} and self.stt_mgr is not None:
+                    if hasattr(self.stt_mgr, "unload_engine"):
+                        self.stt_mgr.unload_engine(item)
+                    else:
+                        self.stt_mgr.unload_all()
+                    freed_notes.append(f"STT «{item}» выгружен")
 
         elif act == "unload_model" and targets:
             return await self.resolve(action="unload_unused", targets=targets)

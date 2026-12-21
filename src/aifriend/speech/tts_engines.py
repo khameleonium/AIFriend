@@ -46,7 +46,7 @@ def _resolve_torch_dtype(device: str, configured: str) -> Any:
 
 
 class Qwen3TTSEngine(BaseTTSEngine):
-    """Alibaba Qwen3-TTS (0.6B, FP16) supporting both zero-shot cloning and CustomVoice."""
+    """Alibaba Qwen3-TTS (0.6B) supporting zero-shot cloning and 9 CustomVoice speakers."""
 
     engine_id = "qwen3_tts"
     CLONE_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
@@ -75,22 +75,85 @@ class Qwen3TTSEngine(BaseTTSEngine):
         self._model: Any = None
         self._loaded_model_id: str | None = None
         self._lock = threading.Lock()
+        self._cancel_event = threading.Event()
 
     def info(self) -> EngineInfo:
         installed = importlib.util.find_spec("qwen_tts") is not None
         return EngineInfo(
             id=self.engine_id,
-            name="Qwen3-TTS (0.6B, FP16)",
+            name="Qwen3-TTS (0.6B, BF16/SDPA)",
             kind="tts",
             installed=installed,
             supports_russian=True,
             supports_cloning=True,
-            vram_gb=2.8,
+            vram_gb=2.2,
             requires_llm_unload=False,
             install_hint="uv pip install qwen-tts",
             notes="Родной русский, 9 встроенных голосов + клонирование по 3–10 сек образца.",
             builtin_voices=self.BUILTIN_VOICES,
         )
+
+    def request_cancel(self) -> None:
+        """Signal any active Qwen3-TTS generation loop to abort immediately."""
+        self._cancel_event.set()
+
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    @staticmethod
+    def _resolve_model_source(repo_id: str) -> str:
+        """Prefer complete local HF snapshot so transformers never stalls on online API checks."""
+        if Path(repo_id).exists():
+            return repo_id
+        try:
+            from huggingface_hub import snapshot_download
+
+            snap = Path(snapshot_download(repo_id, local_files_only=True))
+            has_weights = any(snap.glob("*.safetensors")) or any(snap.glob("*.bin"))
+            if has_weights:
+                return str(snap)
+        except Exception:
+            pass
+        return repo_id
+
+    @staticmethod
+    def _calc_max_new_tokens(chunk_text: str) -> int:
+        """
+        Qwen3-TTS runs at 12 Hz (12 tokens = 1 sec of audio). Russian speech is ~13 chars/sec.
+        Bounding ``max_new_tokens`` prevents runaway 2048-token loops if EOS is missed.
+        """
+        est_sec = max(2.5, len(chunk_text) / 10.5)
+        return max(72, min(420, int(round(est_sec * 12 * 1.45)) + 36))
+
+    @staticmethod
+    def _split_chunks(text: str, max_chars: int = 210) -> list[str]:
+        import re
+
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", text) if s.strip()]
+        if not sentences:
+            return [text]
+        chunks: list[str] = []
+        buf = ""
+        for s in sentences:
+            if buf and len(buf) + 1 + len(s) > max_chars:
+                chunks.append(buf)
+                buf = s
+            else:
+                buf = f"{buf} {s}".strip() if buf else s
+        if buf:
+            chunks.append(buf)
+        return chunks
+
+    def _build_stopping_criteria(self) -> Any:
+        from transformers import StoppingCriteria, StoppingCriteriaList
+
+        cancel_ev = self._cancel_event
+
+        class _CancelCriteria(StoppingCriteria):
+            def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> bool:
+                return cancel_ev.is_set()
+
+        return StoppingCriteriaList([_CancelCriteria()])
 
     def _ensure_loaded(self, target_model_id: str) -> Any:
         if self._model is not None and self._loaded_model_id == target_model_id:
@@ -99,22 +162,18 @@ class Qwen3TTSEngine(BaseTTSEngine):
             self._model = None
             release_torch_cuda_cache()
 
+        import torch
         from qwen_tts import Qwen3TTSModel
 
         dev = _resolve_torch_device(self.device)
-        # Qwen3-TTS weights were trained in BF16 exponent range; FP16 overflows into
-        # NaN logits on Turing (sm_75, e.g. RTX 2080 Ti). Use BF16 on Ampere+ (sm>=8.0)
-        # and safe FP32 on Turing/CPU.
-        import torch
-
-        if dev == "cuda":
-            major, _ = torch.cuda.get_device_capability(0)
-            dt = torch.bfloat16 if major >= 8 else torch.float32
-        else:
-            dt = torch.float32
+        # Qwen3-TTS overflows into NaN/CUDA assert in FP16 on Turing (RTX 2080 Ti).
+        # PyTorch 2.7+ BF16 emulation uses half the VRAM of FP32 (~2.06 GB vs 4.11 GB)
+        # and avoids spilling into slow system RAM on 11 GB GPUs!
+        dt = torch.bfloat16 if dev == "cuda" else torch.float32
+        source_path = self._resolve_model_source(target_model_id)
 
         self._model = Qwen3TTSModel.from_pretrained(
-            target_model_id,
+            source_path,
             device_map=dev,
             dtype=dt,
             attn_implementation="sdpa",
@@ -129,6 +188,7 @@ class Qwen3TTSEngine(BaseTTSEngine):
             return SynthesisResult(wav, 24000, dur, 0.0, self.engine_id, request.voice)
 
         with self._lock:
+            self._cancel_event.clear()
             start = time.perf_counter()
             lang = "Russian" if request.language.startswith("ru") else "Auto"
             has_ref = bool(request.reference_audio and request.reference_audio.exists())
@@ -136,28 +196,77 @@ class Qwen3TTSEngine(BaseTTSEngine):
                 self.CLONE_MODEL_ID if has_ref else self.CUSTOM_VOICE_MODEL_ID
             )
             model = self._ensure_loaded(target_id)
-            if has_ref:
-                wavs, sr = model.generate_voice_clone(
-                    text=text,
-                    language=lang,
-                    ref_audio=str(request.reference_audio),
-                    ref_text=request.reference_text or "",
-                    x_vector_only_mode=not bool(request.reference_text),
-                )
-            else:
-                custom_speakers = {v.id for v in self.BUILTIN_VOICES}
-                speaker = request.voice if request.voice in custom_speakers else "Ryan"
-                wavs, sr = model.generate_custom_voice(
-                    text=text,
-                    language=lang,
-                    speaker=speaker,
-                    instruct=request.instructions or "",
-                )
-            audio = wavs[0] if isinstance(wavs, (list, tuple)) else wavs
-            wav_bytes, dur = float_audio_to_wav_bytes(np.asarray(audio), int(sr))
+            if self._cancel_event.is_set():
+                raise InterruptedError("Синтез речи остановлен пользователем.")
+
+            chunks = self._split_chunks(text, max_chars=210)
+            stop_criteria = self._build_stopping_criteria()
+            clone_prompt: Any = None
+            if has_ref and len(chunks) > 1 and hasattr(model, "create_voice_clone_prompt"):
+                try:
+                    clone_prompt = model.create_voice_clone_prompt(
+                        ref_audio=str(request.reference_audio),
+                        ref_text=request.reference_text or "",
+                        x_vector_only_mode=not bool(request.reference_text),
+                    )
+                except Exception:
+                    clone_prompt = None
+
+            audio_parts: list[np.ndarray] = []
+            sr_out = 24000
+            custom_speakers = {v.id for v in self.BUILTIN_VOICES}
+            speaker = request.voice if request.voice in custom_speakers else "Ryan"
+
+            for idx, chunk in enumerate(chunks):
+                if self._cancel_event.is_set():
+                    raise InterruptedError("Синтез речи остановлен пользователем.")
+                max_toks = self._calc_max_new_tokens(chunk)
+                gen_kwargs: dict[str, Any] = {
+                    "max_new_tokens": max_toks,
+                    "stopping_criteria": stop_criteria,
+                }
+                if has_ref:
+                    if clone_prompt is not None:
+                        wavs, sr = model.generate_voice_clone(
+                            text=chunk,
+                            language=lang,
+                            voice_clone_prompt=clone_prompt,
+                            **gen_kwargs,
+                        )
+                    else:
+                        wavs, sr = model.generate_voice_clone(
+                            text=chunk,
+                            language=lang,
+                            ref_audio=str(request.reference_audio),
+                            ref_text=request.reference_text or "",
+                            x_vector_only_mode=not bool(request.reference_text),
+                            **gen_kwargs,
+                        )
+                else:
+                    wavs, sr = model.generate_custom_voice(
+                        text=chunk,
+                        language=lang,
+                        speaker=speaker,
+                        instruct=request.instructions or "",
+                        **gen_kwargs,
+                    )
+                if self._cancel_event.is_set():
+                    raise InterruptedError("Синтез речи остановлен пользователем.")
+                sr_out = int(sr)
+                piece = np.asarray(
+                    wavs[0] if isinstance(wavs, (list, tuple)) else wavs,
+                    dtype=np.float32,
+                ).reshape(-1)
+                if piece.size:
+                    audio_parts.append(piece)
+                    if idx < len(chunks) - 1:
+                        audio_parts.append(np.zeros(int(sr_out * 0.14), dtype=np.float32))
+
+            merged = np.concatenate(audio_parts) if audio_parts else np.zeros(0, dtype=np.float32)
+            wav_bytes, dur = float_audio_to_wav_bytes(merged, sr_out)
             return SynthesisResult(
                 wav_bytes=wav_bytes,
-                sample_rate=int(sr),
+                sample_rate=sr_out,
                 duration_sec=round(dur, 3),
                 elapsed_sec=round(time.perf_counter() - start, 3),
                 engine=self.engine_id,
@@ -165,10 +274,15 @@ class Qwen3TTSEngine(BaseTTSEngine):
             )
 
     def unload(self) -> None:
-        with self._lock:
+        self._cancel_event.set()
+        acquired = self._lock.acquire(timeout=2.0)
+        try:
             self._model = None
             self._loaded_model_id = None
             release_torch_cuda_cache()
+        finally:
+            if acquired:
+                self._lock.release()
 
 
 class ChatterboxTTSEngine(BaseTTSEngine):
@@ -627,7 +741,23 @@ class TTSManager:
             self._active_heavy_id = key
         return eng
 
+    def request_cancel_all(self) -> None:
+        for eng in self.engines.values():
+            req_cancel = getattr(eng, "request_cancel", None)
+            if callable(req_cancel):
+                req_cancel()
+
+    def unload_engine(self, engine_id: str) -> bool:
+        eng = self.engines.get(engine_id)
+        if eng is None:
+            return False
+        eng.unload()
+        if self._active_heavy_id == engine_id:
+            self._active_heavy_id = None
+        return True
+
     def unload_all(self) -> None:
+        self.request_cancel_all()
         for eng in self.engines.values():
             eng.unload()
         self._active_heavy_id = None

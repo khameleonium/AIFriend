@@ -55,7 +55,17 @@ class GigaAMOnnxSTTEngine(BaseSTTEngine):
         self._model = onnx_asr.load_model(self.model_name, quantization=self.quantization)
         return self._model
 
-    def transcribe_file(self, audio_path: Path, *, language: str = "ru") -> TranscriptionResult:
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def transcribe_file(
+        self,
+        audio_path: Path,
+        *,
+        language: str = "ru",
+        **kwargs: Any,
+    ) -> TranscriptionResult:
+        del kwargs
         with self._lock:
             start = time.perf_counter()
             model = self._ensure_loaded()
@@ -63,20 +73,25 @@ class GigaAMOnnxSTTEngine(BaseSTTEngine):
             text = result if isinstance(result, str) else str(result)
             return TranscriptionResult(
                 text=text.strip(),
-                language=language,
+                language=language or "ru",
                 elapsed_sec=round(time.perf_counter() - start, 3),
                 engine=self.engine_id,
             )
 
     def unload(self) -> None:
-        with self._lock:
+        acquired = self._lock.acquire(timeout=1.5)
+        try:
             self._model = None
+        finally:
+            if acquired:
+                self._lock.release()
 
 
 class FasterWhisperSTTEngine(BaseSTTEngine):
-    """Multilingual Russian + English (code/tech terms) STT via faster-whisper large-v3-turbo."""
+    """Multilingual Russian + English (code/tech terms) STT via faster-whisper."""
 
     engine_id = "faster_whisper"
+    AVAILABLE_MODELS: tuple[str, ...] = ("large-v3-turbo", "medium", "small", "base")
 
     def __init__(
         self,
@@ -88,7 +103,11 @@ class FasterWhisperSTTEngine(BaseSTTEngine):
         self.device = device
         self.compute_type = compute_type
         self._model: Any = None
+        self._loaded_model_size: str | None = None
         self._lock = threading.Lock()
+
+    def is_loaded(self) -> bool:
+        return self._model is not None
 
     def info(self) -> EngineInfo:
         installed = importlib.util.find_spec("faster_whisper") is not None
@@ -105,50 +124,80 @@ class FasterWhisperSTTEngine(BaseSTTEngine):
             notes="Мультиязычный STT (хорош для смеси русского и английских IT-терминов).",
         )
 
-    def _ensure_loaded(self) -> Any:
-        if self._model is not None:
+    def _ensure_loaded(self, model_size: str | None = None) -> Any:
+        wanted = (model_size or self.model_size).strip() or "large-v3-turbo"
+        if self._model is not None and self._loaded_model_size == wanted:
             return self._model
+        if self._model is not None:
+            self._model = None
+            release_torch_cuda_cache()
+
         from faster_whisper import WhisperModel
 
+        self.model_size = wanted
         target_device = self.device
         if target_device == "auto":
             try:
                 self._model = WhisperModel(
-                    self.model_size,
+                    wanted,
                     device="cuda",
                     compute_type=self.compute_type,
                 )
+                self._loaded_model_size = wanted
                 return self._model
             except Exception:
                 target_device = "cpu"
 
         ct = "int8" if target_device == "cpu" else self.compute_type
-        self._model = WhisperModel(self.model_size, device=target_device, compute_type=ct)
+        self._model = WhisperModel(wanted, device=target_device, compute_type=ct)
+        self._loaded_model_size = wanted
         return self._model
 
-    def transcribe_file(self, audio_path: Path, *, language: str = "ru") -> TranscriptionResult:
+    def transcribe_file(
+        self,
+        audio_path: Path,
+        *,
+        language: str = "ru",
+        model_size: str | None = None,
+        task: str = "transcribe",
+        beam_size: int = 5,
+        vad_filter: bool = True,
+        initial_prompt: str = "",
+    ) -> TranscriptionResult:
         with self._lock:
             start = time.perf_counter()
-            model = self._ensure_loaded()
-            segments, _ = model.transcribe(
-                str(audio_path),
-                language=language or None,
-                beam_size=5,
-                vad_filter=True,
-                condition_on_previous_text=False,
-            )
+            model = self._ensure_loaded(model_size)
+            eff_lang = None if (not language or language.lower() == "auto") else language.strip()
+            eff_task = "translate" if task == "translate" else "transcribe"
+            eff_beam = max(1, min(10, int(beam_size or 5)))
+            kwargs: dict[str, Any] = {
+                "language": eff_lang,
+                "task": eff_task,
+                "beam_size": eff_beam,
+                "vad_filter": bool(vad_filter),
+                "condition_on_previous_text": False,
+            }
+            if initial_prompt and initial_prompt.strip():
+                kwargs["initial_prompt"] = initial_prompt.strip()
+            segments, seg_info = model.transcribe(str(audio_path), **kwargs)
             text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+            detected_lang = getattr(seg_info, "language", None) or eff_lang or "auto"
             return TranscriptionResult(
                 text=text,
-                language=language,
+                language=str(detected_lang),
                 elapsed_sec=round(time.perf_counter() - start, 3),
                 engine=self.engine_id,
             )
 
     def unload(self) -> None:
-        with self._lock:
+        acquired = self._lock.acquire(timeout=1.5)
+        try:
             self._model = None
+            self._loaded_model_size = None
             release_torch_cuda_cache()
+        finally:
+            if acquired:
+                self._lock.release()
 
 
 class STTManager:
@@ -173,6 +222,13 @@ class STTManager:
         if key not in self.engines:
             raise ValueError(f"Unknown STT engine: {key}")
         return self.engines[key]
+
+    def unload_engine(self, engine_id: str) -> bool:
+        eng = self.engines.get(engine_id)
+        if eng is None:
+            return False
+        eng.unload()
+        return True
 
     def unload_all(self) -> None:
         for eng in self.engines.values():

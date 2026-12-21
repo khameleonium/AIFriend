@@ -104,3 +104,86 @@ def test_vram_inspect_and_preflight_endpoints(tmp_path: Path, monkeypatch) -> No
     )
     assert pf.status_code == 200
     assert pf.json()["needs_confirmation"] is False
+
+
+async def test_selective_per_model_slots_and_unload(monkeypatch) -> None:
+    unloaded: list[str] = []
+
+    class _DummyMgr:
+        base_url = "http://127.0.0.1:11434"
+
+        async def unload_model(self, model_name: str) -> bool:
+            unloaded.append(f"ollama:{model_name}")
+            return True
+
+        async def unload_all(self) -> list[str]:
+            unloaded.append("ollama:all")
+            return ["gemma4-local"]
+
+    class _DummyMusic:
+        async def is_running(self):
+            return False
+
+        async def get_vram_stats(self):
+            return None
+
+    class _DummyEng:
+        def __init__(self, loaded: bool) -> None:
+            self._loaded = loaded
+
+        def is_loaded(self) -> bool:
+            return self._loaded
+
+        def unload(self) -> None:
+            self._loaded = False
+            unloaded.append("eng")
+
+    class _DummyTTS:
+        def __init__(self) -> None:
+            self.engines = {"qwen3_tts": _DummyEng(True), "silero_v5": _DummyEng(False)}
+
+        def unload_engine(self, eid: str) -> bool:
+            eng = self.engines.get(eid)
+            if eng and eng.is_loaded():
+                eng.unload()
+                unloaded.append(f"tts:{eid}")
+                return True
+            return False
+
+    class _DummySTT:
+        def __init__(self) -> None:
+            self.engines = {"faster_whisper": _DummyEng(True), "gigaam_v3": _DummyEng(False)}
+
+        def unload_engine(self, eid: str) -> bool:
+            eng = self.engines.get(eid)
+            if eng and eng.is_loaded():
+                eng.unload()
+                unloaded.append(f"stt:{eid}")
+                return True
+            return False
+
+    guardian = MemoryGuardian(
+        vram_mgr=_DummyMgr(),  # type: ignore[arg-type]
+        music_client=_DummyMusic(),  # type: ignore[arg-type]
+        tts_mgr=_DummyTTS(),
+        stt_mgr=_DummySTT(),
+    )
+
+    async def _fake_ollama_ps():
+        return [{"name": "gemma4-local", "size_vram": 4096 * 1024 * 1024}]
+
+    monkeypatch.setattr(guardian, "_query_ollama_ps", _fake_ollama_ps)
+    snap = await guardian.inspect()
+    slot_ids = {s["id"]: s for s in snap["model_slots"]}
+    assert slot_ids["ollama:gemma4-local"]["loaded"] is True
+    assert slot_ids["qwen3_tts"]["loaded"] is True
+    assert slot_ids["faster_whisper"]["loaded"] is True
+    assert slot_ids["gigaam_v3"]["loaded"] is False
+
+    res1 = await guardian.resolve(action="unload_model", targets=["faster_whisper"])
+    assert "stt:faster_whisper" in unloaded
+    assert any("faster_whisper" in a for a in res1["actions_taken"])
+
+    res2 = await guardian.resolve(action="unload_model", targets=["ollama:gemma4-local"])
+    assert "ollama:gemma4-local" in unloaded
+    assert any("gemma4-local" in a for a in res2["actions_taken"])

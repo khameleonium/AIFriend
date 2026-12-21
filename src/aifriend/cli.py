@@ -449,16 +449,45 @@ def run_all(
         create_speech_app(settings),
         host=host,
         port=port,
-        timeout_graceful_shutdown=6,
+        timeout_graceful_shutdown=5,
     )
     uv_server = uvicorn.Server(uv_config)
     restart_requested = {"value": False}
+    tray_quit_requested = {"value": False}
+
+    def _arm_hard_exit_watchdog(delay_sec: float = 8.0) -> None:
+        """Ensure stray PyTorch/CUDA worker threads can never keep START.bat console hung."""
+
+        def _watchdog() -> None:
+            time.sleep(delay_sec)
+            if ollama_proc is not None and ollama_proc.poll() is None:
+                from aifriend.pc_control.mcp_client import terminate_process_tree
+
+                terminate_process_tree(ollama_proc.pid)
+            os._exit(0)
+
+        threading.Thread(target=_watchdog, daemon=True, name="aifriend-exit-watchdog").start()
 
     def _request_shutdown() -> None:
+        tray_quit_requested["value"] = True
+        # Signal TTS/active tasks to abort immediately without waiting on uvicorn shutdown
+        try:
+            app_inst = uv_config.app
+            if hasattr(app_inst, "state") and hasattr(app_inst.state, "tts_mgr"):
+                app_inst.state.tts_mgr.request_cancel_all()
+        except Exception:
+            pass
+        _arm_hard_exit_watchdog(8.0)
         uv_server.should_exit = True
 
     def _request_restart() -> None:
         restart_requested["value"] = True
+        try:
+            app_inst = uv_config.app
+            if hasattr(app_inst, "state") and hasattr(app_inst.state, "tts_mgr"):
+                app_inst.state.tts_mgr.request_cancel_all()
+        except Exception:
+            pass
         uv_server.should_exit = True
 
     tray = (
@@ -478,11 +507,12 @@ def run_all(
         if ollama_proc is not None and ollama_proc.poll() is None:
             from aifriend.pc_control.mcp_client import terminate_process_tree
 
-            try:
-                ollama_proc.terminate()
-            except Exception:
-                pass
             terminate_process_tree(ollama_proc.pid)
+            if ollama_proc.poll() is None:
+                try:
+                    ollama_proc.terminate()
+                except Exception:
+                    pass
             try:
                 ollama_proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
@@ -494,6 +524,8 @@ def run_all(
             if no_tray:
                 cmd.append("--no-tray")
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if tray_quit_requested["value"] or restart_requested["value"]:
+            os._exit(0)
 
 
 @app.command("speech-server")

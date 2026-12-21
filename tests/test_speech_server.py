@@ -153,4 +153,51 @@ def test_speech_server_endpoints_and_voice_lab_ui(tmp_path: Path, monkeypatch) -
     assert stt_resp.status_code == 200
     assert stt_resp.json()["text"] == "Привет из теста"
 
+    # Extended /api/transcribe form fields (language, whisper_model, task, beam_size, VAD, prompt)
+    stt_ext = client.post(
+        "/api/transcribe",
+        data={
+            "engine": "dummy_stt",
+            "language": "auto",
+            "whisper_model": "small",
+            "task": "transcribe",
+            "beam_size": "3",
+            "vad_filter": "true",
+            "initial_prompt": "Найт-сити, Defold",
+        },
+        files={"file": ("test.wav", sample_wav, "audio/wav")},
+    )
+    assert stt_ext.status_code == 200
+    assert stt_ext.json()["text"] == "Привет из теста"
+
     assert client.delete(f"/api/voices/{voice_id}").status_code == 200
+
+
+def test_humanize_server_error_and_qwen3_bounds() -> None:
+    import asyncio
+
+    from aifriend.speech.server import humanize_server_error
+    from aifriend.speech.tts_engines import Qwen3TTSEngine
+
+    assert "остановлена" in humanize_server_error(asyncio.CancelledError(), "тест").lower()
+    oom_msg = humanize_server_error(RuntimeError("CUDA out of memory"), "озвучка").lower()
+    assert "видеопамяти" in oom_msg
+    conn_msg = humanize_server_error(ConnectionRefusedError("refused"), "Ollama").lower()
+    assert "подключиться" in conn_msg
+    timeout_msg = humanize_server_error(TimeoutError("timed out"), "музыка").lower()
+    assert "время ожидания" in timeout_msg
+    assert "boom" in humanize_server_error(ValueError("boom"), "тест").lower()
+
+    # Dynamic token bounds prevent Qwen3-TTS 1295s runaway loops
+    short_lim = Qwen3TTSEngine._calc_max_new_tokens("Привет!")
+    long_lim = Qwen3TTSEngine._calc_max_new_tokens("Это длинное предложение " * 12)
+    assert 72 <= short_lim <= 160
+    assert 160 <= long_lim <= 420
+
+    chunks = Qwen3TTSEngine._split_chunks("Первое предложение. " * 25, max_chars=120)
+    assert len(chunks) >= 3
+    assert all(len(c) <= 130 for c in chunks)
+
+    eng = Qwen3TTSEngine()
+    eng.request_cancel()
+    assert eng._cancel_event.is_set()

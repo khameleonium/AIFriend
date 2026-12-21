@@ -235,9 +235,14 @@
       gap: var(--grid-gap);
     }
     .block-card {
+      position: relative;
       flex: 0 1 var(--block-width);
       width: var(--block-width);
       max-width: 100%;
+      min-width: 320px;
+      min-height: 220px;
+      resize: both;
+      overflow: auto;
       display: flex;
       flex-direction: column;
       background: var(--panel);
@@ -246,15 +251,49 @@
       padding: 18px 20px;
       margin: 0;
       box-shadow: var(--shadow-card);
-      transition: border-color 0.2s, width 0.2s;
+      transition: border-color 0.2s, box-shadow 0.2s;
     }
     .block-card.block-hidden { display: none !important; }
     .block-card:hover { border-color: var(--border-strong); }
+    .block-card.custom-sized {
+      flex: 0 0 auto !important;
+      max-width: 100%;
+    }
+    .block-grid.single-block-grid .block-card:not(.custom-sized) {
+      flex: 1 1 100% !important;
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+    .block-card.dragging-card {
+      opacity: 0.45;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45);
+    }
+    .block-card.drag-over-card {
+      border-color: var(--accent-2);
+      box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.55);
+    }
+    .drag-handle {
+      cursor: grab;
+      user-select: none;
+      color: var(--muted);
+      font-size: 0.96rem;
+      padding: 2px 5px;
+      border-radius: 6px;
+      line-height: 1;
+      flex: 0 0 auto;
+      transition: color 0.15s, background 0.15s;
+    }
+    .drag-handle:hover {
+      color: var(--text);
+      background: rgba(148, 163, 184, 0.14);
+    }
+    .drag-handle:active { cursor: grabbing; }
 
     /* Column presets override block width cleanly while preserving centered wrap */
-    body.cols-1 .block-card { flex-basis: min(920px, 100%); width: min(920px, 100%); }
-    body.cols-2 .block-card { flex-basis: calc(50% - var(--grid-gap) / 2); width: calc(50% - var(--grid-gap) / 2); }
-    body.cols-3 .block-card { flex-basis: calc(33.333% - (var(--grid-gap) * 2) / 3); width: calc(33.333% - (var(--grid-gap) * 2) / 3); }
+    body.cols-1 .block-card:not(.custom-sized) { flex-basis: min(920px, 100%); width: min(920px, 100%); }
+    body.cols-2 .block-card:not(.custom-sized) { flex-basis: calc(50% - var(--grid-gap) / 2); width: calc(50% - var(--grid-gap) / 2); }
+    body.cols-3 .block-card:not(.custom-sized) { flex-basis: calc(33.333% - (var(--grid-gap) * 2) / 3); width: calc(33.333% - (var(--grid-gap) * 2) / 3); }
     @media (max-width: 980px) {
       body.cols-2 .block-card, body.cols-3 .block-card { flex-basis: 100%; width: 100%; }
     }
@@ -1187,20 +1226,78 @@
           <div class="row">
             <div>
               <label for="sttEngine">Движок STT</label>
-              <select id="sttEngine" onchange="scheduleSaveState()"></select>
+              <select id="sttEngine" onchange="updateSttEngineUi(); scheduleSaveState();"></select>
             </div>
             <div>
-              <label for="sttFile">Аудиофайл (WAV / FLAC / OGG)</label>
+              <label for="sttLang">Основной язык распознавания</label>
+              <select id="sttLang" onchange="scheduleSaveState()">
+                <option value="ru" selected>Русский (ru) — точнее для русской речи</option>
+                <option value="auto">Автоопределение (auto)</option>
+                <option value="en">English (en)</option>
+                <option value="uk">Українська (uk)</option>
+                <option value="de">Deutsch (de)</option>
+                <option value="fr">Français (fr)</option>
+                <option value="es">Español (es)</option>
+                <option value="zh">中文 (zh)</option>
+                <option value="ja">日本語 (ja)</option>
+                <option value="kk">Қазақша (kk)</option>
+              </select>
+            </div>
+            <div>
+              <label for="sttFile">Аудиофайл (WAV / MP3 / FLAC / OGG)</label>
               <input id="sttFile" type="file" accept="audio/*" />
             </div>
           </div>
+
+          <div id="sttWhisperBox" class="preset-bar" style="margin-top:12px;">
+            <div class="preset-bar-title">🎛️ Параметры точности Faster-Whisper</div>
+            <div class="row">
+              <div>
+                <label for="sttWhisperModel">Размер модели Whisper</label>
+                <select id="sttWhisperModel" onchange="scheduleSaveState()">
+                  <option value="large-v3-turbo" selected>large-v3-turbo (~1.6 ГБ — лучший баланс)</option>
+                  <option value="medium">medium (~1.5 ГБ — классическая)</option>
+                  <option value="small">small (~0.5 ГБ — быстрее, меньше VRAM)</option>
+                  <option value="base">base (~0.15 ГБ — сверхбыстрая)</option>
+                </select>
+              </div>
+              <div>
+                <label for="sttTask">Режим работы</label>
+                <select id="sttTask" onchange="scheduleSaveState()">
+                  <option value="transcribe" selected>Распознать речь (оригинальный язык)</option>
+                  <option value="translate">Перевести речь на английский</option>
+                </select>
+              </div>
+              <div>
+                <label for="sttBeamSize">Качество поиска (beam_size)</label>
+                <select id="sttBeamSize" onchange="scheduleSaveState()">
+                  <option value="1">1 — максимально быстро</option>
+                  <option value="3">3 — баланс</option>
+                  <option value="5" selected>5 — высокая точность (рекомендуется)</option>
+                </select>
+              </div>
+            </div>
+            <div class="row" style="margin-top:4px;align-items:flex-end;">
+              <div style="flex:2;">
+                <label for="sttInitialPrompt">Подсказка редких слов / имён (initial_prompt)</label>
+                <input id="sttInitialPrompt" placeholder="напр.: Найт-сити, Defold, OpenJarvis, RTX 2080 Ti, Python" oninput="scheduleSaveState()" />
+              </div>
+              <label class="check-row" style="flex:1;margin-top:0;padding-bottom:6px;">
+                <input id="sttVadFilter" type="checkbox" checked onchange="scheduleSaveState()" />
+                <span>Фильтр тишины (VAD)</span>
+              </label>
+            </div>
+          </div>
+          <div id="sttEngineHint" class="small" style="margin-top:6px;"></div>
+
           <div id="sttStatus"></div>
           <div id="sttResult" class="metrics" style="display:none;flex:1;"></div>
         </div>
         <div class="card-footer">
           <div class="row">
             <button id="recBtn" onclick="toggleMicRecording()">● Записать с микрофона</button>
-            <button class="secondary" onclick="transcribeUploadedFile()">Распознать файл</button>
+            <button id="transcribeFileBtn" class="secondary" onclick="transcribeUploadedFile()">🎧 Распознать файл</button>
+            <button id="stopSttBtn" type="button" class="danger" style="display:none;flex:0 0 auto;" onclick="stopActivityByKind('stt')">⏹ Стоп</button>
           </div>
         </div>
       </article>
@@ -1333,7 +1430,7 @@
           <h2>⚡ Сценарии и выжимки</h2>
           <div class="card-tools">
             <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
-            <button class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
+            <button id="digestNowBtn" class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
             <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')">⏹ Стоп</button>
             <button type="button" class="ghost" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
@@ -1926,11 +2023,14 @@
       </div>
 
       <div class="drawer-section">
-        <div class="drawer-section-title">Отображение блоков на текущей вкладке</div>
+        <div class="drawer-section-title">Отображение, размеры и порядок блоков</div>
+        <div class="small" style="margin-bottom:8px;">
+          💡 На ПК ты можешь <strong>растягивать любой блок за правый нижний угол</strong> и <strong>менять блоки местами</strong>, перетаскивая за значок <code>⋮⋮</code> в шапке блока. Если на вкладке остался 1 блок — он автоматически растягивается на всю ширину. Всё сохраняется само!
+        </div>
         <div id="layoutBlockToggles" class="small">Загрузка...</div>
         <div class="row" style="margin-top:10px;">
           <button class="secondary" onclick="showAllBlocks()">Показать все блоки</button>
-          <button class="ghost" onclick="resetLayoutDefaults()">Сбросить вид</button>
+          <button class="danger" onclick="resetLayoutDefaults()">↺ Сбросить интерфейс</button>
         </div>
       </div>
     </div>
@@ -2322,6 +2422,11 @@
     <div style="font-size:0.81rem; font-weight:600; margin:10px 0 6px; color:var(--muted);">Кто сейчас занимает видеопамять:</div>
     <div id="memConsumersList"></div>
 
+    <div id="memModelSlotsSection" style="margin-top:10px;">
+      <div style="font-size:0.81rem; font-weight:600; margin:10px 0 6px; color:var(--muted);">Модели AIFriend (можно выгружать по одной):</div>
+      <div id="memModelSlotsList"></div>
+    </div>
+
     <div id="memOptionsSection">
       <div style="font-size:0.81rem; font-weight:600; margin:12px 0 4px; color:#fde68a;">Выберите действие:</div>
       <div id="memOptionsList"></div>
@@ -2507,6 +2612,67 @@
     if (persist) scheduleSaveState();
   }
 
+  function formatApiError(resp, data, fallbackCtx = "") {
+    if (data && data.cancelled) {
+      return data.detail || "⏹ Операция остановлена пользователем.";
+    }
+    const status = resp ? resp.status : 0;
+    if (status === 499) {
+      return (data && data.detail) || "⏹ Операция остановлена пользователем.";
+    }
+    const rawDetail = data && (data.detail || data.error || data.message);
+    if (rawDetail && String(rawDetail).trim() && !/^internal server error$/i.test(String(rawDetail).trim())) {
+      return String(rawDetail);
+    }
+    const ctx = fallbackCtx ? ` (${fallbackCtx})` : "";
+    if (status === 500) {
+      return `❌ Внутренняя ошибка сервера${ctx} (HTTP 500): нейросеть прервала выполнение или закончилась память GPU/ОЗУ. Проверь верхнюю панель статуса или открой «📊 Память» и попробуй снова.`;
+    }
+    if (status === 502 || status === 503 || status === 504) {
+      return `⏳ Локальный сервис модели временно недоступен или ещё запускается${ctx} (HTTP ${status}). Подожди пару секунд и повтори.`;
+    }
+    if (status === 404) {
+      return `❌ Ресурс или модель не найдены${ctx} (HTTP 404).`;
+    }
+    return `❌ Ошибка запроса${ctx}${status ? ` (HTTP ${status})` : ""}: ${resp && resp.statusText ? resp.statusText : "неизвестный сбой"}.`;
+  }
+
+  function formatFetchException(err, fallbackCtx = "") {
+    const msg = String(err && err.message ? err.message : err || "");
+    const ctx = fallbackCtx ? ` (${fallbackCtx})` : "";
+    if (/failed to fetch|networkerror|load failed|aborted/i.test(msg)) {
+      return `🔌 Потеряно соединение с локальным сервером AIFriend${ctx}. Возможно, сервер был остановлен, перезапускается или операция была прервана.`;
+    }
+    return `❌ Ошибка${ctx}: ${msg}`;
+  }
+
+  async function readJsonSafe(resp) {
+    try {
+      return await resp.json();
+    } catch (e) {
+      try {
+        const txt = await resp.text();
+        return txt ? { detail: txt.slice(0, 400) } : {};
+      } catch (e2) {
+        return {};
+      }
+    }
+  }
+
+  function updateSttEngineUi() {
+    const eng = document.getElementById("sttEngine")?.value || "gigaam_v3";
+    const box = document.getElementById("sttWhisperBox");
+    const hint = document.getElementById("sttEngineHint");
+    const isWhisper = eng === "faster_whisper";
+    if (box) box.style.display = isWhisper ? "block" : "none";
+    if (hint) {
+      hint.innerHTML = isWhisper
+        ? "💡 <strong>Faster-Whisper (GPU):</strong> поддерживает 99 языков, выбор размера модели и словарь-подсказку. При самом первом запуске скачивает веса ~1.6 ГБ с Hugging Face (1–3 мин), далее работает за &lt;1с."
+        : "💡 <strong>GigaAM v3 (CPU INT8):</strong> рекордное качество русской речи и пунктуации без расхода видеопамяти GPU (~0.3–3с). Для других языков выбери Faster-Whisper.";
+    }
+    scheduleUniformHeightSync();
+  }
+
   function collectState() {
     return {
       activeTab: activeTabName,
@@ -2516,6 +2682,12 @@
       instructionsInput: document.getElementById("instructionsInput").value,
       ttsText: document.getElementById("ttsText").value,
       sttEngine: document.getElementById("sttEngine").value,
+      sttLang: document.getElementById("sttLang")?.value || "ru",
+      sttWhisperModel: document.getElementById("sttWhisperModel")?.value || "large-v3-turbo",
+      sttTask: document.getElementById("sttTask")?.value || "transcribe",
+      sttBeamSize: document.getElementById("sttBeamSize")?.value || "5",
+      sttVadFilter: Boolean(document.getElementById("sttVadFilter")?.checked ?? true),
+      sttInitialPrompt: document.getElementById("sttInitialPrompt")?.value || "",
       musicIdea: document.getElementById("musicIdea").value,
       lyricsLang: document.getElementById("lyricsLang").value,
       musicTitle: document.getElementById("musicTitle").value,
@@ -2581,6 +2753,17 @@
     if (st.instructionsInput !== undefined) document.getElementById("instructionsInput").value = st.instructionsInput;
     if (st.ttsText) document.getElementById("ttsText").value = st.ttsText;
     if (st.sttEngine) setVal("sttEngine", st.sttEngine);
+    if (st.sttLang) setVal("sttLang", st.sttLang);
+    if (st.sttWhisperModel) setVal("sttWhisperModel", st.sttWhisperModel);
+    if (st.sttTask) setVal("sttTask", st.sttTask);
+    if (st.sttBeamSize) setVal("sttBeamSize", st.sttBeamSize);
+    if (st.sttVadFilter !== undefined && document.getElementById("sttVadFilter")) {
+      document.getElementById("sttVadFilter").checked = Boolean(st.sttVadFilter);
+    }
+    if (st.sttInitialPrompt !== undefined && document.getElementById("sttInitialPrompt")) {
+      document.getElementById("sttInitialPrompt").value = st.sttInitialPrompt;
+    }
+    updateSttEngineUi();
     if (st.musicIdea !== undefined) document.getElementById("musicIdea").value = st.musicIdea;
     if (st.lyricsLang) setVal("lyricsLang", st.lyricsLang);
     if (st.musicTitle !== undefined) document.getElementById("musicTitle").value = st.musicTitle;
@@ -2628,7 +2811,13 @@
     if (st.activeMusicMode) setMusicMode(st.activeMusicMode, false);
     updateLongTrackHint();
     if (st.layoutPrefs && typeof st.layoutPrefs === "object") {
-      layoutPrefs = { ...DEFAULT_LAYOUT, ...st.layoutPrefs, hiddenBlocks: { ...(st.layoutPrefs.hiddenBlocks || {}) } };
+      layoutPrefs = {
+        ...DEFAULT_LAYOUT,
+        ...st.layoutPrefs,
+        hiddenBlocks: { ...(st.layoutPrefs.hiddenBlocks || {}) },
+        blockOrder: { ...(st.layoutPrefs.blockOrder || {}) },
+        blockSizes: { ...(st.layoutPrefs.blockSizes || {}) },
+      };
       applyLayoutPrefs(false);
     }
     if (st.activeTab) switchTab(st.activeTab, false);
@@ -2853,7 +3042,10 @@
       }
 
       const runningMusic = active.find(a => a.kind === "music");
-      document.getElementById("genMusicBtn").disabled = Boolean(runningMusic);
+      const genMusicBtnEl = document.getElementById("genMusicBtn");
+      if (genMusicBtnEl && !window._musicSubmitting) {
+        genMusicBtnEl.disabled = Boolean(runningMusic);
+      }
       const stopMusicBtn = document.getElementById("stopMusicBtn");
       if (stopMusicBtn) stopMusicBtn.style.display = runningMusic ? "inline-flex" : "none";
 
@@ -2864,6 +3056,14 @@
       const runningTts = active.find(a => a.kind === "tts");
       const stopTtsBtn = document.getElementById("stopTtsBtn");
       if (stopTtsBtn) stopTtsBtn.style.display = runningTts ? "inline-flex" : "none";
+      const synthBtnEl = document.getElementById("synthBtn");
+      if (synthBtnEl && !window._ttsSubmitting) {
+        synthBtnEl.disabled = Boolean(runningTts);
+      }
+
+      const runningStt = active.find(a => a.kind === "stt");
+      const stopSttBtn = document.getElementById("stopSttBtn");
+      if (stopSttBtn) stopSttBtn.style.display = runningStt ? "inline-flex" : "none";
 
       // Refresh Setup Center whenever a setup installation task finishes or fails
       const doneSetup = recent.find(r => r.kind === "setup" && r.status !== "running");
@@ -3675,11 +3875,14 @@
     const status = document.getElementById("musicGenStatus");
     const idea = document.getElementById("musicIdea").value.trim();
     if (!idea) { status.innerHTML = '<div class="err">Напиши короткую идею песни.</div>'; return; }
-    const decision = await ensureMemoryOrAsk({ task_kind: "music_lyrics" });
-    if (!decision) return;
+    if (btn.disabled) return;
+    const origLabel = btn.textContent;
     btn.disabled = true;
-    status.innerHTML = '<div class="small">✨ Ollama сочиняет текст и стиль...</div>';
+    btn.textContent = "⏳ Сочиняю...";
     try {
+      const decision = await ensureMemoryOrAsk({ task_kind: "music_lyrics" });
+      if (!decision) return;
+      status.innerHTML = '<div class="small">✨ Ollama сочиняет текст и стиль...</div>';
       const chosenLyricsLang = document.getElementById("lyricsLang").value || "auto";
       const resp = await fetch("/api/music/lyrics", {
         method: "POST",
@@ -3690,8 +3893,8 @@
           style: document.getElementById("musicPrompt").value,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) { status.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) { status.innerHTML = `<div class="err">${formatApiError(resp, data, "сочинение текста")}</div>`; return; }
       if (data.title) document.getElementById("musicTitle").value = data.title;
       if (data.style && !document.getElementById("musicPrompt").value.trim()) {
         document.getElementById("musicPrompt").value = data.style;
@@ -3699,18 +3902,26 @@
       if (data.lyrics) document.getElementById("musicLyrics").value = data.lyrics;
       scheduleSaveState();
       status.innerHTML = `<div class="ok-msg">✨ Текст сочинён (язык: <strong>${data.resolved_language || chosenLyricsLang}</strong>)! Проверь и жми «🎵 Сгенерировать трек».</div>`;
-    } finally { btn.disabled = false; }
+    } catch (e) {
+      status.innerHTML = `<div class="err">${formatFetchException(e, "сочинение текста")}</div>`;
+    } finally {
+      btn.textContent = origLabel;
+      btn.disabled = false;
+    }
   }
 
   async function generateMusic() {
     const btn = document.getElementById("genMusicBtn");
     const status = document.getElementById("musicGenStatus");
-    const decision = await ensureMemoryOrAsk({ task_kind: "music_generate" });
-    if (!decision) return;
+    if (btn.disabled || window._musicSubmitting) return;
+    window._musicSubmitting = true;
     btn.disabled = true;
-    scheduleSaveState();
-    status.innerHTML = '<div class="small">⏳ Задача отправляется на сервер ACE-Step 1.5...</div>';
+    let keepLockedForBackground = false;
     try {
+      const decision = await ensureMemoryOrAsk({ task_kind: "music_generate" });
+      if (!decision) return;
+      scheduleSaveState();
+      status.innerHTML = '<div class="small">⏳ Задача отправляется на сервер ACE-Step 1.5...</div>';
       const bpmRaw = document.getElementById("musicBpm").value.trim();
       const seedRaw = document.getElementById("musicSeed").value.trim();
       const shiftRaw = parseFloat(document.getElementById("musicShift").value);
@@ -3772,17 +3983,19 @@
           body: JSON.stringify(payloadObj),
         });
       }
-      const data = await resp.json();
+      const data = await readJsonSafe(resp);
       if (!resp.ok) {
-        status.innerHTML = `<div class="err">${data.detail}</div>`;
-        btn.disabled = false;
+        status.innerHTML = `<div class="err">${formatApiError(resp, data, "генерация музыки")}</div>`;
         return;
       }
+      keepLockedForBackground = true;
       status.innerHTML = `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
       await pollActivity();
     } catch (e) {
-      status.innerHTML = `<div class="err">${e}</div>`;
-      btn.disabled = false;
+      status.innerHTML = `<div class="err">${formatFetchException(e, "генерация музыки")}</div>`;
+    } finally {
+      window._musicSubmitting = false;
+      if (!keepLockedForBackground) btn.disabled = false;
     }
   }
 
@@ -3806,21 +4019,27 @@
     const statusEl = document.getElementById("ttsStatus");
     const metricsEl = document.getElementById("ttsMetrics");
     const player = document.getElementById("audioPlayer");
-    const engineId = document.getElementById("ttsEngine").value;
-    const decision = await ensureMemoryOrAsk({
-      task_kind: "tts_synthesize",
-      tts_engine: engineId,
-      speak: true,
-    });
-    if (!decision) return;
+    if (btn.disabled || window._ttsSubmitting) return;
+    window._ttsSubmitting = true;
+    const origLabel = btn.textContent;
     btn.disabled = true;
-    scheduleSaveState();
-    const t0 = Date.now();
-    const timer = setInterval(() => {
-      const sec = ((Date.now() - t0) / 1000).toFixed(1);
-      statusEl.innerHTML = `<div class="small">⏳ Синтез (${engineId}): ${sec}с...</div>`;
-    }, 300);
+    btn.textContent = "⏳ Синтез...";
+    const engineId = document.getElementById("ttsEngine").value;
+    let timer = null;
     try {
+      const decision = await ensureMemoryOrAsk({
+        task_kind: "tts_synthesize",
+        tts_engine: engineId,
+        speak: true,
+      });
+      if (!decision) return;
+      scheduleSaveState();
+      const t0 = Date.now();
+      timer = setInterval(() => {
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        statusEl.innerHTML = `<div class="small">⏳ Синтез (${engineId}): ${sec}с...</div>`;
+      }, 300);
+      setTimeout(pollActivity, 250);
       const resp = await fetch("/api/synthesize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3834,14 +4053,15 @@
         }),
       });
       if (!resp.ok) {
-        const err = await resp.json().catch(() => ({ detail: resp.statusText }));
-        statusEl.innerHTML = `<div class="err">${err.detail}</div>`;
+        const errData = await readJsonSafe(resp);
+        const cls = (resp.status === 499 || errData.cancelled) ? "small" : "err";
+        statusEl.innerHTML = `<div class="${cls}">${formatApiError(resp, errData, "синтез речи")}</div>`;
         return;
       }
       const blob = await resp.blob();
       player.src = URL.createObjectURL(blob);
       player.style.display = "block";
-      player.play();
+      player.play().catch(() => {});
       metricsEl.style.display = "block";
       metricsEl.innerHTML =
         `Движок: <strong>${resp.headers.get("X-Engine")}</strong> · ` +
@@ -3851,9 +4071,11 @@
         `RTF: <strong>${resp.headers.get("X-RTF")}</strong>`;
       statusEl.innerHTML = "";
     } catch (e) {
-      statusEl.innerHTML = `<div class="err">${e}</div>`;
+      statusEl.innerHTML = `<div class="err">${formatFetchException(e, "синтез речи")}</div>`;
     } finally {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
+      window._ttsSubmitting = false;
+      btn.textContent = origLabel;
       btn.disabled = false;
       pollActivity();
     }
@@ -3899,23 +4121,57 @@
   async function sendAudioForSTT(blob, filename) {
     const statusEl = document.getElementById("sttStatus");
     const resEl = document.getElementById("sttResult");
-    statusEl.innerHTML = '<div class="small">Распознаю речь...</div>';
-    const fd = new FormData();
-    fd.append("file", blob, filename);
-    fd.append("engine", document.getElementById("sttEngine").value);
-    fd.append("language", "ru");
-    const resp = await fetch("/api/transcribe", { method: "POST", body: fd });
-    const data = await resp.json();
-    if (!resp.ok) { statusEl.innerHTML = `<div class="err">${data.detail}</div>`; return; }
-    statusEl.innerHTML = "";
-    resEl.style.display = "block";
-    resEl.innerHTML = `<strong>${data.engine}</strong> (${data.elapsed_sec}с):<div style="color:#fff;margin-top:6px;font-size:1rem;">${data.text || "(пусто)"}</div>`;
-    pollActivity();
+    const fileBtn = document.getElementById("transcribeFileBtn");
+    const recBtn = document.getElementById("recBtn");
+    const origFileLabel = fileBtn ? fileBtn.textContent : "";
+    if (fileBtn) { fileBtn.disabled = true; fileBtn.textContent = "⏳ Распознаю..."; }
+    if (recBtn) recBtn.disabled = true;
+    const engineId = document.getElementById("sttEngine").value;
+    const langVal = document.getElementById("sttLang")?.value || "ru";
+    statusEl.innerHTML = engineId === "faster_whisper"
+      ? '<div class="small">⏳ Распознаю речь (Faster-Whisper)... При первом запуске может скачиваться модель (~1.6 ГБ).</div>'
+      : '<div class="small">⏳ Распознаю речь (GigaAM v3)...</div>';
+    setTimeout(pollActivity, 250);
+    try {
+      const fd = new FormData();
+      fd.append("file", blob, filename);
+      fd.append("engine", engineId);
+      fd.append("language", langVal);
+      if (engineId === "faster_whisper") {
+        fd.append("whisper_model", document.getElementById("sttWhisperModel")?.value || "large-v3-turbo");
+        fd.append("task", document.getElementById("sttTask")?.value || "transcribe");
+        fd.append("beam_size", document.getElementById("sttBeamSize")?.value || "5");
+        fd.append("vad_filter", String(Boolean(document.getElementById("sttVadFilter")?.checked ?? true)));
+        fd.append("initial_prompt", document.getElementById("sttInitialPrompt")?.value || "");
+      }
+      const resp = await fetch("/api/transcribe", { method: "POST", body: fd });
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) {
+        const cls = (resp.status === 499 || data.cancelled) ? "small" : "err";
+        statusEl.innerHTML = `<div class="${cls}">${formatApiError(resp, data, "распознавание речи")}</div>`;
+        return;
+      }
+      statusEl.innerHTML = "";
+      resEl.style.display = "block";
+      const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      resEl.innerHTML = `<strong>${esc(data.engine)}</strong> · язык: <strong>${esc(data.language || langVal)}</strong> · <strong>${data.elapsed_sec}с</strong>:<div style="color:#fff;margin-top:6px;font-size:1rem;">${esc(data.text || "(пусто)")}</div>`;
+    } catch (e) {
+      statusEl.innerHTML = `<div class="err">${formatFetchException(e, "распознавание речи")}</div>`;
+    } finally {
+      if (fileBtn) { fileBtn.textContent = origFileLabel; fileBtn.disabled = false; }
+      if (recBtn) recBtn.disabled = false;
+      pollActivity();
+    }
   }
 
   async function transcribeUploadedFile() {
     const f = document.getElementById("sttFile").files[0];
-    if (f) await sendAudioForSTT(f, f.name);
+    if (!f) {
+      document.getElementById("sttStatus").innerHTML = '<div class="err">Сначала выбери аудиофайл или нажми «● Записать с микрофона».</div>';
+      return;
+    }
+    await sendAudioForSTT(f, f.name);
   }
 
   function encodeWav16kMono(chunks, inputSampleRate) {
@@ -5475,7 +5731,7 @@
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
               <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')">🧪 Тест</button>
-              <button class="chip" onclick="runChatRuleNow('${esc(r.id)}')">▶ Проверить сейчас</button>
+              <button class="chip" onclick="runChatRuleNow('${esc(r.id)}', this)">▶ Проверить сейчас</button>
               <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')">✏️ Изменить</button>
               <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить">✕</button>
             </div>
@@ -5612,7 +5868,10 @@
     await refreshVisionAndPcStatus();
   }
 
-  async function runChatRuleNow(ruleId) {
+  async function runChatRuleNow(ruleId, btnEl = null) {
+    if (btnEl && btnEl.disabled) return;
+    const origLabel = btnEl ? btnEl.textContent : "";
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ Проверка..."; }
     const msg = document.getElementById("chatRulesActionMsg");
     msg.innerHTML = '<div class="small">⏳ Открываю чат и выполняю правило (прогресс и кнопка «⏹ СТОП» в верхней полосе)...</div>';
     msg.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -5623,8 +5882,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ force: true }),
       });
-      const data = await resp.json();
-      if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) { msg.innerHTML = `<div class="err">${formatApiError(resp, data, "проверка правила")}</div>`; return; }
       if (data.cancelled) {
         msg.innerHTML = `<div class="small">⏹ Выполнение правила остановлено пользователем.</div>`;
       } else if (data.matched) {
@@ -5634,21 +5893,36 @@
       }
       await refreshChatRules();
       await refreshVisionAndPcStatus();
+    } catch (e) {
+      msg.innerHTML = `<div class="err">${formatFetchException(e, "проверка правила")}</div>`;
     } finally {
+      if (btnEl) { btnEl.textContent = origLabel; btnEl.disabled = false; }
       pollActivity();
     }
   }
 
   async function runDailyDigestNow() {
+    const btn = document.getElementById("digestNowBtn");
+    if (btn && btn.disabled) return;
+    const origLabel = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Дайджест..."; }
     const msg = document.getElementById("chatRulesActionMsg");
     msg.textContent = "📰 Собираю дневную выжимку по выбранным чатам...";
-    const resp = await fetch("/api/chats/digest/now", { method: "POST" });
-    const data = await resp.json();
-    if (!resp.ok) { msg.innerHTML = `<div class="err">${data.detail}</div>`; return; }
-    msg.innerHTML = data.ok
-      ? `<div class="ok-msg">📰 Обработано правил выжимки: ${data.count}. Смотри ленту справа!</div>`
-      : `<div class="err">${data.message}</div>`;
-    await refreshChatRules();
+    setTimeout(pollActivity, 250);
+    try {
+      const resp = await fetch("/api/chats/digest/now", { method: "POST" });
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) { msg.innerHTML = `<div class="err">${formatApiError(resp, data, "дневная выжимка")}</div>`; return; }
+      msg.innerHTML = data.ok
+        ? `<div class="ok-msg">📰 Обработано правил выжимки: ${data.count}. Смотри ленту справа!</div>`
+        : `<div class="err">${data.message || "Не удалось собрать выжимку."}</div>`;
+      await refreshChatRules();
+    } catch (e) {
+      msg.innerHTML = `<div class="err">${formatFetchException(e, "дневная выжимка")}</div>`;
+    } finally {
+      if (btn) { btn.textContent = origLabel; btn.disabled = false; }
+      pollActivity();
+    }
   }
 
   async function clearChatEvents() {
@@ -5798,7 +6072,10 @@
     const speakTarget = document.getElementById("hudSpeakTarget").value;
     const btn = document.getElementById("hudVisionBtn");
     const status = document.getElementById("hudChatStatus");
+    if (btn.disabled) return;
+    const origLabel = btn.textContent;
     btn.disabled = true;
+    btn.textContent = "⏳ Смотрю...";
     status.textContent = "👁️ Делаю скриншот и анализирую экран (Vision LLM)...";
     try {
       const resp = await fetch("/api/vision/screen", {
@@ -5810,9 +6087,9 @@
           speak_target: speakTarget,
         }),
       });
-      const data = await resp.json();
+      const data = await readJsonSafe(resp);
       if (!resp.ok) {
-        status.innerHTML = `<span class="err">${data.detail}</span>`;
+        status.innerHTML = `<span class="err">${formatApiError(resp, data, "анализ экрана")}</span>`;
         return;
       }
       status.textContent = `👁️ Экран проанализирован (${data.model || "Vision"})`;
@@ -5823,8 +6100,9 @@
         audioEl.play().catch(() => {});
       }
     } catch (e) {
-      status.innerHTML = `<span class="err">${e}</span>`;
+      status.innerHTML = `<span class="err">${formatFetchException(e, "анализ экрана")}</span>`;
     } finally {
+      btn.textContent = origLabel;
       btn.disabled = false;
       pollActivity();
     }
@@ -5838,30 +6116,43 @@
   }
 
   async function startLiveVoice() {
-    const decision = await ensureMemoryOrAsk({
-      task_kind: "live_voice",
-      tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
-      speak: document.getElementById("hudSpeakTarget").value !== "none",
-    });
-    if (!decision) return;
+    const startBtn = document.getElementById("hudStartVoiceBtn");
+    if (startBtn && startBtn.disabled) return;
+    if (startBtn) startBtn.disabled = true;
     const msg = document.getElementById("hudVoiceMsg");
-    msg.innerHTML = '<span class="small">⏳ Запускаю живой микрофон...</span>';
-    const inVal = document.getElementById("hudMicSelect").value;
-    const outVal = document.getElementById("hudSpkSelect").value;
-    const resp = await fetch("/api/assistant/voice/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        require_wake_word: document.getElementById("hudWakeWord").checked,
-        web_mode: document.getElementById("hudWebMode").value,
-        speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
-        input_device: inVal !== "" ? parseInt(inVal, 10) : null,
-        output_device: outVal !== "" ? parseInt(outVal, 10) : null,
-      }),
-    });
-    const data = await resp.json();
-    msg.innerHTML = resp.ok ? `<div class="ok-msg">🎙️ ${data.message}</div>` : `<div class="err">${data.detail}</div>`;
-    await refreshAssistantStatus();
+    try {
+      const decision = await ensureMemoryOrAsk({
+        task_kind: "live_voice",
+        tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
+        speak: document.getElementById("hudSpeakTarget").value !== "none",
+      });
+      if (!decision) {
+        if (startBtn) startBtn.disabled = false;
+        return;
+      }
+      msg.innerHTML = '<span class="small">⏳ Запускаю живой микрофон...</span>';
+      const inVal = document.getElementById("hudMicSelect").value;
+      const outVal = document.getElementById("hudSpkSelect").value;
+      const resp = await fetch("/api/assistant/voice/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          require_wake_word: document.getElementById("hudWakeWord").checked,
+          web_mode: document.getElementById("hudWebMode").value,
+          speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
+          input_device: inVal !== "" ? parseInt(inVal, 10) : null,
+          output_device: outVal !== "" ? parseInt(outVal, 10) : null,
+        }),
+      });
+      const data = await readJsonSafe(resp);
+      msg.innerHTML = resp.ok
+        ? `<div class="ok-msg">🎙️ ${data.message}</div>`
+        : `<div class="err">${formatApiError(resp, data, "запуск микрофона")}</div>`;
+      await refreshAssistantStatus();
+    } catch (e) {
+      msg.innerHTML = `<div class="err">${formatFetchException(e, "запуск микрофона")}</div>`;
+      if (startBtn) startBtn.disabled = false;
+    }
   }
 
   async function stopLiveVoice() {
@@ -5881,22 +6172,25 @@
     const input = document.getElementById("hudChatInput");
     const text = (overrideText !== null ? overrideText : input.value).trim();
     if (!text) return;
-    const speakTarget = document.getElementById("hudSpeakTarget").value;
-    const decision = await ensureMemoryOrAsk({
-      task_kind: "assistant_chat",
-      tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
-      speak: speakTarget !== "none",
-    });
-    if (!decision) return;
-    if (overrideText === null) input.value = "";
-
     const btn = document.getElementById("hudSendBtn");
     const status = document.getElementById("hudChatStatus");
+    if (btn.disabled) return;
+    const origLabel = btn.textContent;
     btn.disabled = true;
-    status.textContent = decision.mode === "sequential"
-      ? "🔄 Пошаговый режим: сначала отвечает LLM..."
-      : "⏳ Ассистент думает...";
+    btn.textContent = "⏳ Думаю...";
+    const speakTarget = document.getElementById("hudSpeakTarget").value;
     try {
+      const decision = await ensureMemoryOrAsk({
+        task_kind: "assistant_chat",
+        tts_engine: document.getElementById("hudTtsEngine").value || document.getElementById("ttsEngine").value,
+        speak: speakTarget !== "none",
+      });
+      if (!decision) return;
+      if (overrideText === null) input.value = "";
+
+      status.textContent = decision.mode === "sequential"
+        ? "🔄 Пошаговый режим: сначала отвечает LLM..."
+        : "⏳ Ассистент думает...";
       const resp = await fetch("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -5908,9 +6202,9 @@
           sequential_mode: decision.mode === "sequential",
         }),
       });
-      const data = await resp.json();
+      const data = await readJsonSafe(resp);
       if (!resp.ok) {
-        status.innerHTML = `<span class="err">${data.detail}</span>`;
+        status.innerHTML = `<span class="err">${formatApiError(resp, data, "ответ ассистента")}</span>`;
         return;
       }
       status.textContent = data.used_web_search ? "✅ Ответил с веб-поиском" : "✅ Ответил";
@@ -5921,8 +6215,9 @@
         audioEl.play().catch(() => {});
       }
     } catch (e) {
-      status.innerHTML = `<span class="err">${e}</span>`;
+      status.innerHTML = `<span class="err">${formatFetchException(e, "ответ ассистента")}</span>`;
     } finally {
+      btn.textContent = origLabel;
       btn.disabled = false;
       pollActivity();
       refreshLiveContextSummary();
@@ -6259,14 +6554,25 @@
       const fd = new FormData();
       fd.append("file", wavBlob, "question.wav");
       fd.append("engine", document.getElementById("sttEngine").value || "gigaam_v3");
-      fd.append("language", "ru");
-      const sttResp = await fetch("/api/transcribe", { method: "POST", body: fd });
-      const sttData = await sttResp.json();
-      if (!sttResp.ok || !sttData.text) {
-        status.textContent = "Не удалось расслышать речь, попробуй ещё раз.";
-        return;
+      fd.append("language", document.getElementById("sttLang")?.value || "ru");
+      btn.disabled = true;
+      try {
+        const sttResp = await fetch("/api/transcribe", { method: "POST", body: fd });
+        const sttData = await readJsonSafe(sttResp);
+        if (!sttResp.ok) {
+          status.innerHTML = `<span class="err">${formatApiError(sttResp, sttData, "распознавание фразы")}</span>`;
+          return;
+        }
+        if (!sttData.text) {
+          status.textContent = "Не удалось расслышать речь, попробуй ещё раз.";
+          return;
+        }
+        await sendHudChat(sttData.text);
+      } catch (e) {
+        status.innerHTML = `<span class="err">${formatFetchException(e, "распознавание фразы")}</span>`;
+      } finally {
+        btn.disabled = false;
       }
-      await sendHudChat(sttData.text);
     }
   }
 
@@ -6410,7 +6716,7 @@
       ? consumers.map(c => {
         let actionBtn = "";
         if (isMonitorMode && c.kind === "model" && c.model_id) {
-          actionBtn = `<button class="secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('unload_model', ['${c.model_id}'], null)">🧹 Выгрузить</button>`;
+          actionBtn = `<button class="secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('unload_model', ['${esc(c.model_id)}'], null)">🧹 Выгрузить</button>`;
         } else if (isMonitorMode && c.kind === "external_app" && !c.protected && c.pid > 4 && c.vram_mb >= 200) {
           actionBtn = `<button class="danger" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('close_app', [], ${c.pid})">✕ Закрыть</button>`;
         }
@@ -6420,18 +6726,41 @@
         </div>`;
       }).join("")
       : '<div class="small">Тяжёлых процессов в видеопамяти не обнаружено.</div>';
+
+    const slotsEl = document.getElementById("memModelSlotsList");
+    const slotsSec = document.getElementById("memModelSlotsSection");
+    const slots = state.model_slots || [];
+    if (slotsEl && slotsSec) {
+      if (slots.length) {
+        slotsSec.style.display = "block";
+        slotsEl.innerHTML = slots.map(s => {
+          const badge = s.loaded
+            ? `<span class="badge ok">В памяти${s.vram_mb ? ` · ~${s.vram_mb} МБ` : ""}</span>`
+            : `<span class="badge">Не загружена</span>`;
+          const btn = s.loaded
+            ? `<button class="secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="monitorResolve('unload_model', ['${esc(s.id)}'], null)">🧹 Выгрузить</button>`
+            : `<button class="ghost" style="padding:4px 9px;font-size:0.74rem;" disabled>Свободна</button>`;
+          return `<div class="consumer-row">
+            <span>${esc(s.label)}</span>
+            <span style="display:flex;align-items:center;gap:8px;">${badge}${btn}</span>
+          </div>`;
+        }).join("");
+      } else {
+        slotsSec.style.display = "none";
+      }
+    }
   }
 
   async function openMemoryMonitor() {
     const modal = document.getElementById("memGuardModal");
     document.getElementById("memModalTitle").textContent = "📊 Диспетчер видеопамяти (VRAM) и ОЗУ (RAM)";
     document.getElementById("memModalWarning").textContent =
-      "Здесь видно, какие нейросети и программы сейчас занимают GPU. Выгруженные модели автоматически загрузятся снова, когда понадобятся.";
+      "Здесь видно, какие нейросети и программы сейчас занимают GPU. Вы можете выгрузить любую конкретную модель по одной или все разом — они автоматически загрузятся снова, когда понадобятся.";
     document.getElementById("memModalStatus").textContent = "Обновляю данные...";
     document.getElementById("memOptionsList").innerHTML = `
-      <button class="opt-btn rec" onclick="monitorResolve('unload_all_models', ['acestep','ollama','qwen3_tts'], null)">
-        <div class="opt-title">🧹 Выгрузить все нейросети AIFriend (ACE-Step + Ollama + Qwen3-TTS)</div>
-        <div class="opt-desc">Максимально очистит видеопамять на GPU (например, перед запуском игры или тяжёлой генерации).</div>
+      <button class="opt-btn rec" onclick="monitorResolve('unload_all_models', ['acestep','ollama','qwen3_tts','silero_v5','faster_whisper','gigaam_v3'], null)">
+        <div class="opt-title">🧹 Выгрузить ВСЕ нейросети AIFriend разом (Ollama + ACE-Step + TTS + STT)</div>
+        <div class="opt-desc">Максимально очистит видеопамять на GPU и ОЗУ (например, перед запуском игры или тяжёлой генерации).</div>
       </button>`;
     modal.classList.add("open");
     const state = await fetch("/api/vram/inspect").then(r => r.json());
@@ -6442,18 +6771,22 @@
   async function monitorResolve(action, targets, pid) {
     const stEl = document.getElementById("memModalStatus");
     stEl.textContent = "⏳ Освобождаю память...";
-    const resp = await fetch("/api/vram/resolve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, targets: targets || [], pid }),
-    });
-    const data = await resp.json();
-    if (resp.ok) {
-      renderMemStateInModal(data.state, true);
-      stEl.innerHTML = `<span class="ok-msg">✅ ${(data.actions_taken || []).join(" · ") || "Обновлено"}</span>`;
-      pollActivity();
-    } else {
-      stEl.innerHTML = `<span class="err">${data.detail}</span>`;
+    try {
+      const resp = await fetch("/api/vram/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, targets: targets || [], pid }),
+      });
+      const data = await readJsonSafe(resp);
+      if (resp.ok) {
+        renderMemStateInModal(data.state, true);
+        stEl.innerHTML = `<span class="ok-msg">✅ ${(data.actions_taken || []).join(" · ") || "Обновлено"}</span>`;
+        pollActivity();
+      } else {
+        stEl.innerHTML = `<span class="err">${formatApiError(resp, data, "освобождение памяти")}</span>`;
+      }
+    } catch (e) {
+      stEl.innerHTML = `<span class="err">${formatFetchException(e, "освобождение памяти")}</span>`;
     }
   }
 
@@ -6738,6 +7071,36 @@
       title: "Аудиофайл для расшифровки",
       desc: "Загрузите готовую аудиозапись (голосовое сообщение, интервью, заметку), чтобы получить её текст.",
       ex: "Поддерживаются WAV, MP3, FLAC, OGG.",
+    },
+    sttLang: {
+      title: "Основной язык распознавания",
+      desc: "Явное указание языка заметно повышает точность Faster-Whisper (особенно на коротких фразах 2–5 секунд, где автоопределение иногда ошибается).",
+      ex: "• Русский (ru) — лучший выбор для русской речи (включая заимствования).\n• Автоопределение (auto) — если в записи чередуются разные языки.",
+    },
+    sttWhisperModel: {
+      title: "Размер модели Faster-Whisper",
+      desc: "Определяет баланс между точностью, скоростью и объёмом видеопамяти (при смене модель скачается 1 раз и закэшируется локально).",
+      ex: "• large-v3-turbo (~1.6 ГБ) — максимум качества за ~0.6–1с на RTX 2080 Ti.\n• small (~0.5 ГБ) — если параллельно запущена игра или тяжёлая LLM.",
+    },
+    sttTask: {
+      title: "Режим работы Whisper",
+      desc: "Распознавание на исходном языке или прямой синхронный перевод речи на английский.",
+      ex: "Для обычной диктовки оставь «Распознать речь».",
+    },
+    sttBeamSize: {
+      title: "Качество поиска (beam_size)",
+      desc: "Сколько гипотез расшифровки Whisper сравнивает параллельно.",
+      ex: "5 — оптимально для высокой точности; 1 — чуть быстрее, но возможны опечатки.",
+    },
+    sttVadFilter: {
+      title: "Фильтр тишины (Silero VAD)",
+      desc: "Автоматически вырезает пустые паузы перед распознаванием, чтобы Whisper не придумывал лишних слов в тишине.",
+      ex: "Рекомендуется держать всегда ВКЛ.",
+    },
+    sttInitialPrompt: {
+      title: "Подсказка редких слов и терминов",
+      desc: "Список имён, названий игр, программ и терминов, которые часто встречаются в вашей речи — Whisper будет писать их без искажений.",
+      ex: "Пример: «Найт-сити, Defold, OpenJarvis, Python, RTX 2080 Ti».",
     },
     hudPersonaSelect: {
       title: "Роль (персона) ассистента",
@@ -7124,7 +7487,7 @@
 
 
   // =========================================================================
-  // Slide-Over Drawers + Configurable Equal-Height Centered Block Grid
+  // Slide-Over Drawers + Configurable Resizable / Draggable Block Grid (PC)
   // =========================================================================
   const DEFAULT_LAYOUT = {
     columns: "auto",
@@ -7134,9 +7497,13 @@
     listHeight: "auto",
     uniformHeight: true,
     hiddenBlocks: {},
+    blockOrder: {},
+    blockSizes: {},
   };
-  let layoutPrefs = { ...DEFAULT_LAYOUT };
+  let layoutPrefs = { ...DEFAULT_LAYOUT, hiddenBlocks: {}, blockOrder: {}, blockSizes: {} };
   let uniformHeightTimer = null;
+  let isApplyingLayout = false;
+  let resizeSaveTimer = null;
 
   function loadLayoutPrefs() {
     try {
@@ -7147,6 +7514,8 @@
           ...DEFAULT_LAYOUT,
           ...parsed,
           hiddenBlocks: { ...(parsed.hiddenBlocks || {}) },
+          blockOrder: { ...(parsed.blockOrder || {}) },
+          blockSizes: { ...(parsed.blockSizes || {}) },
         };
       }
     } catch (e) {}
@@ -7155,6 +7524,123 @@
   function persistLayoutPrefs() {
     try { localStorage.setItem("aifriend_layout_prefs", JSON.stringify(layoutPrefs)); } catch (e) {}
     scheduleSaveState();
+  }
+
+  function initBlockDragAndResize() {
+    let draggedCard = null;
+    let draggedGrid = null;
+
+    const styleObserver = new MutationObserver((mutations) => {
+      if (isApplyingLayout) return;
+      let changed = false;
+      for (const m of mutations) {
+        const card = m.target;
+        if (!card || !card.classList || !card.classList.contains("block-card")) continue;
+        const bid = card.dataset.blockId;
+        if (!bid) continue;
+        // Native CSS `resize: both` writes inline `width` / `height` when dragged
+        if (card.style.width || card.style.height) {
+          const rect = card.getBoundingClientRect();
+          if (rect.width >= 260 && rect.height >= 160) {
+            card.classList.add("custom-sized");
+            layoutPrefs.blockSizes = layoutPrefs.blockSizes || {};
+            layoutPrefs.blockSizes[bid] = {
+              w: Math.round(rect.width),
+              h: Math.round(rect.height),
+            };
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        clearTimeout(resizeSaveTimer);
+        resizeSaveTimer = setTimeout(() => {
+          persistLayoutPrefs();
+        }, 250);
+      }
+    });
+
+    document.querySelectorAll(".block-grid").forEach((grid) => {
+      const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+      cards.forEach((card, idx) => {
+        if (card.dataset.origIndex === undefined) {
+          card.dataset.origIndex = String(idx);
+        }
+        styleObserver.observe(card, { attributes: true, attributeFilter: ["style"] });
+
+        const h2 = card.querySelector(".card-head h2");
+        if (h2 && !h2.querySelector(".drag-handle")) {
+          const handle = document.createElement("span");
+          handle.className = "drag-handle";
+          handle.textContent = "⋮⋮";
+          handle.title = "Перетащи блок, чтобы поменять порядок местами";
+          h2.prepend(handle);
+
+          handle.addEventListener("mousedown", () => {
+            card.draggable = true;
+          });
+          handle.addEventListener("mouseup", () => {
+            card.draggable = false;
+          });
+        }
+
+        card.addEventListener("dragstart", (e) => {
+          if (!card.draggable) {
+            e.preventDefault();
+            return;
+          }
+          draggedCard = card;
+          draggedGrid = card.parentElement;
+          card.classList.add("dragging-card");
+          try {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", card.dataset.blockId || "");
+          } catch (err) {}
+        });
+
+        card.addEventListener("dragend", () => {
+          card.draggable = false;
+          card.classList.remove("dragging-card");
+          document.querySelectorAll(".block-card.drag-over-card").forEach(c => c.classList.remove("drag-over-card"));
+          draggedCard = null;
+          draggedGrid = null;
+        });
+
+        card.addEventListener("dragover", (e) => {
+          if (!draggedCard || draggedCard === card || card.parentElement !== draggedGrid) return;
+          e.preventDefault();
+          try { e.dataTransfer.dropEffect = "move"; } catch (err) {}
+          card.classList.add("drag-over-card");
+        });
+
+        card.addEventListener("dragleave", () => {
+          card.classList.remove("drag-over-card");
+        });
+
+        card.addEventListener("drop", (e) => {
+          if (!draggedCard || draggedCard === card || card.parentElement !== draggedGrid) return;
+          e.preventDefault();
+          card.classList.remove("drag-over-card");
+          const rect = card.getBoundingClientRect();
+          const insertAfter = (e.clientX > rect.left + rect.width / 2) || (e.clientY > rect.top + rect.height * 0.7);
+          if (insertAfter) {
+            card.after(draggedCard);
+          } else {
+            card.before(draggedCard);
+          }
+          const tab = draggedGrid.dataset.tab;
+          if (tab) {
+            const newOrder = [...draggedGrid.querySelectorAll(":scope > .block-card[data-block-id]")]
+              .map(c => c.dataset.blockId);
+            layoutPrefs.blockOrder = layoutPrefs.blockOrder || {};
+            layoutPrefs.blockOrder[tab] = newOrder;
+            persistLayoutPrefs();
+            renderLayoutBlockToggles();
+            scheduleUniformHeightSync();
+          }
+        });
+      });
+    });
   }
 
   function openDrawer(drawerId) {
@@ -7269,7 +7755,13 @@
   }
 
   function resetLayoutDefaults() {
-    layoutPrefs = { ...DEFAULT_LAYOUT, hiddenBlocks: {} };
+    layoutPrefs = { ...DEFAULT_LAYOUT, hiddenBlocks: {}, blockOrder: {}, blockSizes: {} };
+    // Restore original DOM order for every grid
+    document.querySelectorAll(".block-grid").forEach(grid => {
+      const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+      cards.sort((a, b) => Number(a.dataset.origIndex || 0) - Number(b.dataset.origIndex || 0));
+      cards.forEach(c => grid.appendChild(c));
+    });
     applyLayoutPrefs(true);
     renderLayoutBlockToggles();
   }
@@ -7300,17 +7792,22 @@
     const panel = document.querySelector(".tab-panel.active");
     if (!panel) return;
     const cards = [...panel.querySelectorAll(".block-card")];
-    cards.forEach(c => { c.style.minHeight = ""; });
-    if (!layoutPrefs.uniformHeight) return;
-    const visible = cards.filter(c => !c.classList.contains("block-hidden") && c.offsetParent !== null);
-    if (visible.length <= 1) return;
-    let maxH = 0;
-    for (const c of visible) {
-      const h = Math.ceil(c.getBoundingClientRect().height);
-      if (h > maxH) maxH = h;
-    }
-    if (maxH > 120) {
-      visible.forEach(c => { c.style.minHeight = `${maxH}px`; });
+    isApplyingLayout = true;
+    try {
+      cards.forEach(c => { c.style.minHeight = ""; });
+      if (!layoutPrefs.uniformHeight) return;
+      const visible = cards.filter(c => !c.classList.contains("block-hidden") && !c.classList.contains("custom-sized") && c.offsetParent !== null);
+      if (visible.length <= 1) return;
+      let maxH = 0;
+      for (const c of visible) {
+        const h = Math.ceil(c.getBoundingClientRect().height);
+        if (h > maxH) maxH = h;
+      }
+      if (maxH > 120) {
+        visible.forEach(c => { c.style.minHeight = `${maxH}px`; });
+      }
+    } finally {
+      isApplyingLayout = false;
     }
   }
 
@@ -7320,48 +7817,88 @@
   }
 
   function applyLayoutPrefs(save = false) {
-    const root = document.documentElement;
-    root.style.setProperty("--block-width", `${layoutPrefs.blockWidth}px`);
-    root.style.setProperty("--grid-gap", `${layoutPrefs.gap}px`);
-    const cw = layoutPrefs.containerWidth >= 1920 ? "100%" : `${layoutPrefs.containerWidth}px`;
-    root.style.setProperty("--container-max", cw);
-    const lhVal = layoutPrefs.listHeight || "auto";
-    root.style.setProperty(
-      "--list-max-h",
-      lhVal === "auto" ? "clamp(360px, 52vh, 660px)" : lhVal
-    );
-    const lhSel = document.getElementById("layoutListHeight");
-    if (lhSel) lhSel.value = lhVal;
+    isApplyingLayout = true;
+    try {
+      const root = document.documentElement;
+      root.style.setProperty("--block-width", `${layoutPrefs.blockWidth}px`);
+      root.style.setProperty("--grid-gap", `${layoutPrefs.gap}px`);
+      const cw = layoutPrefs.containerWidth >= 1920 ? "100%" : `${layoutPrefs.containerWidth}px`;
+      root.style.setProperty("--container-max", cw);
+      const lhVal = layoutPrefs.listHeight || "auto";
+      root.style.setProperty(
+        "--list-max-h",
+        lhVal === "auto" ? "clamp(360px, 52vh, 660px)" : lhVal
+      );
+      const lhSel = document.getElementById("layoutListHeight");
+      if (lhSel) lhSel.value = lhVal;
 
-    document.body.classList.remove("cols-1", "cols-2", "cols-3");
-    if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {
-      document.body.classList.add(`cols-${layoutPrefs.columns}`);
+      document.body.classList.remove("cols-1", "cols-2", "cols-3");
+      if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {
+        document.body.classList.add(`cols-${layoutPrefs.columns}`);
+      }
+
+      document.querySelectorAll(".layout-col-btn").forEach(b => b.classList.remove("active"));
+      const activeColBtn = document.getElementById(`colBtn-${layoutPrefs.columns}`);
+      if (activeColBtn) activeColBtn.classList.add("active");
+
+      const bwInp = document.getElementById("layoutBlockWidth");
+      if (bwInp) {
+        bwInp.value = String(layoutPrefs.blockWidth);
+        document.getElementById("layoutBlockWidthVal").textContent = String(layoutPrefs.blockWidth);
+      }
+      const cwInp = document.getElementById("layoutContainerWidth");
+      if (cwInp) {
+        cwInp.value = String(layoutPrefs.containerWidth);
+        document.getElementById("layoutContainerWidthVal").textContent =
+          layoutPrefs.containerWidth >= 1920 ? "Во весь экран" : `${layoutPrefs.containerWidth} px`;
+      }
+      const gapSel = document.getElementById("layoutGap");
+      if (gapSel) gapSel.value = String(layoutPrefs.gap);
+      const uhChk = document.getElementById("layoutUniformHeight");
+      if (uhChk) uhChk.checked = Boolean(layoutPrefs.uniformHeight);
+
+      // Apply saved block order per tab
+      const savedOrder = layoutPrefs.blockOrder || {};
+      document.querySelectorAll(".block-grid[data-tab]").forEach(grid => {
+        const tab = grid.dataset.tab;
+        const order = savedOrder[tab];
+        if (Array.isArray(order) && order.length) {
+          const map = new Map();
+          grid.querySelectorAll(":scope > .block-card[data-block-id]").forEach(c => map.set(c.dataset.blockId, c));
+          order.forEach(bid => {
+            const el = map.get(bid);
+            if (el) grid.appendChild(el);
+          });
+        }
+      });
+
+      // Apply visibility & custom dragged sizes
+      const savedSizes = layoutPrefs.blockSizes || {};
+      document.querySelectorAll(".block-card[data-block-id]").forEach(c => {
+        const bid = c.dataset.blockId;
+        const hidden = Boolean(layoutPrefs.hiddenBlocks[bid]);
+        c.classList.toggle("block-hidden", hidden);
+        const sz = savedSizes[bid];
+        if (sz && Number(sz.w) >= 260 && Number(sz.h) >= 160) {
+          c.classList.add("custom-sized");
+          c.style.width = `${Math.round(sz.w)}px`;
+          c.style.height = `${Math.round(sz.h)}px`;
+        } else {
+          c.classList.remove("custom-sized");
+          c.style.width = "";
+          c.style.height = "";
+        }
+      });
+
+      // Stretch single visible block full-width on horizontal desktop!
+      document.querySelectorAll(".block-grid").forEach(grid => {
+        const visibleCards = [...grid.querySelectorAll(":scope > .block-card")]
+          .filter(c => !c.classList.contains("block-hidden"));
+        grid.classList.toggle("single-block-grid", visibleCards.length === 1);
+      });
+    } finally {
+      isApplyingLayout = false;
     }
-
-    document.querySelectorAll(".layout-col-btn").forEach(b => b.classList.remove("active"));
-    const activeColBtn = document.getElementById(`colBtn-${layoutPrefs.columns}`);
-    if (activeColBtn) activeColBtn.classList.add("active");
-
-    const bwInp = document.getElementById("layoutBlockWidth");
-    if (bwInp) {
-      bwInp.value = String(layoutPrefs.blockWidth);
-      document.getElementById("layoutBlockWidthVal").textContent = String(layoutPrefs.blockWidth);
-    }
-    const cwInp = document.getElementById("layoutContainerWidth");
-    if (cwInp) {
-      cwInp.value = String(layoutPrefs.containerWidth);
-      document.getElementById("layoutContainerWidthVal").textContent =
-        layoutPrefs.containerWidth >= 1920 ? "Во весь экран" : `${layoutPrefs.containerWidth} px`;
-    }
-    const gapSel = document.getElementById("layoutGap");
-    if (gapSel) gapSel.value = String(layoutPrefs.gap);
-    const uhChk = document.getElementById("layoutUniformHeight");
-    if (uhChk) uhChk.checked = Boolean(layoutPrefs.uniformHeight);
-
-    document.querySelectorAll(".block-card[data-block-id]").forEach(c => {
-      const hidden = Boolean(layoutPrefs.hiddenBlocks[c.dataset.blockId]);
-      c.classList.toggle("block-hidden", hidden);
-    });
 
     scheduleUniformHeightSync();
     if (save) persistLayoutPrefs();
@@ -7383,8 +7920,10 @@
   });
 
   loadLayoutPrefs();
+  initBlockDragAndResize();
   applyLayoutPrefs(false);
   installParamHelpIcons();
+  updateSttEngineUi();
   setTimeout(syncUniformBlockHeights, 500);
   refreshAll().then(() => {
     refreshLiveContextSummary();
