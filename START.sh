@@ -29,4 +29,20 @@ echo "    Все недостающие нейросети и компонент
 echo "    во вкладке 'Мастер настройки' прямо в браузере."
 echo ""
 
-exec .venv/bin/aifriend run --open-ui
+export AIFRIEND_LAUNCHER=1
+OPEN_UI_FLAG="--open-ui"
+
+while true; do
+    set +e
+    .venv/bin/aifriend run $OPEN_UI_FLAG
+    RC=$?
+    set -e
+    if [ "$RC" -eq 42 ]; then
+        echo ""
+        echo "[*] Перезапускаю сервер AIFriend v2..."
+        OPEN_UI_FLAG=""
+        sleep 1
+        continue
+    fi
+    exit "$RC"
+done

@@ -455,7 +455,7 @@ def run_all(
     restart_requested = {"value": False}
     tray_quit_requested = {"value": False}
 
-    def _arm_hard_exit_watchdog(delay_sec: float = 8.0) -> None:
+    def _arm_hard_exit_watchdog(delay_sec: float = 8.0, exit_code: int = 0) -> None:
         """Ensure stray PyTorch/CUDA worker threads can never keep START.bat console hung."""
 
         def _watchdog() -> None:
@@ -464,7 +464,7 @@ def run_all(
                 from aifriend.pc_control.mcp_client import terminate_process_tree
 
                 terminate_process_tree(ollama_proc.pid)
-            os._exit(0)
+            os._exit(exit_code)
 
         threading.Thread(target=_watchdog, daemon=True, name="aifriend-exit-watchdog").start()
 
@@ -477,7 +477,7 @@ def run_all(
                 app_inst.state.tts_mgr.request_cancel_all()
         except Exception:
             pass
-        _arm_hard_exit_watchdog(8.0)
+        _arm_hard_exit_watchdog(8.0, exit_code=0)
         uv_server.should_exit = True
 
     def _request_restart() -> None:
@@ -488,6 +488,8 @@ def run_all(
                 app_inst.state.tts_mgr.request_cancel_all()
         except Exception:
             pass
+        if os.environ.get("AIFRIEND_LAUNCHER") == "1":
+            _arm_hard_exit_watchdog(8.0, exit_code=42)
         uv_server.should_exit = True
 
     tray = (
@@ -518,13 +520,21 @@ def run_all(
             except subprocess.TimeoutExpired:
                 ollama_proc.kill()
         if restart_requested["value"]:
+            if os.environ.get("AIFRIEND_LAUNCHER") == "1":
+                os._exit(42)
             cmd = [sys.executable, "-m", "aifriend.cli", "run"]
             if no_ollama:
                 cmd.append("--no-ollama")
             if no_tray:
                 cmd.append("--no-tray")
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if tray_quit_requested["value"] or restart_requested["value"]:
+            popen_kwargs: dict[str, object] = {}
+            if sys.platform.startswith("win"):
+                popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            else:
+                popen_kwargs["start_new_session"] = True
+            subprocess.Popen(cmd, **popen_kwargs)
+            os._exit(0)
+        if tray_quit_requested["value"]:
             os._exit(0)
 
 
@@ -646,3 +656,7 @@ def setup_wizard(
                     console.print(f"     Решение: {s}")
 
     asyncio.run(_install_all())
+
+
+if __name__ == "__main__":
+    app()

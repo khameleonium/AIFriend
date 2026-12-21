@@ -46,11 +46,24 @@ echo     Все недостающие нейросети и компонент�
 echo     во вкладке "Мастер настройки" прямо в браузере.
 echo.
 
-".venv\Scripts\aifriend.exe" run --open-ui
+set "AIFRIEND_LAUNCHER=1"
+set "OPEN_UI_FLAG=--open-ui"
 
-if errorlevel 1 (
+:run_loop
+".venv\Scripts\aifriend.exe" run !OPEN_UI_FLAG!
+set "EXIT_CODE=!errorlevel!"
+
+if "!EXIT_CODE!"=="42" (
     echo.
-    echo [!] AIFriend завершился с ошибкой. Проверьте сообщение выше.
+    echo [*] Перезапускаю сервер AIFriend v2...
+    set "OPEN_UI_FLAG="
+    timeout /t 1 /nobreak >nul
+    goto run_loop
+)
+
+if not "!EXIT_CODE!"=="0" (
+    echo.
+    echo [!] AIFriend завершился с ошибкой (код !EXIT_CODE!). Проверьте сообщение выше.
     pause
-    exit /b 1
+    exit /b !EXIT_CODE!
 )
