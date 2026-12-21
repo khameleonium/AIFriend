@@ -2075,7 +2075,7 @@
       <div class="drawer-section">
         <div class="drawer-section-title">📚 Готовые шаблоны под каждую задачу (клик — заполнить)</div>
         <div class="style-cats" style="margin:4px 0 8px;">
-          <button type="button" id="rpCat-all" class="cat-chip active" onclick="filterRulePresets('all')">Все (12)</button>
+          <button type="button" id="rpCat-all" class="cat-chip active" onclick="filterRulePresets('all')">Все</button>
           <button type="button" id="rpCat-digest" class="cat-chip" onclick="filterRulePresets('digest')">📰 Выжимки</button>
           <button type="button" id="rpCat-watch_person" class="cat-chip" onclick="filterRulePresets('watch_person')">👤 Слежение</button>
           <button type="button" id="rpCat-trigger" class="cat-chip" onclick="filterRulePresets('trigger')">⚡ Триггеры / Ответы</button>
@@ -2200,7 +2200,10 @@
           <span>🧠 Сделать ИИ-выжимку и отсортировать инфу через Ollama</span>
         </label>
 
-        <label for="ruleSortPrompt">Промпт сортировки / выжимки (для ИИ)</label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <label for="ruleSortPrompt" style="margin-bottom:2px;">Промпт сортировки / выжимки (для ИИ)</label>
+          <button type="button" class="chip" style="padding:2px 8px;font-size:0.74rem;" onclick="resetRuleSortPrompt()" title="Вернуть стандартный универсальный промпт выжимки">↺ Стандартный промпт</button>
+        </div>
         <textarea id="ruleSortPrompt" style="min-height:84px;font-size:0.8rem;"></textarea>
 
         <label for="ruleShellCmd">Выполнить команду / скрипт на ПК (опционально)</label>
@@ -4847,6 +4850,8 @@
   function renderRulePresetsList() {
     const host = document.getElementById("rulePresetsList");
     if (!host) return;
+    const allBtn = document.getElementById("rpCat-all");
+    if (allBtn) allBtn.textContent = `Все (${cachedRulePresets.length})`;
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const filtered = activeRulePresetCat === "all"
@@ -4859,6 +4864,11 @@
       </button>`).join("");
   }
 
+  function resetRuleSortPrompt() {
+    const el = document.getElementById("ruleSortPrompt");
+    if (el && defaultChatSortPrompt) el.value = defaultChatSortPrompt;
+  }
+
   function applyRulePreset(presetId) {
     const p = cachedRulePresets.find(x => x.preset_id === presetId);
     if (!p || !p.rule) return;
@@ -4866,13 +4876,19 @@
     document.getElementById("ruleName").value = r.name || p.title;
     document.getElementById("ruleMode").value = r.mode || "digest";
     renderRuleChatCheckboxes(r.chat_ids || [r.chat_id]);
-    document.getElementById("ruleDialogFilter").value = r.dialog_filter || "";
+    // Preserve already-picked chats if the preset leaves dialog_filter open
+    if (r.dialog_filter) {
+      document.getElementById("ruleDialogFilter").value = r.dialog_filter;
+    }
     document.getElementById("ruleSenderFilter").value = r.sender_filter || "";
     document.getElementById("ruleKeywords").value = Array.isArray(r.keywords) ? r.keywords.join(", ") : (r.keywords || "");
     document.getElementById("ruleUseRegex").checked = Boolean(r.use_regex);
     document.getElementById("ruleMatchLogic").value = r.match_logic || "and";
     document.getElementById("ruleIntervalMin").value = String(r.interval_minutes ?? 15);
     document.getElementById("ruleDailyTime").value = r.daily_time || "";
+    if (r.time_window && document.getElementById("ruleTimeWindow")) {
+      document.getElementById("ruleTimeWindow").value = r.time_window;
+    }
     document.getElementById("ruleActNotify").checked = r.action_notify_hud !== false;
     document.getElementById("ruleActDigest").checked = Boolean(r.action_ai_digest);
     document.getElementById("ruleSortPrompt").value = r.sort_prompt || defaultChatSortPrompt;

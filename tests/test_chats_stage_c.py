@@ -114,7 +114,8 @@ def test_one_line_and_or_not_and_regexp_expressions() -> None:
     )[0] is True
 
     # Curated presets & RegExp helper snippets coverage
-    assert len(CHAT_RULE_PRESETS) >= 13
+    assert len(CHAT_RULE_PRESETS) >= 14
+    assert CHAT_RULE_PRESETS[0]["preset_id"] == "digest_general"
     assert any(p["preset_id"] == "watch_group_specific_people" for p in CHAT_RULE_PRESETS)
     assert len(REGEX_HELPER_SNIPPETS) >= 8
     cats = {p["category"] for p in CHAT_RULE_PRESETS}

@@ -242,6 +242,39 @@ REGEX_HELPER_SNIPPETS: tuple[dict[str, str], ...] = (
 CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
     # --- 1. DIGEST & SORTING ---
     {
+        "preset_id": "digest_general",
+        "category": "digest",
+        "badge": "📰 Базовая",
+        "title": "Общая выжимка и сортировка (универсальный шаблон)",
+        "summary": (
+            "Изначальный универсальный промпт для любых чатов и каналов: "
+            "Срочное / Задачи / Полезные ссылки / Краткое резюме."
+        ),
+        "rule": {
+            "name": "📰 Общая выжимка и сортировка",
+            "mode": "digest",
+            "chat_ids": ["telegram_web"],
+            "dialog_filter": "",
+            "sender_filter": "",
+            "keywords": "",
+            "use_regex": False,
+            "match_logic": "and",
+            "interval_minutes": 0,
+            "daily_time": "21:00",
+            "time_window": "today",
+            "action_notify_hud": True,
+            "action_ai_digest": True,
+            "sort_prompt": (
+                "Разбери сообщения из чата и рассортируй их чётко по блокам:\n"
+                "1) Срочное (где нужен ответ или действие);\n"
+                "2) Задачи и договорённости (с датами/временем, если есть);\n"
+                "3) Полезные ссылки, контакты или файлы;\n"
+                "4) Краткое резюме дня в 2–3 фразах.\n"
+                "Если в каком-то блоке ничего нет — пропусти его. Пиши кратко и по-русски."
+            ),
+        },
+    },
+    {
         "preset_id": "digest_work_evening",
         "category": "digest",
         "badge": "📰 Выжимка",
