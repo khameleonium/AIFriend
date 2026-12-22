@@ -349,6 +349,7 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
 
 def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monkeypatch) -> None:
     import asyncio
+    import datetime
 
     monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
     settings = Settings()
@@ -359,6 +360,7 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
 
     app = create_speech_app(settings)
     eng = app.state.chat_automations
+    today_str = datetime.date.today().strftime("%d.%m.%Y")
     rule = eng.upsert_rule(
         {
             "name": "Мульти-выжимка",
@@ -386,16 +388,16 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
             "dialog_name": dlg,
             "collected_count": 2,
             "total_seen_count": 10,
-            "latest_msg_date": "21.12.2026",
-            "messages_excerpt": f"[21.12.2026] Иван: Сообщение из {dlg} в 14:30",
+            "latest_msg_date": today_str,
+            "messages_excerpt": f"[{today_str}] Иван: Сообщение из {dlg} в 14:30",
         }
 
     sort_calls: list[str] = []
 
     async def _fake_ai_sort(_rule, section_title: str, text: str):
         sort_calls.append(section_title)
-        assert "[21.12.2026]" in text
-        return f"Сводка по {section_title} (21.12.2026 14:30)", ""
+        assert f"[{today_str}]" in text
+        return f"Сводка по {section_title} ({today_str} 14:30)", ""
 
     monkeypatch.setattr(eng.chats_service, "discover_dialog_participants", _fake_discover)
     monkeypatch.setattr(eng, "_run_ai_sort", _fake_ai_sort)
@@ -407,7 +409,7 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
     assert "Рабочий чат" in sort_calls[1]
     assert "💬 Чат 1/2:" in res["summary"]
     assert "💬 Чат 2/2:" in res["summary"]
-    assert "21.12.2026" in res["summary"]
+    assert today_str in res["summary"]
 
     # Strict date filter with 0 messages today MUST NOT call Ollama (0 tokens spent!)
     quiet_rule = eng.upsert_rule(
@@ -492,3 +494,137 @@ def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
     assert p_res["opened_dialog"] == "Школьный чат 5Б"
     assert p_res["participants"] == ["Классный руководитель", "Мария Ивановна"]
     assert "экскурсия" in p_res["messages_excerpt"]
+
+
+def test_strict_date_filter_blocks_old_days_from_max_and_generic_chats(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Regression test: raw MAX web.max.ru innerText must never leak earlier days under 'today'."""
+    import asyncio
+    import datetime
+
+    from aifriend.chats.browser_cdp import build_discover_participants_js
+    from aifriend.chats.date_filter import filter_chat_text_by_date, parse_date_header
+
+    ref_today = datetime.date(2026, 12, 22)
+
+    # 1. Date header parser handles Russian/English dates and ignores normal sentences
+    assert parse_date_header("17 августа", today=ref_today) == datetime.date(2026, 8, 17)
+    assert parse_date_header("14 сентября 2026 г.", today=ref_today) == datetime.date(2026, 9, 14)
+    assert parse_date_header("Понедельник, 14 сентября", today=ref_today) == datetime.date(
+        2026, 9, 14
+    )
+    assert parse_date_header("Сегодня", today=ref_today) == ref_today
+    assert parse_date_header("Вчера", today=ref_today) == datetime.date(2026, 12, 21)
+    assert parse_date_header("14 сентября будет родительское собрание", today=ref_today) is None
+
+    # 2. Exact MAX school chat transcript with ONLY older days -> filtered out completely for today
+    max_raw_old_only = (
+        "Окно чата с 5Б Родительский чат\n"
+        "5Б Родительский чат\n"
+        "17 августа\n"
+        "Алла\n"
+        "Дети на технологии тоже разделены по группам?\n"
+        "17:08\n"
+        "14 сентября\n"
+        "RX\n"
+        "Подскажите пожалуйста по математике нужно было таблицу нарисовать?\n"
+        "14:39\n"
+        "Анастасия Серебриян\n"
+        "А летним детям давали?\n"
+        "16:02\n"
+        "20 сентября\n"
+        "Анна Мандрова\n"
+        "Добрый вечер! Подскажите что на изо брать?\n"
+        "20:19\n"
+    )
+    res_today_empty = filter_chat_text_by_date(
+        max_raw_old_only, time_window="today", today=ref_today
+    )
+    assert res_today_empty["filtered_out_all"] is True
+    assert res_today_empty["text"] == ""
+    assert res_today_empty["latest_date"] == "20.09.2026"
+
+    # 3. Specific date_range keeps ONLY that exact day (14.09.2026) and excludes Aug 17 & Sep 20
+    res_sep14 = filter_chat_text_by_date(
+        max_raw_old_only,
+        time_window="date_range",
+        date_from="2026-09-14",
+        date_to="2026-09-14",
+        today=ref_today,
+    )
+    assert res_sep14["filtered_out_all"] is False
+    assert "RX" in res_sep14["text"] and "Анастасия Серебриян" in res_sep14["text"]
+    assert "Алла" not in res_sep14["text"]
+    assert "Анна Мандрова" not in res_sep14["text"]
+
+    # 4. When today HAS messages, keep ONLY today (sentences mentioning dates stay in today)
+    max_raw_with_today = (
+        max_raw_old_only
+        + "Сегодня\n"
+        + "Классный руководитель\n"
+        + "14 сентября будет перенесена экскурсия, приходите к 10:00.\n"
+        + "09:15\n"
+    )
+    res_today_hit = filter_chat_text_by_date(
+        max_raw_with_today, time_window="today", today=ref_today
+    )
+    assert res_today_hit["filtered_out_all"] is False
+    assert "[22.12.2026]" in res_today_hit["text"]
+    assert "Классный руководитель" in res_today_hit["text"]
+    assert "экскурсия" in res_today_hit["text"]
+    assert "Алла" not in res_today_hit["text"]
+    assert "Анна Мандрова" not in res_today_hit["text"]
+
+    # 5. JS generator no longer falls back to raw innerText when strictDateFilter is true
+    js_code = build_discover_participants_js("5Б Родительский чат", time_window="today")
+    assert "else if (!strictDateFilter || collectedMsgs.size === 0)" not in js_code
+    assert "else if (!strictDateFilter)" in js_code
+
+    # 6. End-to-end automation engine rejects leaked old MAX text & skips Ollama (0 tokens)
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+    app = create_speech_app(settings)
+    eng = app.state.chat_automations
+    rule = eng.upsert_rule(
+        {
+            "name": "5Б",
+            "chat_id": "max_web",
+            "chat_ids": ["max_web"],
+            "mode": "digest",
+            "enabled": True,
+            "dialog_filter": "5Б Родительский чат",
+            "time_window": "today",
+            "action_ai_digest": True,
+            "action_notify_hud": False,
+        }
+    )
+
+    async def _fake_leaked_max(*_args, **_kwargs):
+        return {
+            "dialog_name": "5Б Родительский чат",
+            "collected_count": 0,
+            "total_seen_count": 0,
+            "latest_msg_date": "",
+            "messages_excerpt": max_raw_old_only,
+        }
+
+    ai_called = False
+
+    async def _fail_if_called(*_args, **_kwargs):
+        nonlocal ai_called
+        ai_called = True
+        return "SHOULD NOT RUN", ""
+
+    monkeypatch.setattr(eng.chats_service, "discover_dialog_participants", _fake_leaked_max)
+    monkeypatch.setattr(eng, "_run_ai_sort", _fail_if_called)
+
+    out = asyncio.run(eng.run_rule(rule.id, force=True))
+    assert out["matched"] is False
+    assert ai_called is False
+    assert "0 токенов" in out["message"]
+    assert "20.09.2026" in out["message"]

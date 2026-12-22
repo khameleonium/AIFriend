@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from aifriend.chats.date_filter import filter_chat_text_by_date
 from aifriend.chats.presets import (
     CHAT_RULE_PRESETS,
     REGEX_HELPER_SNIPPETS,
@@ -613,7 +614,27 @@ class ChatAutomationEngine:
                             excerpt = str(p_res.get("messages_excerpt") or "").strip()
                             d_title = str(p_res.get("dialog_name") or dlg_name).strip()
                             cnt = int(p_res.get("collected_count") or 0)
+                            total_seen = int(p_res.get("total_seen_count") or 0)
                             latest_d = str(p_res.get("latest_msg_date") or "").strip()
+                            if excerpt and rule.time_window not in ("all", "last_100"):
+                                py_filt = filter_chat_text_by_date(
+                                    excerpt,
+                                    time_window=rule.time_window,
+                                    date_from=rule.date_from,
+                                    date_to=rule.date_to,
+                                    since_ts=rule.last_checked_at,
+                                )
+                                if py_filt["latest_date"] and not latest_d:
+                                    latest_d = py_filt["latest_date"]
+                                if py_filt["seen_dates_count"] > 0:
+                                    total_seen = max(total_seen, int(py_filt["seen_dates_count"]))
+                                if py_filt["filtered_out_all"]:
+                                    excerpt = ""
+                                    cnt = 0
+                                else:
+                                    excerpt = str(py_filt["text"] or "").strip()
+                                    if cnt == 0 and py_filt["kept_count"] > 0:
+                                        cnt = int(py_filt["kept_count"])
                             cnt_tag = f" · {cnt} сообщ." if cnt > 0 else ""
                             if excerpt and d_title:
                                 section_title = (
@@ -623,7 +644,7 @@ class ChatAutomationEngine:
                                 parts.append(section_body)
                                 collected_chunks.append((section_title, section_body))
                             elif (
-                                int(p_res.get("total_seen_count") or 0) > 0
+                                (total_seen > 0 or bool(p_res.get("status") == "ok"))
                                 and cnt == 0
                                 and rule.time_window not in ("all", "last_100")
                             ):
@@ -644,6 +665,27 @@ class ChatAutomationEngine:
                             ch_entry, summarize=False
                         )
                         chunk = str(read_res.get("snapshot_preview") or "").strip()
+                        if chunk and rule.time_window not in ("all", "last_100"):
+                            py_filt = filter_chat_text_by_date(
+                                chunk,
+                                time_window=rule.time_window,
+                                date_from=rule.date_from,
+                                date_to=rule.date_to,
+                                since_ts=rule.last_checked_at,
+                            )
+                            if py_filt["filtered_out_all"]:
+                                last_hint = (
+                                    f" (последнее сообщение: {py_filt['latest_date']})"
+                                    if py_filt["latest_date"]
+                                    else ""
+                                )
+                                empty_period_notes.append(
+                                    f"ℹ️ {ch_entry.name}: за период «{period_desc}» "
+                                    f"сообщений нет{last_hint}. ИИ не вызывался (0 токенов)."
+                                )
+                                chunk = ""
+                            else:
+                                chunk = str(py_filt["text"] or "").strip()
                         if chunk:
                             section_title = ch_entry.name
                             section_body = f"=== {section_title} ===\n{chunk}"
@@ -655,6 +697,23 @@ class ChatAutomationEngine:
             if not raw_text and (empty_period_notes or diag_notes):
                 rule.last_checked_at = time.time()
                 self._save_rules()
+                msg_summary = "\n".join(empty_period_notes) if empty_period_notes else " | ".join(
+                    diag_notes
+                )
+                if force and empty_period_notes:
+                    self._record_event(
+                        ChatEvent(
+                            id=f"ev_{uuid.uuid4().hex[:8]}",
+                            rule_id=rule.id,
+                            rule_name=rule.name,
+                            chat_name=chat_name,
+                            kind="digest",
+                            summary=msg_summary,
+                            matched_snippet="",
+                            actions_taken=["⏭️ 0 токенов — сообщений за выбранный период нет"],
+                            created_at=time.time(),
+                        )
+                    )
                 return {
                     "matched": False,
                     "message": " | ".join(empty_period_notes or diag_notes),
