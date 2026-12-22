@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import sys
 import threading
@@ -12,6 +13,8 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 def tray_available() -> bool:
@@ -192,7 +195,7 @@ class AIFriendTray:
 
                 slots = act.get("model_slots")
                 if isinstance(slots, list):
-                    self._model_slots = slots
+                    self._model_slots = list(slots)
                     sig = tuple(
                         (str(s.get("id") or ""), int(s.get("vram_mb") or 0) // 100)
                         for s in slots
@@ -200,11 +203,15 @@ class AIFriendTray:
                     )
                     if sig != self._model_slots_sig:
                         self._model_slots_sig = sig
-                        if self._icon is not None:
+                        # On Windows, _Win32SafeTrayIcon rebuilds the native HMENU
+                        # synchronously on the Win32 UI thread inside WM_RBUTTONUP.
+                        # Never call DestroyMenu/CreatePopupMenu from this background
+                        # polling thread on Windows (cross-thread HMENU breaks TrackPopupMenuEx).
+                        if self._icon is not None and not sys.platform.startswith("win"):
                             try:
                                 self._icon.update_menu()
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.warning("Tray update_menu failed: %s", exc)
         finally:
             client.close()
 
@@ -252,7 +259,7 @@ class AIFriendTray:
         self._quit_app()
 
     def _loaded_model_slots(self) -> list[dict[str, Any]]:
-        return [s for s in self._model_slots if s.get("loaded")]
+        return [s for s in list(self._model_slots) if s.get("loaded")]
 
     def _unload_single_model(self, model_id: str, label: str) -> None:
         self._post_bg(
@@ -260,6 +267,14 @@ class AIFriendTray:
             {"action": "unload_model", "targets": [model_id]},
             label=f"🧹 Выгружено: {label}",
         )
+
+    def _make_unload_callback(self, model_id: str, label: str) -> Callable[[], None]:
+        """Build a 0-arg callback compatible with pystray's MenuItem._assert_action."""
+
+        def _callback() -> None:
+            self._unload_single_model(model_id, label)
+
+        return _callback
 
     def _build_unload_menu_items(self) -> Any:
         import pystray
@@ -285,7 +300,7 @@ class AIFriendTray:
             title = f"✅ {label}{mem_tag}"
             yield pystray.MenuItem(
                 title,
-                lambda _ic, _it, _m=mid, _l=label: self._unload_single_model(_m, _l),
+                self._make_unload_callback(mid, label),
             )
 
         yield pystray.Menu.SEPARATOR
@@ -314,14 +329,10 @@ class AIFriendTray:
         if self.on_quit:
             self.on_quit()
 
-    def start_background(self) -> bool:
-        """Start the system tray icon in a daemon thread (non-blocking for uvicorn)."""
-        if not tray_available():
-            return False
-
+    def _build_menu(self) -> Any:
         import pystray
 
-        menu = pystray.Menu(
+        return pystray.Menu(
             pystray.MenuItem(lambda _it: self._status_line, None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
@@ -396,12 +407,56 @@ class AIFriendTray:
             pystray.MenuItem("❌ Выход", lambda: self._quit_app()),
         )
 
-        self._icon = pystray.Icon(
+    def _create_icon(self, menu: Any) -> Any:
+        import pystray
+
+        icon_cls: type[Any] = pystray.Icon
+        if sys.platform.startswith("win") and hasattr(pystray.Icon, "_on_notify"):
+            from pystray._util import win32
+
+            class _Win32SafeTrayIcon(pystray.Icon):
+                """Win32 pystray.Icon subclass that rebuilds HMENU atomically on the UI thread."""
+
+                def _update_menu(self) -> None:
+                    old_handle = getattr(self, "_menu_handle", None)
+                    callbacks: list[Any] = []
+                    try:
+                        hmenu = self._create_menu(self.menu, callbacks)
+                    except Exception as exc:
+                        logger.warning("Tray menu rebuild failed (keeping old menu): %s", exc)
+                        return
+                    if not hmenu:
+                        return
+                    self._menu_handle = (hmenu, callbacks)
+                    if old_handle:
+                        try:
+                            win32.DestroyMenu(old_handle[0])
+                        except Exception:
+                            pass
+
+                def _on_notify(self, wparam: Any, lparam: Any) -> None:
+                    if lparam == win32.WM_RBUTTONUP:
+                        # Refresh dynamic status, pause state, and loaded models right on the
+                        # Win32 message-loop thread immediately before TrackPopupMenuEx.
+                        self._update_menu()
+                    super()._on_notify(wparam, lparam)
+
+            icon_cls = _Win32SafeTrayIcon
+
+        return icon_cls(
             "AIFriend",
             build_tray_icon_image("idle"),
             "AIFriend v2 — Готов",
             menu,
         )
+
+    def start_background(self) -> bool:
+        """Start the system tray icon in a daemon thread (non-blocking for uvicorn)."""
+        if not tray_available():
+            return False
+
+        menu = self._build_menu()
+        self._icon = self._create_icon(menu)
         self._stop_ev.clear()
         self._poll_thread = threading.Thread(
             target=self._poll_loop, daemon=True, name="aifriend-tray-poll"
@@ -411,8 +466,8 @@ class AIFriendTray:
         def _run_icon() -> None:
             try:
                 self._icon.run()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Tray icon loop exited with error: %s", exc)
 
         threading.Thread(target=_run_icon, daemon=True, name="aifriend-tray-icon").start()
         return True

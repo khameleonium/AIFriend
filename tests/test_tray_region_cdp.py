@@ -112,6 +112,52 @@ def test_pause_toggle_and_cdp_status_api(tmp_path: Path, monkeypatch) -> None:
     assert loaded_ids == ["ollama:gemma4-local", "faster_whisper"]
 
 
+def test_tray_menu_builds_with_empty_and_loaded_models() -> None:
+    """Regression test: dynamic unload submenu callbacks must pass pystray._assert_action."""
+    import sys
+
+    from aifriend.ui.tray import AIFriendTray, tray_available
+
+    if not tray_available():
+        return
+
+    tray = AIFriendTray("http://127.0.0.1:8765")
+    menu = tray._build_menu()
+    icon = tray._create_icon(menu)
+
+    # 1) Empty model list (initial state)
+    unload_items_empty = list(tray._build_unload_menu_items())
+    assert len(unload_items_empty) == 1
+    assert unload_items_empty[0].enabled is False
+
+    # 2) Loaded models (previously raised ValueError due to 4-arg lambda in pystray)
+    tray._model_slots = [
+        {
+            "id": "ollama:gemma4-local",
+            "label": "Ollama: gemma4-local",
+            "loaded": True,
+            "vram_mb": 4200,
+        },
+        {"id": "faster_whisper", "label": "Faster-Whisper", "loaded": True, "vram_mb": 1600},
+    ]
+    unload_items_loaded = list(tray._build_unload_menu_items())
+    assert len(unload_items_loaded) == 4  # 2 models + separator + unload-all
+
+    # 3) On Windows, verify native HMENU builds cleanly both before and after models load
+    if sys.platform.startswith("win"):
+        icon._update_menu()
+        h1 = getattr(icon, "_menu_handle", None)
+        assert h1 is not None and h1[0]
+        tray._model_slots = []
+        icon._update_menu()
+        h2 = getattr(icon, "_menu_handle", None)
+        assert h2 is not None and h2[0]
+        # Clean up the native HMENU created outside run()
+        from pystray._util import win32
+
+        win32.DestroyMenu(h2[0])
+
+
 async def test_activity_tracker_cancel_and_hooks() -> None:
     import asyncio
 
