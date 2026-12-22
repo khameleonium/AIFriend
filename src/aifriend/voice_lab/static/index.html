@@ -1541,13 +1541,16 @@
         <div class="card-head">
           <h2>⚡ Сценарии и выжимки</h2>
           <div class="card-tools">
-            <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
+            <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)" title="Создать новое правило выжимки, слежения за контактом или триггера">➕ Правило</button>
             <span style="display:inline-flex;align-items:center;gap:2px;">
-              <button id="runAllRulesBtn" class="success" style="padding:6px 10px;font-size:0.78rem;" onclick="runAllChatRules()">▶ Выполнить все</button>
+              <button id="runAllRulesBtn" class="success" style="padding:6px 10px;font-size:0.78rem;" onclick="runAllChatRules()" title="Выполнить ВСЕ активные правила (выжимки + слежение + триггеры) по очереди сверху вниз">▶ Выполнить все</button>
               <button type="button" class="help-q" data-help-key="runAllRulesBtn" aria-label="Справка: Выполнить все правила">?</button>
             </span>
-            <button id="digestNowBtn" class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
-            <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')">⏹ Стоп</button>
+            <span style="display:inline-flex;align-items:center;gap:2px;">
+              <button id="digestNowBtn" class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()" title="Запустить ТОЛЬКО правила в режиме «Выжимка» (игнорируя слежение и триггеры)">📰 Дайджест</button>
+              <button type="button" class="help-q" data-help-key="digestNowBtn" aria-label="Справка: Дайджест">?</button>
+            </span>
+            <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')" title="Немедленно остановить текущую проверку чатов">⏹ Стоп</button>
             <button type="button" class="ghost" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
         </div>
@@ -6196,11 +6199,11 @@
             ${conds.length ? `<div class="small">Если (${(r.match_logic || "and").toUpperCase()}): ${esc(conds.join(" · "))}</div>` : ""}
             <div class="small">То: ${esc(acts.join(" · ") || "только лог")}</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
-              <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')">🧪 Тест</button>
-              <button class="chip" onclick="runChatRuleNow('${esc(r.id)}', this)">▶ Проверить сейчас</button>
-              <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')">✏️ Изменить</button>
-              <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить">✕</button>
+              <button class="chip" onclick="toggleChatRuleEnabled('${esc(r.id)}')" title="Включить или отключить правило (выключенные пропускаются планировщиком и кнопкой «Выполнить все»)">${r.enabled ? "⏸ Выкл" : "▶ Вкл"}</button>
+              <button class="chip" onclick="testChatRulePrompt('${esc(r.id)}')" title="Проверить работу условий правила на пробном тексте без открытия браузера">🧪 Тест</button>
+              <button class="chip" onclick="runChatRuleNow('${esc(r.id)}', this)" title="Прямо сейчас открыть указанные чаты и выполнить именно это правило">▶ Проверить сейчас</button>
+              <button class="chip" onclick="openChatRuleEditor('${esc(r.id)}')" title="Открыть настройки, чаты, период и промпт этого правила">✏️ Изменить</button>
+              <button class="chip" onclick="deleteChatRule('${esc(r.id)}')" title="Удалить правило">✕</button>
             </div>
           </div>`;
       }).join("")
@@ -7861,9 +7864,14 @@
       ex: "Можно выбрать «Без ограничения», потянуть любой список за нижний угол мышкой или нажать кнопку ⤢ в шапке нужного блока.",
     },
     runAllRulesBtn: {
-      title: "Выполнить все правила за один проход",
-      desc: "Ассистент последовательно пройдётся по всем активным правилам (а если все выключены — по всему списку) строго сверху вниз в порядке приоритета (#1, #2, #3...).",
-      ex: "• Идеально, если ты не держишь программу запущенной весь день, а запускаешь вечером один раз.\n• Меняй очерёдность, перетаскивая правила за значок ⋮⋮ или кнопками ↑ / ↓.\n• Чтобы выполнить только часть правил — отметь их галочками и нажми «▶ Выполнить» на панели выделения.",
+      title: "▶ Выполнить все правила (полный проход)",
+      desc: "Последовательно выполняет ВСЕ активные правила любого типа (выжимки + слежение за контактами + триггеры) строго сверху вниз в порядке приоритета (#1, #2, #3...). Если все правила выключены — пройдётся по всему списку.",
+      ex: "• Идеально для запуска один раз вечером, если не хочешь держать программу включённой весь день.\n• Меняй очерёдность перетаскиванием за ⋮⋮ или кнопками ↑ / ↓.\n• Для запуска только части правил — отметь их галочками и нажми «▶ Выполнить» на панели выделения.\n• Отличие от «📰 Дайджест»: «Выполнить все» прогоняет ВСЕ типы правил, а «Дайджест» — только правила-выжимки.",
+    },
+    digestNowBtn: {
+      title: "📰 Дайджест (только выжимки)",
+      desc: "Быстро запускает ТОЛЬКО правила в режиме «📰 Выжимка и сортировка», пропуская правила слежения за людьми и триггеры со скриптами.",
+      ex: "Удобно, когда хочется быстро получить только текстовую сводку новостей/чатов без запуска триггеров. Если в правиле выбрано несколько чатов, выжимка делается по очереди для каждого чата отдельно с указанием даты и времени.",
     },
   };
 

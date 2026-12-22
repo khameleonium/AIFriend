@@ -347,6 +347,59 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     assert bdel.status_code == 200 and bdel.json()["affected"] == 3
 
 
+def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+
+    app = create_speech_app(settings)
+    eng = app.state.chat_automations
+    rule = eng.upsert_rule(
+        {
+            "name": "Мульти-выжимка",
+            "chat_id": "telegram_web",
+            "chat_ids": ["telegram_web"],
+            "mode": "digest",
+            "enabled": True,
+            "dialog_filter": "Defold Chat, Рабочий чат",
+            "time_window": "24h",
+            "action_ai_digest": True,
+            "action_notify_hud": False,
+        }
+    )
+
+    async def _fake_discover(chat_id: str, dlg: str, *, time_window: str = "today", since_ts=0.0):
+        return {
+            "dialog_name": dlg,
+            "collected_count": 2,
+            "messages_excerpt": f"[21.12.2026] Иван: Сообщение из {dlg} в 14:30",
+        }
+
+    sort_calls: list[str] = []
+
+    async def _fake_ai_sort(_rule, section_title: str, text: str):
+        sort_calls.append(section_title)
+        assert "[21.12.2026]" in text
+        return f"Сводка по {section_title} (21.12.2026 14:30)", ""
+
+    monkeypatch.setattr(eng.chats_service, "discover_dialog_participants", _fake_discover)
+    monkeypatch.setattr(eng, "_run_ai_sort", _fake_ai_sort)
+
+    res = asyncio.run(eng.run_rule(rule.id, force=True))
+    assert res["matched"] is True
+    assert len(sort_calls) == 2
+    assert "Defold Chat" in sort_calls[0]
+    assert "Рабочий чат" in sort_calls[1]
+    assert "💬 Чат 1/2:" in res["summary"]
+    assert "💬 Чат 2/2:" in res["summary"]
+    assert "21.12.2026" in res["summary"]
+
+
 def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
     from aifriend.chats.browser_cdp import parse_discover_payload
     from aifriend.chats.service import extract_dialogs_from_snapshot

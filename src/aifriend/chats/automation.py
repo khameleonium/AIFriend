@@ -33,6 +33,8 @@ DEFAULT_SORT_PROMPT = (
     "2) Задачи и договорённости (с датами/временем, если есть);\n"
     "3) Полезные ссылки, контакты или файлы;\n"
     "4) Краткое резюме дня в 2–3 фразах.\n"
+    "Возле каждого упоминаемого сообщения ОБЯЗАТЕЛЬНО указывай автора, дату и время "
+    "(ДД.ММ.ГГГГ ЧЧ:ММ), если они есть в тексте. "
     "Если в каком-то блоке ничего нет — пропусти его. Пиши кратко и по-русски."
 )
 
@@ -469,7 +471,13 @@ class ChatAutomationEngine:
 
     async def _run_ai_sort(self, rule: ChatRule, chat_name: str, text: str) -> tuple[str, str]:
         """Return ``(summary_text, error_text)`` from Ollama chat sorting/digest."""
-        prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+        base_prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+        date_rule = (
+            "\n\nОБЯЗАТЕЛЬНОЕ ТРЕБОВАНИЕ ФОРМАТА: возле каждого сообщения/пункта "
+            "указывай автора, дату (ДД.ММ.ГГГГ) и время (ЧЧ:ММ) из исходного текста "
+            "(даты указаны в квадратных скобках [ДД.ММ.ГГГГ])."
+        )
+        prompt = base_prompt + ("" if "ДД.ММ.ГГГГ" in base_prompt else date_rule)
         base_url = self.settings.ollama.base_url.rstrip("/")
         try:
             async with httpx.AsyncClient(timeout=180.0) as client:
@@ -545,8 +553,10 @@ class ChatAutomationEngine:
         )
         is_dry_test = sample_text is not None
 
+        collected_chunks: list[tuple[str, str]] = []
         if is_dry_test:
             raw_text = str(sample_text or "")
+            collected_chunks.append((chat_name, raw_text))
         else:
             if not resolved_chats:
                 raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
@@ -562,7 +572,7 @@ class ChatAutomationEngine:
             cached_map = self.chats_service.get_cached_dialogs()
             for ch_entry in resolved_chats:
                 if target_dialogs:
-                    for dlg_name in target_dialogs[:5]:
+                    for dlg_name in target_dialogs[:10]:
                         # Skip a messenger if another messenger in this rule already has this
                         # dialog cached AND this messenger's cached list does not contain it.
                         ch_cache = [x.lower() for x in cached_map.get(ch_entry.id, [])]
@@ -593,10 +603,14 @@ class ChatAutomationEngine:
                                     if cnt == 0 and rule.time_window != "last_100"
                                     else ""
                                 )
-                                parts.append(
-                                    f"=== {ch_entry.name} / {d_title} "
-                                    f"({rule.time_window}{cnt_tag}) ==={note_zero}\n{excerpt}"
+                                section_title = (
+                                    f"{ch_entry.name} — {d_title} ({rule.time_window}{cnt_tag})"
                                 )
+                                section_body = (
+                                    f"=== {section_title} ==={note_zero}\n{excerpt}"
+                                )
+                                parts.append(section_body)
+                                collected_chunks.append((section_title, section_body))
                             elif p_res.get("message"):
                                 diag_notes.append(f"{ch_entry.name}: {p_res['message']}")
                         except Exception as exc:
@@ -608,7 +622,10 @@ class ChatAutomationEngine:
                         )
                         chunk = str(read_res.get("snapshot_preview") or "").strip()
                         if chunk:
-                            parts.append(f"=== {ch_entry.name} ===\n{chunk}")
+                            section_title = ch_entry.name
+                            section_body = f"=== {section_title} ===\n{chunk}"
+                            parts.append(section_body)
+                            collected_chunks.append((section_title, section_body))
                     except Exception as exc:
                         diag_notes.append(f"{ch_entry.name}: {exc}")
             raw_text = "\n\n".join(parts)
@@ -652,13 +669,44 @@ class ChatAutomationEngine:
         )
 
         if rule.action_ai_digest:
-            sorted_text, ai_error = await self._run_ai_sort(rule, chat_name, raw_text)
-            if sorted_text:
-                summary = sorted_text + no_dialog_tip
-                actions_taken.append("🧠 ИИ-сортировка / выжимка")
-            elif ai_error:
-                summary = f"❌ {ai_error}\n\nФрагмент собранных сообщений:\n{snippet[:600]}"
-                actions_taken.append("⚠️ Ошибка ИИ-выжимки (Ollama)")
+            # Summarize ONE chat at a time so every chat has a clear header & full context!
+            chunks_to_sort = collected_chunks or [(chat_name, raw_text)]
+            if len(chunks_to_sort) > 1:
+                section_outputs: list[str] = []
+                section_errors: list[str] = []
+                total_ch = len(chunks_to_sort)
+                for idx, (sec_title, sec_body) in enumerate(chunks_to_sort, start=1):
+                    sec_matched, _ = evaluate_text_against_rule(rule, sec_body)
+                    if not sec_matched:
+                        continue
+                    sorted_one, err_one = await self._run_ai_sort(rule, sec_title, sec_body)
+                    header = (
+                        f"════════════════════════════\n"
+                        f"💬 Чат {idx}/{total_ch}: {sec_title}\n"
+                        f"════════════════════════════"
+                    )
+                    if sorted_one:
+                        section_outputs.append(f"{header}\n{sorted_one}")
+                    elif err_one:
+                        section_errors.append(f"{sec_title}: {err_one}")
+                        section_outputs.append(f"{header}\n❌ {err_one}")
+                if section_outputs:
+                    summary = "\n\n".join(section_outputs) + no_dialog_tip
+                    actions_taken.append(
+                        f"🧠 ИИ-сортировка / выжимка (чатов по очереди: {len(section_outputs)})"
+                    )
+                if section_errors and len(section_errors) == len(section_outputs):
+                    ai_error = " | ".join(section_errors)
+            else:
+                sec_title, sec_body = chunks_to_sort[0]
+                sorted_text, ai_error = await self._run_ai_sort(rule, sec_title, sec_body)
+                if sorted_text:
+                    prefix_hdr = f"💬 Чат: {sec_title}\n\n" if not is_dry_test else ""
+                    summary = prefix_hdr + sorted_text + no_dialog_tip
+                    actions_taken.append("🧠 ИИ-сортировка / выжимка")
+                elif ai_error:
+                    summary = f"❌ {ai_error}\n\nФрагмент собранных сообщений:\n{snippet[:600]}"
+                    actions_taken.append("⚠️ Ошибка ИИ-выжимки (Ollama)")
 
         if rule.action_shell_cmd:
             outcome = await self.pc_executor.execute_tool(
