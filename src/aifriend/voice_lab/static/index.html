@@ -303,11 +303,11 @@
     }
 
     .card-head {
+      position: relative;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
       padding-bottom: 12px;
       margin-bottom: 12px;
       border-bottom: 1px solid var(--border);
@@ -317,9 +317,26 @@
       font-size: 0.98rem;
       font-weight: 700;
       letter-spacing: -0.01em;
-      display: inline-flex;
+      display: flex;
       align-items: center;
       gap: 7px;
+      min-width: 0;
+      line-height: 1.3;
+    }
+    .card-head:has(.card-expand-btn) h2 {
+      padding-right: 36px;
+    }
+    .card-expand-btn {
+      position: absolute;
+      top: -2px;
+      right: 0;
+      padding: 4px 8px;
+      min-width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
     }
     .card-tools {
       display: flex;
@@ -1305,8 +1322,9 @@
     <div class="block-grid" data-tab="music">
       <article class="block-card" data-block-id="music-studio" data-block-title="Генерация музыки (ACE-Step 1.5)">
         <div class="card-head">
-          <h2>🎵 Студия музыки <span id="musicEngineBadge" class="badge off">Проверка...</span></h2>
+          <h2>🎵 Студия музыки</h2>
           <div class="card-tools">
+            <span id="musicEngineBadge" class="badge off">Проверка...</span>
             <button id="startMusicBtn" class="secondary" onclick="startAceStepServer()">⚡ Старт ACE-Step</button>
             <button class="ghost" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Параметры и пресеты</button>
           </div>
@@ -1495,10 +1513,11 @@
 
       <article class="block-card" data-block-id="music-styles" data-block-title="Библиотека стилей">
         <div class="card-head">
-          <h2>📚 Библиотека стилей <span id="styleCountBadge" class="badge">...</span></h2>
+          <h2>📚 Библиотека стилей</h2>
+          <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('styleLibraryList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
+            <span id="styleCountBadge" class="badge">...</span>
             <button class="ghost" onclick="mixRandomStyles()">🎲 Случайный микс</button>
-            <button type="button" class="ghost" onclick="toggleListExpand('styleLibraryList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
         </div>
         <div class="card-body">
@@ -1511,10 +1530,10 @@
       <article class="block-card" data-block-id="music-gallery" data-block-title="Галерея треков">
         <div class="card-head">
           <h2>📀 Галерея треков</h2>
+          <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('tracksList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
             <button class="ghost" onclick="openStorageFolder('music')" title="Открыть папку с готовыми треками data/music/">📂 Папка</button>
             <button class="ghost" onclick="openStorageFolder('acestep_outputs')" title="Открыть папку остаточных файлов ACE-Step">🧹 Кэш</button>
-            <button type="button" class="ghost" onclick="toggleListExpand('tracksList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshMusic()" title="Обновить список треков">↻</button>
           </div>
         </div>
@@ -1748,6 +1767,7 @@
       <article class="block-card" data-block-id="chats-rules" data-block-title="Сценарии, слежение и выжимки (Если → То)">
         <div class="card-head">
           <h2>⚡ Сценарии и выжимки</h2>
+          <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
             <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)" title="Создать новое правило выжимки, слежения за контактом или триггера">➕ Правило</button>
             <span style="display:inline-flex;align-items:center;gap:2px;">
@@ -1759,7 +1779,6 @@
               <button type="button" class="help-q" data-help-key="digestNowBtn" aria-label="Справка: Дайджест">?</button>
             </span>
             <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')" title="Немедленно остановить текущую проверку чатов">⏹ Стоп</button>
-            <button type="button" class="ghost" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           </div>
         </div>
         <div class="card-body">
@@ -1812,8 +1831,8 @@
       <article class="block-card" data-block-id="chats-events" data-block-title="Лента выжимок и событий">
         <div class="card-head">
           <h2>📰 Лента выжимок и событий</h2>
+          <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('chatEventsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
-            <button type="button" class="ghost" onclick="toggleListExpand('chatEventsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshChatRules()" title="Обновить ленту">↻</button>
             <button class="ghost" onclick="clearChatEvents()" title="Очистить историю событий">🧹 Очистить</button>
           </div>
@@ -1828,9 +1847,9 @@
       <article class="block-card" data-block-id="chats-web-list" data-block-title="Веб-чаты (MAX, Telegram, WhatsApp, свои URL)">
         <div class="card-head">
           <h2>🌐 Веб-чаты (профиль)</h2>
+          <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('webChatsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
             <span id="chatsProfileBadge" class="badge">Профиль...</span>
-            <button type="button" class="ghost" onclick="toggleListExpand('webChatsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
             <button class="ghost" onclick="refreshChats()" title="Обновить список чатов">↻</button>
           </div>
         </div>
