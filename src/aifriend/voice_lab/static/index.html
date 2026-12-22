@@ -337,6 +337,42 @@
       margin-top: auto;
       padding-top: 12px;
     }
+    .block-fill {
+      flex: 1 1 auto;
+      min-height: 140px;
+      max-height: var(--list-max-h, clamp(360px, 52vh, 660px));
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    /* Proportional inner content scaling when a block is resized or auto-stretched */
+    .block-card.custom-sized .card-body,
+    .block-card.uniform-stretched .card-body {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+    .block-card.custom-sized .card-body {
+      overflow-y: auto;
+    }
+    .block-card.custom-sized .block-fill,
+    .block-card.custom-sized .style-list,
+    .block-card.custom-sized .tracks-scroll,
+    .block-card.custom-sized .hud-feed,
+    .block-card.uniform-stretched .block-fill,
+    .block-card.uniform-stretched .style-list,
+    .block-card.uniform-stretched .tracks-scroll,
+    .block-card.uniform-stretched .hud-feed {
+      flex: 1 1 0 !important;
+      min-height: 110px !important;
+      max-height: none !important;
+      height: auto !important;
+      resize: none;
+    }
+    .block-card.custom-sized textarea.block-fill-text,
+    .block-card.uniform-stretched textarea.block-fill-text {
+      flex: 1 1 120px !important;
+      min-height: 90px !important;
+      max-height: none !important;
+    }
 
     /* ================= FORM CONTROLS & BUTTONS ================= */
     label {
@@ -942,7 +978,7 @@
           </div>
 
           <label for="ttsText">Текст для озвучки</label>
-          <textarea id="ttsText" style="flex:1;min-height:110px;" oninput="scheduleSaveState()">Привет! Это тест голосового движка AIFriend v2. Теперь я говорю естественно и умею клонировать голос локально.</textarea>
+          <textarea id="ttsText" class="block-fill-text" style="flex:1;min-height:110px;" oninput="scheduleSaveState()">Привет! Это тест голосового движка AIFriend v2. Теперь я говорю естественно и умею клонировать голос локально.</textarea>
 
           <div id="ttsStatus"></div>
           <audio id="audioPlayer" controls style="display:none;"></audio>
@@ -985,7 +1021,7 @@
           <div id="uploadStatus"></div>
 
           <div class="preset-bar-title" style="margin-top:16px;">Сохранённые образцы (voices/)</div>
-          <div id="voicesList" class="small" style="flex:1;overflow-y:auto;max-height:360px;">Загрузка...</div>
+          <div id="voicesList" class="block-fill small">Загрузка...</div>
         </div>
       </article>
     </div>
@@ -1133,7 +1169,7 @@
           <input id="musicPrompt" value="atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood" oninput="scheduleSaveState()" />
 
           <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — или пусто для инструментала)</label>
-          <textarea id="musicLyrics" style="flex:1;min-height:170px;" oninput="scheduleSaveState()">[intro]
+          <textarea id="musicLyrics" class="block-fill-text" style="flex:1;min-height:170px;" oninput="scheduleSaveState()">[intro]
 
 [verse]
 Огни витрин в стекле машин,
@@ -1292,7 +1328,7 @@
           <div id="sttEngineHint" class="small" style="margin-top:6px;"></div>
 
           <div id="sttStatus"></div>
-          <div id="sttResult" class="metrics" style="display:none;flex:1;"></div>
+          <div id="sttResult" class="metrics block-fill" style="display:none;"></div>
         </div>
         <div class="card-footer">
           <div class="row">
@@ -1403,7 +1439,7 @@
             <button class="chip" onclick="quickPcTool('pc_launch_app', {app_name:'калькулятор'})">🧮 Тест (Калькулятор)</button>
           </div>
 
-          <div id="hudPcQuickOut" class="metrics" style="display:none;flex:1;overflow-y:auto;"></div>
+          <div id="hudPcQuickOut" class="metrics block-fill" style="display:none;"></div>
         </div>
         <div class="card-footer">
           <div id="hudMcpSummary" class="small">MCP-серверы: загрузка...</div>
@@ -1558,7 +1594,7 @@
             </div>
           </div>
           <label for="chatMessageInput">Текст сообщения</label>
-          <textarea id="chatMessageInput" style="min-height:68px;" placeholder="Перед отправкой обязательно спрошу подтверждение!"></textarea>
+          <textarea id="chatMessageInput" class="block-fill-text" style="min-height:68px;" placeholder="Перед отправкой обязательно спрошу подтверждение!"></textarea>
 
           <div class="row" style="margin-top:8px;">
             <button onclick="sendWebChatWithConfirm()">🛡️ Запросить отправку</button>
@@ -1566,7 +1602,7 @@
           </div>
           <div id="chatsPendingBox" class="pending-box"></div>
           <div id="chatsActionMsg" class="small" style="margin-top:6px;"></div>
-          <div id="chatsReadResult" class="metrics" style="display:none;max-height:150px;overflow-y:auto;"></div>
+          <div id="chatsReadResult" class="metrics block-fill" style="display:none;"></div>
 
           <details class="recipe-details" style="margin-top:12px;">
             <summary>🤖 Нативные каналы OpenJarvis (Telegram Bot / WhatsApp Baileys)</summary>
@@ -1606,7 +1642,7 @@
         <div class="card-body">
           <div id="setupOverviewText" class="small">Проверяю систему...</div>
           <div id="setupActionMsg" class="small"></div>
-          <div id="setupCards" class="setup-grid" style="flex:1;overflow-y:auto;max-height:600px;padding-right:4px;">Загрузка диагностики...</div>
+          <div id="setupCards" class="setup-grid block-fill">Загрузка диагностики...</div>
         </div>
       </article>
 
@@ -1619,7 +1655,7 @@
         </div>
         <div class="card-body">
           <div id="modelMgrMsg" class="small"></div>
-          <div class="model-mgr-grid" style="flex:1;overflow-y:auto;max-height:600px;padding-right:4px;">
+          <div class="model-mgr-grid block-fill">
             <div class="preset-bar" style="margin:0;">
               <div class="preset-bar-title">🧠 Языковые и Vision-модели (Ollama)</div>
               <div id="ollamaInstalledList" class="small" style="margin-bottom:8px;">Загрузка...</div>
@@ -1655,7 +1691,7 @@
             Открывай рабочие и временные папки в проводнике в 1 клик, чтобы смотреть, переносить или удалять остаточные файлы.
           </div>
           <div id="storageActionMsg" class="small"></div>
-          <div id="storageFoldersList" class="small" style="flex:1;overflow-y:auto;max-height:560px;padding-right:4px;">Загрузка папок...</div>
+          <div id="storageFoldersList" class="small block-fill">Загрузка папок...</div>
         </div>
       </article>
     </div>
@@ -7602,6 +7638,13 @@
   let uniformHeightTimer = null;
   let isApplyingLayout = false;
   let resizeSaveTimer = null;
+  let blockStyleObserver = null;
+
+  function flushProgrammaticStyleMutations() {
+    if (blockStyleObserver) {
+      try { blockStyleObserver.takeRecords(); } catch (e) {}
+    }
+  }
 
   function loadLayoutPrefs() {
     try {
@@ -7628,7 +7671,7 @@
     let draggedCard = null;
     let draggedGrid = null;
 
-    const styleObserver = new MutationObserver((mutations) => {
+    blockStyleObserver = new MutationObserver((mutations) => {
       if (isApplyingLayout) return;
       let changed = false;
       for (const m of mutations) {
@@ -7640,6 +7683,7 @@
         if (card.style.width || card.style.height) {
           const rect = card.getBoundingClientRect();
           if (rect.width >= 260 && rect.height >= 160) {
+            card.classList.remove("uniform-stretched");
             card.classList.add("custom-sized");
             layoutPrefs.blockSizes = layoutPrefs.blockSizes || {};
             layoutPrefs.blockSizes[bid] = {
@@ -7664,7 +7708,7 @@
         if (card.dataset.origIndex === undefined) {
           card.dataset.origIndex = String(idx);
         }
-        styleObserver.observe(card, { attributes: true, attributeFilter: ["style"] });
+        blockStyleObserver.observe(card, { attributes: true, attributeFilter: ["style"] });
 
         const h2 = card.querySelector(".card-head h2");
         if (h2 && !h2.querySelector(".drag-handle")) {
@@ -7892,19 +7936,31 @@
     const cards = [...panel.querySelectorAll(".block-card")];
     isApplyingLayout = true;
     try {
-      cards.forEach(c => { c.style.minHeight = ""; });
+      cards.forEach(c => {
+        c.style.minHeight = "";
+        c.classList.remove("uniform-stretched");
+        if (!c.classList.contains("custom-sized")) {
+          c.style.height = "";
+        }
+      });
       if (!layoutPrefs.uniformHeight) return;
       const visible = cards.filter(c => !c.classList.contains("block-hidden") && !c.classList.contains("custom-sized") && c.offsetParent !== null);
       if (visible.length <= 1) return;
       let maxH = 0;
+      const heights = new Map();
       for (const c of visible) {
         const h = Math.ceil(c.getBoundingClientRect().height);
+        heights.set(c, h);
         if (h > maxH) maxH = h;
       }
       if (maxH > 120) {
-        visible.forEach(c => { c.style.minHeight = `${maxH}px`; });
+        visible.forEach(c => {
+          c.style.height = `${maxH}px`;
+          c.classList.add("uniform-stretched");
+        });
       }
     } finally {
+      flushProgrammaticStyleMutations();
       isApplyingLayout = false;
     }
   }
@@ -7995,6 +8051,7 @@
         grid.classList.toggle("single-block-grid", visibleCards.length === 1);
       });
     } finally {
+      flushProgrammaticStyleMutations();
       isApplyingLayout = false;
     }
 
