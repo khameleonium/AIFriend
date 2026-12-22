@@ -453,13 +453,37 @@ class AceStepClient:
         lin_py = self.install_dir / ".venv" / "bin" / "python"
         return win_py.is_file() or lin_py.is_file()
 
+    def is_starting(self) -> bool:
+        """Return True when the managed sidecar subprocess is alive (booting or running)."""
+        return self._proc is not None and self._proc.poll() is None
+
     async def is_running(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=3.5) as client:
                 resp = await client.get(f"{self.base_url}/health")
                 return resp.status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def ensure_running(self, *, timeout_sec: float = 90.0) -> bool:
+        """
+        Ensure ACE-Step 1.5 API is reachable: if stopped, launch the sidecar automatically
+        and wait until ``/health`` returns HTTP 200 (or the process exits / times out).
+        """
+        if await self.is_running():
+            return True
+        if not self.is_installed():
+            return False
+        if not self.start_sidecar():
+            return False
+        deadline = time.monotonic() + max(5.0, float(timeout_sec))
+        while time.monotonic() < deadline:
+            if await self.is_running():
+                return True
+            if self._proc is not None and self._proc.poll() is not None:
+                return False
+            await asyncio.sleep(1.0)
+        return await self.is_running()
 
     async def get_vram_stats(self) -> dict[str, Any]:
         """Query exact VRAM usage from our ACE-Step runner endpoint."""

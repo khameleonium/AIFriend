@@ -4134,6 +4134,16 @@
       `<div class="ok-msg">🎲 Случайный кроссовер: <strong>${cachedStyles[i].name}</strong> + <strong>${cachedStyles[j].name}</strong>!</div>`;
   }
 
+  let _musicBootPollTimer = null;
+
+  function scheduleMusicBootPoll() {
+    if (_musicBootPollTimer) return;
+    _musicBootPollTimer = setTimeout(async () => {
+      _musicBootPollTimer = null;
+      await refreshMusic();
+    }, 2500);
+  }
+
   async function refreshMusic() {
     const [ms, tr] = await Promise.all([
       fetch("/api/music/status").then(r => r.json()),
@@ -4144,15 +4154,22 @@
     const msg = document.getElementById("musicServerMsg");
     const startBtn = document.getElementById("startMusicBtn");
     if (ms.running) {
+      if (_musicBootPollTimer) { clearTimeout(_musicBootPollTimer); _musicBootPollTimer = null; }
       badge.textContent = "ACE-Step 1.5 ГОТОВ ✅";
       badge.className = "badge ok";
       startBtn.disabled = true;
       msg.textContent = `API активен (${ms.base_url}) · Веса: ${ms.checkpoints_dir}`;
+    } else if (ms.starting) {
+      badge.textContent = "⏳ Запускается...";
+      badge.className = "badge";
+      startBtn.disabled = true;
+      msg.textContent = `Сервер ACE-Step 1.5 загружается (обычно 10–25 сек)...`;
+      scheduleMusicBootPoll();
     } else if (ms.installed && ms.venv_ready) {
-      badge.textContent = "Установлен (не запущен)";
+      badge.textContent = "Установлен (автозапуск при генерации)";
       badge.className = "badge";
       startBtn.disabled = false;
-      msg.textContent = `Нажми «Запустить сервер ACE-Step 1.5» · Веса: ${ms.checkpoints_dir}`;
+      msg.textContent = `Запустится автоматически при нажатии «Сгенерировать» (или вручную кнопкой) · Веса: ${ms.checkpoints_dir}`;
     } else if (ms.installed) {
       badge.textContent = "Установка окружения...";
       badge.className = "badge";
@@ -4307,11 +4324,25 @@
 
   async function startAceStepServer() {
     const msg = document.getElementById("musicServerMsg");
-    msg.innerHTML = '<span class="small">⏳ Запускаю ACE-Step 1.5 API сервер...</span>';
-    const resp = await fetch("/api/music/server/start", { method: "POST" });
-    const data = await resp.json();
-    msg.innerHTML = resp.ok ? `<div class="ok-msg">${data.message}</div>` : `<div class="err">${data.detail}</div>`;
-    setTimeout(refreshMusic, 4000);
+    const startBtn = document.getElementById("startMusicBtn");
+    const badge = document.getElementById("musicEngineBadge");
+    if (startBtn) startBtn.disabled = true;
+    if (badge) { badge.textContent = "⏳ Запускается..."; badge.className = "badge"; }
+    msg.innerHTML = '<span class="small">⏳ Запускаю ACE-Step 1.5 API сервер (обычно 10–25 сек, статус обновится автоматически)...</span>';
+    try {
+      const resp = await fetch("/api/music/server/start", { method: "POST" });
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) {
+        msg.innerHTML = `<div class="err">${formatApiError(resp, data, "запуск ACE-Step")}</div>`;
+        if (startBtn) startBtn.disabled = false;
+        return;
+      }
+      msg.innerHTML = `<div class="ok-msg">${data.message}</div>`;
+      scheduleMusicBootPoll();
+    } catch (e) {
+      msg.innerHTML = `<div class="err">${formatFetchException(e, "запуск ACE-Step")}</div>`;
+      if (startBtn) startBtn.disabled = false;
+    }
   }
 
   async function generateLyricsAI() {
@@ -4365,7 +4396,7 @@
       const decision = await ensureMemoryOrAsk({ task_kind: "music_generate" });
       if (!decision) return;
       scheduleSaveState();
-      status.innerHTML = '<div class="small">⏳ Задача отправляется на сервер ACE-Step 1.5...</div>';
+      status.innerHTML = '<div class="small">⏳ Подготовка и автозапуск сервера ACE-Step 1.5 (если не запущен) + отправка задачи...</div>';
       const bpmRaw = document.getElementById("musicBpm").value.trim();
       const seedRaw = document.getElementById("musicSeed").value.trim();
       const shiftRaw = parseFloat(document.getElementById("musicShift").value);

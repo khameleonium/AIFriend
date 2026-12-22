@@ -142,6 +142,7 @@ def test_music_gallery_and_api_endpoints(tmp_path: Path, monkeypatch) -> None:
     status = client.get("/api/music/status")
     assert status.status_code == 200
     body = status.json()
+    assert "starting" in body
     lang_ids = [item["id"] for item in body["languages"]]
     assert "auto" in lang_ids and "ru" in lang_ids and "en" in lang_ids
 

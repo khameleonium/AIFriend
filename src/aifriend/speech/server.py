@@ -1818,6 +1818,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "installed": music_client.is_installed(),
             "venv_ready": music_client.has_venv(),
             "running": running,
+            "starting": (not running) and music_client.is_starting(),
             "base_url": music_client.base_url,
             "install_dir": str(music_client.install_dir),
             "checkpoints_dir": str(music_client.checkpoints_dir),
@@ -1859,15 +1860,6 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/music/generate")
     async def music_generate(request: Request) -> dict[str, Any]:
-        if not await music_client.is_running():
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Сервер ACE-Step 1.5 не запущен. "
-                    "Нажми «Запустить сервер ACE-Step 1.5» и дождись статуса ГОТОВ."
-                ),
-            )
-
         ctype = (request.headers.get("content-type") or "").lower()
         src_audio_bytes: bytes | None = None
         src_audio_filename = "src.mp3"
@@ -1895,6 +1887,41 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 payload = MusicGeneratePayload.model_validate(await request.json())
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Некорректные параметры: {exc}") from exc
+
+        # Auto-start ACE-Step 1.5 on demand if installed so users never hit a manual-start wall
+        if not await music_client.is_running():
+            if not music_client.is_installed():
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "ACE-Step 1.5 ещё не установлен. "
+                        "Открой вкладку «🛠️ Настройка» и установи музыкальный движок."
+                    ),
+                )
+            if payload.auto_unload_vram:
+                tts_mgr.unload_all()
+                await vram_mgr.switch_profile("voice_lab")
+            boot_act = activity.start(
+                kind="music",
+                title="🚀 Запуск сервера ACE-Step 1.5...",
+                detail="Ожидание готовности API (обычно 10–25 сек)...",
+            )
+            try:
+                ready = await music_client.ensure_running(timeout_sec=90.0)
+            except Exception as exc:
+                activity.fail(boot_act.id, error=str(exc))
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Не удалось запустить сервер ACE-Step 1.5: {exc}",
+                ) from exc
+            if not ready:
+                err_msg = (
+                    "Сервер ACE-Step 1.5 не успел запуститься за 90 сек. "
+                    "Проверь вкладку «🛠️ Настройка» или консоль сервера."
+                )
+                activity.fail(boot_act.id, error=err_msg)
+                raise HTTPException(status_code=503, detail=err_msg)
+            activity.succeed(boot_act.id, detail="Сервер ACE-Step 1.5 запущен и готов.")
 
         # Resolve gallery track IDs if user selected existing tracks instead of uploading files
         if src_audio_bytes is None and payload.src_track_id.strip():
