@@ -77,7 +77,7 @@
     html, body { height: 100%; }
     body {
       margin: 0;
-      padding: 16px 20px 36px;
+      padding: 0;
       background: var(--bg);
       color: var(--text);
       font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -90,39 +90,92 @@
     /* Subtle scrollbars */
     ::-webkit-scrollbar { width: 7px; height: 7px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.2); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.36); }
 
+    /* ================= MODERN LEFT-SIDEBAR STUDIO SHELL ================= */
     .container {
+      display: flex;
+      min-height: 100vh;
+      width: 100%;
+      max-width: 100% !important;
+      margin: 0;
+    }
+    .app-bar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      width: 228px;
+      flex: 0 0 228px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 14px;
+      padding: 16px 12px;
+      margin: 0;
+      background: var(--surface-0);
+      border: none;
+      border-right: 1px solid var(--border);
+      border-radius: 0;
+      box-shadow: none;
+      z-index: 45;
+      transition: width 0.2s ease, flex-basis 0.2s ease, padding 0.2s ease;
+      overflow-y: auto;
+    }
+    body.sidebar-collapsed .app-bar {
+      width: 66px;
+      flex-basis: 66px;
+      padding: 14px 8px;
+    }
+    body.sidebar-collapsed .brand-text,
+    body.sidebar-collapsed .nav-label,
+    body.sidebar-collapsed .sidebar-foot-label { display: none !important; }
+    body.sidebar-collapsed .tab-btn,
+    body.sidebar-collapsed .sidebar-foot-btn {
+      justify-content: center;
+      padding: 9px 0;
+    }
+    .workspace-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 22px 32px 44px;
+      display: flex;
+      flex-direction: column;
+    }
+    .workspace-inner {
+      width: 100%;
       max-width: var(--container-max);
       margin: 0 auto;
-      transition: max-width 0.2s ease;
+    }
+    @media (max-width: 860px) {
+      .container { flex-direction: column; }
+      .app-bar {
+        position: static;
+        height: auto;
+        width: 100% !important;
+        flex: 0 0 auto !important;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        padding: 10px 14px;
+      }
+      .tabs { flex-direction: row !important; flex-wrap: wrap; }
+      .status-bar { flex-direction: row !important; margin-top: 0 !important; }
+      .workspace-main { padding: 14px 12px 30px; }
     }
 
-    /* ================= TOP APP BAR ================= */
-    .app-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 9px 14px;
-      margin-bottom: 14px;
-      background: rgba(29, 33, 42, 0.88);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-card);
-    }
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding-right: 4px;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 4px 6px;
     }
+    .brand-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .brand-logo {
       width: 32px;
       height: 32px;
+      flex-shrink: 0;
       border-radius: 10px;
       display: grid;
       place-items: center;
@@ -132,32 +185,32 @@
     }
     .brand h1 {
       margin: 0;
-      font-size: 0.98rem;
+      font-size: 0.96rem;
       font-weight: 700;
       letter-spacing: -0.015em;
     }
     .brand .subtitle {
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       color: var(--muted);
       margin-top: 0;
     }
 
-    /* Segmented Navigation */
+    /* Vertical Sidebar Navigation */
     .tabs {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
+      flex-direction: column;
+      align-items: stretch;
       gap: 3px;
-      padding: 4px;
-      background: var(--surface-0);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      padding: 0;
+      background: transparent;
+      border: none;
+      border-radius: 0;
     }
     .tab-btn {
-      padding: 6px 12px;
-      border-radius: 9px;
-      font-weight: 600;
-      font-size: 0.82rem;
+      padding: 9px 11px;
+      border-radius: 10px;
+      font-weight: 500;
+      font-size: 0.85rem;
       background: transparent;
       color: var(--muted);
       border: 1px solid transparent;
@@ -165,8 +218,10 @@
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      justify-content: flex-start;
+      gap: 10px;
+      transition: background 0.14s, color 0.14s;
+      width: 100%;
     }
     .tab-btn:hover {
       color: var(--text);
@@ -175,32 +230,151 @@
     .tab-btn.active {
       background: var(--panel-2);
       color: var(--text);
-      border-color: var(--border-strong);
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+      font-weight: 600;
+      border-color: transparent;
+      box-shadow: none;
     }
 
     .status-bar {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
+      flex-direction: column;
+      align-items: stretch;
       gap: 6px;
     }
-    .pill {
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 0.75rem;
+    .sidebar-foot-btn {
+      width: 100%;
+      justify-content: flex-start;
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 0.8rem;
       font-weight: 500;
-      background: var(--surface-0);
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+    }
+    .sidebar-foot-btn:hover {
+      background: var(--panel-2);
+      color: var(--text);
+      filter: none;
+    }
+    .pill {
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 0.74rem;
+      font-weight: 500;
+      background: var(--panel);
       border: 1px solid var(--border);
       color: var(--muted);
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: left;
       transition: border-color 0.15s, color 0.15s;
     }
     .pill:hover { border-color: var(--border-strong); color: var(--text); }
-    .pill.ok { border-color: rgba(74, 168, 115, 0.3); color: #8ad6a9; }
-    .pill.warn { border-color: rgba(212, 155, 75, 0.3); color: #e8c284; }
-    .pill.busy { border-color: rgba(125, 110, 201, 0.5); color: #d5cef7; background: var(--purple-soft); }
+    .pill.ok { border-color: rgba(74, 168, 115, 0.28); color: #8ad6a9; }
+    .pill.warn { border-color: rgba(212, 155, 75, 0.28); color: #e8c284; }
+    .pill.busy { border-color: rgba(125, 110, 201, 0.45); color: #d5cef7; background: var(--purple-soft); }
     .pill-mini { display: none !important; }
+
+    /* ================= SUB-VIEW SWITCHER (ONE FOCUSED TASK PER SCREEN) ================= */
+    .subview-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .subview-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+    }
+    .subview-pill {
+      padding: 6px 14px;
+      border-radius: 9px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+    }
+    .subview-pill:hover { color: var(--text); background: rgba(148, 163, 184, 0.08); filter: none; }
+    .subview-pill.active {
+      background: var(--panel);
+      color: var(--text);
+      border-color: var(--border-strong);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    }
+    body.multi-grid-mode .subview-bar { display: none !important; }
+
+    /* Single-view focused mode (DEFAULT): spacious centered card, zero side clutter, zero ugly resize handles */
+    body:not(.multi-grid-mode) .block-grid {
+      display: block;
+    }
+    body:not(.multi-grid-mode) .block-grid > .block-card {
+      display: none !important;
+      width: 100% !important;
+      max-width: 960px !important;
+      margin: 0 auto !important;
+      resize: none !important;
+      overflow: visible !important;
+      min-height: auto !important;
+      height: auto !important;
+      padding: 24px 28px;
+      border-color: transparent;
+      box-shadow: var(--shadow-card);
+    }
+    body:not(.multi-grid-mode) .block-grid > .block-card.subview-active {
+      display: flex !important;
+      animation: fadeIn 0.16s ease;
+    }
+    body:not(.multi-grid-mode) .block-card .drag-handle,
+    body:not(.multi-grid-mode) .block-card .card-expand-btn { display: none !important; }
+    body:not(.multi-grid-mode) .block-card .style-list,
+    body:not(.multi-grid-mode) .block-card .tracks-scroll,
+    body:not(.multi-grid-mode) .block-card .block-fill {
+      max-height: none !important;
+      overflow-y: visible !important;
+    }
+    body:not(.multi-grid-mode) .style-list {
+      display: grid !important;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+    }
+    body:not(.multi-grid-mode) .block-card[data-block-id="music-styles"],
+    body:not(.multi-grid-mode) .block-card[data-block-id="music-gallery"],
+    body:not(.multi-grid-mode) .block-card[data-block-id="chats-rules"],
+    body:not(.multi-grid-mode) .block-card[data-block-id="chats-events"],
+    body:not(.multi-grid-mode) .block-card[data-block-id="setup-diag"],
+    body:not(.multi-grid-mode) .block-card[data-block-id="setup-models"] {
+      max-width: 1120px !important;
+    }
+    .compact-param-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .compact-param-pill:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel-2); filter: none; }
 
     /* ================= SLIM ACTIVITY STATUS STRIP (AUTO-HIDES WHEN IDLE) ================= */
     .activity-banner {
@@ -1354,36 +1528,42 @@
 </head>
 <body>
 <div class="container">
-  <!-- UNIFIED CLEAN TOP APP BAR -->
+  <!-- SLEEK COLLAPSIBLE LEFT SIDEBAR -->
   <header class="app-bar">
     <div class="brand">
-      <div class="brand-logo">🎙️</div>
-      <div>
-        <h1>AIFriend v2</h1>
-        <div class="subtitle">Local Voice · Music · Vision Studio</div>
+      <div class="brand-left">
+        <div class="brand-logo">✦</div>
+        <div class="brand-text">
+          <h1>AIFriend</h1>
+          <div class="subtitle">Local Studio v2</div>
+        </div>
       </div>
+      <button id="sidebarToggleBtn" type="button" class="ghost" style="padding:4px 7px;font-size:0.8rem;" onclick="toggleSidebar()" title="Свернуть / развернуть меню">◧</button>
     </div>
 
     <nav class="tabs" aria-label="Разделы студии">
-      <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')">🟢 Ассистент</button>
-      <button id="tabBtn-pc" class="tab-btn" onclick="switchTab('pc')">🖥️ ПК и Зрение</button>
-      <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Голос</button>
-      <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Музыка</button>
-      <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Речь (STT)</button>
-      <button id="tabBtn-chats" class="tab-btn" onclick="switchTab('chats')">💬 Чаты</button>
-      <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')">🛠️ Настройка</button>
+      <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')"><span class="nav-ico">💬</span><span class="nav-label">Ассистент</span></button>
+      <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')"><span class="nav-ico">🎙️</span><span class="nav-label">Голос</span></button>
+      <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')"><span class="nav-ico">🎵</span><span class="nav-label">Музыка</span></button>
+      <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')"><span class="nav-ico">🎧</span><span class="nav-label">Речь (STT)</span></button>
+      <button id="tabBtn-chats" class="tab-btn" onclick="switchTab('chats')"><span class="nav-ico">📨</span><span class="nav-label">Чаты</span></button>
+      <button id="tabBtn-pc" class="tab-btn" onclick="switchTab('pc')"><span class="nav-ico">🖥️</span><span class="nav-label">ПК и Зрение</span></button>
+      <button id="tabBtn-setup" class="tab-btn" onclick="switchTab('setup')"><span class="nav-ico">🛠️</span><span class="nav-label">Настройка</span></button>
     </nav>
 
     <div class="status-bar">
       <span id="gpuPill" class="pill" style="cursor:pointer;" title="Открыть Диспетчер VRAM / RAM" onclick="openMemoryMonitor()">GPU: ...</span>
       <span id="ollamaPill" class="pill pill-mini">Ollama: ...</span>
       <span id="aceTopPill" class="pill pill-mini">ACE-Step: ...</span>
-      <button id="focusModeBtn" type="button" class="ghost" onclick="toggleFocusMode()" title="Режим фокуса: оставить на экране только главный рабочий блок">🎯 Фокус</button>
-      <button id="vramBtn" class="ghost" onclick="openMemoryMonitor()" title="Диспетчер памяти VRAM/RAM">📊 Память</button>
-      <button id="layoutBtn" class="secondary" onclick="openDrawer('drawerLayout')" title="Тема, режим фокуса, сетка и отображение блоков">🎨 Вид</button>
-      <a class="tab-btn" href="/hud" target="_blank" style="padding:5px 9px;font-size:0.76rem;" title="Открыть компактный Live HUD в отдельном окне">↗ HUD</a>
+      <button id="vramBtn" type="button" class="sidebar-foot-btn" onclick="openMemoryMonitor()" title="Диспетчер памяти VRAM/RAM"><span>📊</span><span class="sidebar-foot-label">Память и модели</span></button>
+      <button id="quickThemeBtn" type="button" class="sidebar-foot-btn" onclick="toggleQuickTheme()" title="Переключить тему оформления"><span>🌗</span><span class="sidebar-foot-label">Светлая / Тёмная</span></button>
+      <button id="layoutBtn" type="button" class="sidebar-foot-btn" onclick="openDrawer('drawerLayout')" title="Вид, тема, режим разделов и сетка"><span>🎨</span><span class="sidebar-foot-label">Вид и сетка</span></button>
+      <a class="tab-btn" href="/hud" target="_blank" style="padding:7px 10px;font-size:0.8rem;" title="Открыть компактный Live HUD в отдельном окне"><span>↗</span><span class="nav-label">Live HUD</span></a>
     </div>
   </header>
+
+  <main class="workspace-main">
+  <div class="workspace-inner">
 
   <!-- SLIM GLOBAL PERSISTENT STATUS STRIP (HIDDEN WHEN IDLE) -->
   <div id="activityBanner" class="activity-banner is-idle">
@@ -1629,6 +1809,7 @@
           <div class="soft-toolbar">
             <label for="musicPrompt" style="margin:0;">Стиль, жанр, вокал и инструменты</label>
             <div class="soft-toolbar-actions">
+              <button type="button" class="soft-toggle" onclick="switchSubView('music', 'music-styles')">📚 Выбрать стиль</button>
               <button type="button" class="soft-toggle" onclick="openMusicStyleBuilder()">🧩 Конструктор</button>
             </div>
           </div>
@@ -1704,19 +1885,16 @@
 
 [outro]</textarea>
 
-          <div class="row">
-            <div>
+          <div class="row" style="margin-top:8px;align-items:center;">
+            <div style="flex:1.6;">
               <label for="musicDur">Длительность: <span id="musicDurVal">3:25 (205с)</span></label>
               <input id="musicDur" type="range" min="15" max="300" step="5" value="205"
                      oninput="updateMusicDurLabel(this.value); scheduleSaveState();" />
             </div>
-            <div>
-              <label for="musicBpm">BPM</label>
-              <input id="musicBpm" type="number" min="30" max="300" placeholder="авто" oninput="scheduleSaveState()" />
-            </div>
-            <div>
-              <label for="musicSteps">Шаги</label>
-              <input id="musicSteps" type="number" min="4" max="64" value="8" oninput="scheduleSaveState()" />
+            <div style="flex:0 0 auto;">
+              <button type="button" id="musicQuickParamsPill" class="compact-param-pill" onclick="openDrawer('drawerMusicAdvanced')" title="Открыть тонкие настройки: BPM, Шаги, Guidance, Seed, Тональность, Thinking">
+                ⚙️ Параметры: авто BPM · 8 ш. · G:7.0
+              </button>
             </div>
           </div>
 
@@ -2243,6 +2421,8 @@
       </article>
     </div>
   </section>
+  </div><!-- /.workspace-inner -->
+  </main><!-- /.workspace-main -->
 </div>
 
 <!-- ==================== UNIFIED ASSISTANT SETTINGS HUB DRAWER ==================== -->
@@ -2559,6 +2739,16 @@
         <div class="drawer-section-title">Тонкие настройки диффузии и 5Hz LM</div>
         <div class="row">
           <div>
+            <label for="musicBpm">Темп (BPM)</label>
+            <input id="musicBpm" type="number" min="30" max="300" placeholder="авто" oninput="updateMusicQuickParamsPill(); scheduleSaveState();" />
+          </div>
+          <div>
+            <label for="musicSteps">Шаги диффузии</label>
+            <input id="musicSteps" type="number" min="4" max="64" value="8" oninput="updateMusicQuickParamsPill(); scheduleSaveState();" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
             <label for="musicInferMethod">Метод диффузии</label>
             <select id="musicInferMethod" onchange="scheduleSaveState()">
               <option value="ode">ODE (точный повтор)</option>
@@ -2632,9 +2822,11 @@
           <button type="button" id="themeBtn-light" class="drawer-subtab" onclick="setUiTheme('light')">☀️ Светлая бумажная</button>
         </div>
         <div class="drawer-subtabs" style="margin-bottom:0;">
-          <button type="button" id="wsMode-focus" class="drawer-subtab" onclick="setWorkspaceMode('focus')">🎯 Фокус (1 блок)</button>
-          <button type="button" id="wsMode-studio" class="drawer-subtab active" onclick="setWorkspaceMode('studio')">◫ Студия</button>
-          <button type="button" id="wsMode-full" class="drawer-subtab" onclick="setWorkspaceMode('full')">▦ Полный вид</button>
+          <button type="button" id="wsMode-focus" class="drawer-subtab active" onclick="setWorkspaceMode('focus')">🎯 По разделам (чистый)</button>
+          <button type="button" id="wsMode-studio" class="drawer-subtab" onclick="setWorkspaceMode('studio')">◫ Сетка (2–3 блока)</button>
+        </div>
+        <div class="small" style="margin-top:6px;">
+          <strong>По разделам</strong> — на экране только одна текущая задача с переключателем вкладок сверху (минимум шума). <strong>Сетка</strong> — несколько блоков рядом с перетаскиванием.
         </div>
       </div>
 
@@ -3537,15 +3729,20 @@
     if (st.activeMusicMode) setMusicMode(st.activeMusicMode, false);
     updateLongTrackHint();
     if (st.layoutPrefs && typeof st.layoutPrefs === "object") {
+      const migratedMode = (st.layoutPrefs.uiVersion || 0) < 3 ? "focus" : (st.layoutPrefs.workspaceMode || "focus");
       layoutPrefs = {
         ...DEFAULT_LAYOUT,
         ...st.layoutPrefs,
+        uiVersion: 3,
+        workspaceMode: migratedMode,
+        activeSubViews: { ...(st.layoutPrefs.activeSubViews || {}) },
         hiddenBlocks: { ...(st.layoutPrefs.hiddenBlocks || {}) },
         blockOrder: { ...(st.layoutPrefs.blockOrder || {}) },
         blockSizes: { ...(st.layoutPrefs.blockSizes || {}) },
       };
       applyLayoutPrefs(false);
     }
+    updateMusicQuickParamsPill();
     if (st.activeTab) switchTab(st.activeTab, false);
   }
 
@@ -3939,10 +4136,12 @@
       const esc = (v) => String(v ?? "")
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
       const tabBtn = document.getElementById("tabBtn-setup");
+      const lbl = tabBtn ? tabBtn.querySelector(".nav-label") : null;
+      const setText = (el, txt) => { if (el) el.textContent = txt; };
       if (data.missing_any === 0) {
-        tabBtn.textContent = "🛠️ Настройка ✅";
+        setText(lbl || tabBtn, lbl ? "Настройка" : "🛠️ Настройка ✅");
       } else {
-        tabBtn.textContent = `🛠️ Мастер настройки (${data.missing_any})`;
+        setText(lbl || tabBtn, lbl ? `Настройка (${data.missing_any})` : `🛠️ Настройка (${data.missing_any})`);
       }
 
       const alertEl = document.getElementById("setupAlert");
@@ -4319,6 +4518,8 @@
     if (t.lyrics) document.getElementById("musicLyrics").value = t.lyrics;
     if (t.bpm) document.getElementById("musicBpm").value = String(t.bpm);
     if (t.key_scale) document.getElementById("musicKeyScale").value = t.key_scale;
+    updateMusicQuickParamsPill();
+    switchSubView("music", "music-studio");
     scheduleSaveState();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -4331,6 +4532,7 @@
     document.getElementById("musicRefFile").value = "";
     document.getElementById("musicGenStatus").innerHTML =
       `<div class="ok-msg">🎧 Трек «${t.title}» назначен аудио-референсом стиля для новой генерации!</div>`;
+    switchSubView("music", "music-studio");
     scheduleSaveState();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -4399,6 +4601,8 @@
     document.getElementById("musicGenStatus").innerHTML =
       `<div class="ok-msg">🎨 Применён стиль «${s.name}» (${s.bpm} BPM, ${formatMinSec(s.duration_sec)}, ${s.inference_steps} шагов) + полноценный текст песни «${s.sample_title || s.name}»!</div>`;
     renderStyleLibrary();
+    updateMusicQuickParamsPill();
+    switchSubView("music", "music-studio");
     scheduleSaveState();
   }
 
@@ -4700,6 +4904,8 @@
     closeAllDrawers();
     document.getElementById("musicGenStatus").innerHTML =
       `<div class="ok-msg">🧩 Промпт из конструктора применён (${out.bpm} BPM, Guidance ${out.guidance_scale}, ${out.inference_steps} шагов, Thinking: ${out.thinking ? "ВКЛ" : "ВЫКЛ"})!</div>`;
+    updateMusicQuickParamsPill();
+    switchSubView("music", "music-studio");
     scheduleSaveState();
   }
 
@@ -4850,6 +5056,7 @@
     if (r.infer_method) document.getElementById("musicInferMethod").value = r.infer_method;
     if (r.shift !== undefined && r.shift !== null) document.getElementById("musicShift").value = String(r.shift);
     document.getElementById("musicThinking").checked = Boolean(r.thinking);
+    updateMusicQuickParamsPill();
     scheduleSaveState();
   }
 
@@ -4857,6 +5064,7 @@
     const t = cachedTracks.find(x => x.id === trackId);
     if (!t) return;
     applyRecipeObject(t.recipe || t, includeLyrics);
+    switchSubView("music", "music-studio");
     const status = document.getElementById("musicGenStatus");
     if (includeLyrics) {
       status.innerHTML = `<div class="ok-msg">🔁 Загружен полный рецепт «${t.title}» (seed=${t.seed ?? "авто"}). Нажми «🎵 Сгенерировать трек», чтобы повторить генерацию!</div>`;
@@ -9067,8 +9275,11 @@
   });
 
   const DEFAULT_LAYOUT = {
+    uiVersion: 3,
     theme: "dark",
-    workspaceMode: "studio",
+    workspaceMode: "focus",
+    sidebarCollapsed: false,
+    activeSubViews: {},
     columns: "auto",
     blockWidth: 560,
     containerWidth: 1320,
@@ -9079,7 +9290,7 @@
     blockOrder: {},
     blockSizes: {},
   };
-  let layoutPrefs = { ...DEFAULT_LAYOUT, hiddenBlocks: {}, blockOrder: {}, blockSizes: {} };
+  let layoutPrefs = { ...DEFAULT_LAYOUT, activeSubViews: {}, hiddenBlocks: {}, blockOrder: {}, blockSizes: {} };
   let uniformHeightTimer = null;
   let isApplyingLayout = false;
   let resizeSaveTimer = null;
@@ -9096,9 +9307,13 @@
       const raw = localStorage.getItem("aifriend_layout_prefs");
       if (raw) {
         const parsed = JSON.parse(raw);
+        const migratedMode = (parsed.uiVersion || 0) < 3 ? "focus" : (parsed.workspaceMode || "focus");
         layoutPrefs = {
           ...DEFAULT_LAYOUT,
           ...parsed,
+          uiVersion: 3,
+          workspaceMode: migratedMode,
+          activeSubViews: { ...(parsed.activeSubViews || {}) },
           hiddenBlocks: { ...(parsed.hiddenBlocks || {}) },
           blockOrder: { ...(parsed.blockOrder || {}) },
           blockSizes: { ...(parsed.blockSizes || {}) },
@@ -9351,21 +9566,97 @@
     applyLayoutPrefs(true);
   }
 
-  function setWorkspaceMode(mode) {
-    layoutPrefs.workspaceMode = ["focus", "studio", "full"].includes(mode) ? mode : "studio";
-    if (layoutPrefs.workspaceMode === "focus") {
-      layoutPrefs.columns = "1";
-    } else if (layoutPrefs.workspaceMode === "studio") {
-      layoutPrefs.columns = "auto";
-    } else if (layoutPrefs.workspaceMode === "full") {
-      layoutPrefs.columns = "3";
-    }
+  function toggleQuickTheme() {
+    setUiTheme(layoutPrefs.theme === "light" ? "dark" : "light");
+  }
+
+  function toggleSidebar() {
+    layoutPrefs.sidebarCollapsed = !layoutPrefs.sidebarCollapsed;
     applyLayoutPrefs(true);
   }
 
-  function toggleFocusMode() {
-    const next = layoutPrefs.workspaceMode === "focus" ? "studio" : "focus";
-    setWorkspaceMode(next);
+  function setWorkspaceMode(mode) {
+    layoutPrefs.workspaceMode = mode === "studio" ? "studio" : "focus";
+    applyLayoutPrefs(true);
+  }
+
+  function updateMusicQuickParamsPill() {
+    const pill = document.getElementById("musicQuickParamsPill");
+    if (!pill) return;
+    const bpm = (document.getElementById("musicBpm")?.value || "").trim() || "авто";
+    const steps = document.getElementById("musicSteps")?.value || "8";
+    const guid = document.getElementById("musicGuidance")?.value || "7.0";
+    const think = document.getElementById("musicThinking")?.checked ? " · Thinking" : "";
+    const seed = (document.getElementById("musicSeed")?.value || "").trim();
+    const seedTxt = seed ? ` · seed ${seed}` : "";
+    pill.textContent = `⚙️ ${bpm} BPM · ${steps} ш. · G:${guid}${think}${seedTxt}`;
+  }
+
+  const SUBVIEW_SHORT_TITLES = {
+    "voice-synth": "🗣️ Озвучка текста",
+    "voice-clone": "🧬 Образцы и клонирование",
+    "music-studio": "🎼 Композитор",
+    "music-styles": "📚 Библиотека стилей",
+    "music-gallery": "📀 Мои треки",
+    "chats-rules": "⚡ Сценарии и правила",
+    "chats-events": "📰 Лента выжимок",
+    "chats-web-list": "🌐 Веб-чаты",
+    "chats-mcp-io": "✉️ Отправка и каналы",
+    "setup-diag": "🛠️ Диагностика",
+    "setup-models": "📦 Модели",
+    "setup-storage": "📂 Папки и кэш",
+  };
+
+  function initSubViewBars() {
+    document.querySelectorAll(".tab-panel").forEach(panel => {
+      const grid = panel.querySelector(":scope > .block-grid[data-tab]");
+      if (!grid) return;
+      const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+      if (cards.length < 2) {
+        if (cards[0]) cards[0].classList.add("subview-active");
+        return;
+      }
+      const tabName = grid.dataset.tab;
+      if (panel.querySelector(":scope > .subview-bar")) return;
+      const bar = document.createElement("div");
+      bar.className = "subview-bar";
+      bar.dataset.subviewTab = tabName;
+      const pillsWrap = document.createElement("div");
+      pillsWrap.className = "subview-pills";
+      cards.forEach((c, idx) => {
+        const bid = c.dataset.blockId;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "subview-pill" + (idx === 0 ? " active" : "");
+        btn.dataset.targetBlock = bid;
+        btn.textContent = SUBVIEW_SHORT_TITLES[bid] || c.dataset.blockTitle || bid;
+        btn.onclick = () => switchSubView(tabName, bid);
+        pillsWrap.appendChild(btn);
+      });
+      bar.appendChild(pillsWrap);
+      panel.insertBefore(bar, grid);
+      const savedBid = (layoutPrefs.activeSubViews || {})[tabName];
+      const initialBid = cards.some(c => c.dataset.blockId === savedBid) ? savedBid : cards[0].dataset.blockId;
+      switchSubView(tabName, initialBid, false);
+    });
+  }
+
+  function switchSubView(tabName, blockId, persist = true) {
+    const grid = document.querySelector(`.block-grid[data-tab="${tabName}"]`);
+    if (!grid) return;
+    const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+    cards.forEach(c => c.classList.toggle("subview-active", c.dataset.blockId === blockId));
+    const bar = document.querySelector(`.subview-bar[data-subview-tab="${tabName}"]`);
+    if (bar) {
+      bar.querySelectorAll(".subview-pill").forEach(b => {
+        b.classList.toggle("active", b.dataset.targetBlock === blockId);
+      });
+    }
+    if (persist) {
+      layoutPrefs.activeSubViews = layoutPrefs.activeSubViews || {};
+      layoutPrefs.activeSubViews[tabName] = blockId;
+      persistLayoutPrefs();
+    }
   }
 
   function closeAllDrawers() {
@@ -9490,27 +9781,26 @@
       const lhSel = document.getElementById("layoutListHeight");
       if (lhSel) lhSel.value = lhVal;
 
-      document.body.classList.remove("cols-1", "cols-2", "cols-3", "focus-mode", "theme-light");
+      document.body.classList.remove("cols-1", "cols-2", "cols-3", "focus-mode", "multi-grid-mode", "theme-light", "sidebar-collapsed");
       if (layoutPrefs.theme === "light") {
         document.body.classList.add("theme-light");
       }
-      if (layoutPrefs.workspaceMode === "focus") {
-        document.body.classList.add("focus-mode");
-      } else if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {
-        document.body.classList.add(`cols-${layoutPrefs.columns}`);
+      if (layoutPrefs.sidebarCollapsed) {
+        document.body.classList.add("sidebar-collapsed");
+      }
+      const isMulti = layoutPrefs.workspaceMode === "studio";
+      if (isMulti) {
+        document.body.classList.add("multi-grid-mode");
+        if (["1", "2", "3"].includes(String(layoutPrefs.columns))) {
+          document.body.classList.add(`cols-${layoutPrefs.columns}`);
+        }
       }
 
       document.getElementById("themeBtn-dark")?.classList.toggle("active", layoutPrefs.theme !== "light");
       document.getElementById("themeBtn-light")?.classList.toggle("active", layoutPrefs.theme === "light");
-      const curWs = layoutPrefs.workspaceMode || "studio";
-      ["focus", "studio", "full"].forEach(m => {
-        document.getElementById(`wsMode-${m}`)?.classList.toggle("active", curWs === m);
-      });
-      const fBtn = document.getElementById("focusModeBtn");
-      if (fBtn) {
-        fBtn.classList.toggle("active", curWs === "focus");
-        fBtn.textContent = curWs === "focus" ? "🎯 Фокус: ВКЛ" : "🎯 Фокус";
-      }
+      document.getElementById("wsMode-focus")?.classList.toggle("active", !isMulti);
+      document.getElementById("wsMode-studio")?.classList.toggle("active", isMulti);
+      updateMusicQuickParamsPill();
 
       document.querySelectorAll(".layout-col-btn").forEach(b => b.classList.remove("active"));
       const activeColBtn = document.getElementById(`colBtn-${layoutPrefs.columns}`);
@@ -9596,10 +9886,12 @@
   });
 
   loadLayoutPrefs();
+  initSubViewBars();
   initBlockDragAndResize();
   applyLayoutPrefs(false);
   installParamHelpIcons();
   updateSttEngineUi();
+  updateMusicQuickParamsPill();
   setTimeout(syncUniformBlockHeights, 500);
   refreshAll().then(() => {
     refreshLiveContextSummary();
