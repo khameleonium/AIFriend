@@ -33,8 +33,9 @@ if TYPE_CHECKING:
 
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 _WEB_HINT_RE = re.compile(
-    r"\b(погод[аеу]|курс|новост|сегодня|вчера|сейчас|найд[иё]|поищи|загугл"
-    r"|в интернете|в сети|сколько стоит|цена|счёт матча|weather|news|price)\b",
+    r"\b(погод[аеу]|курс|новост|сегодня|вчера|сейчас|найд[иё]|поищи|ищи|загугл|погугл"
+    r"|в интернете|в сети|ссылк\w*|официальн\w*\s+сайт|сколько стоит|цена|счёт матча"
+    r"|weather|news|price|search)\b",
     re.IGNORECASE,
 )
 _SOURCE_BLOCK_RE = re.compile(
@@ -319,6 +320,8 @@ class AssistantSession:
         self.model: str = settings.ollama.default_model
         self.custom_instructions: str = ""
         self.user_name: str = ""
+        self.web_search_engine: str = "auto"
+        self.last_web_engine_used: str = ""
         self.last_screenshot_data_url: str = ""
         self.last_vision_model: str = ""
         self.last_web_sources: list[dict[str, str]] = []
@@ -376,6 +379,16 @@ class AssistantSession:
         )
         if self.user_name.strip():
             parts.append(f"Пользователя зовут {self.user_name.strip()}.")
+        parts.append(
+            "КРИТИЧЕСКИ ВАЖНО ПРО ВЕБ-ПОИСК: У тебя ЕСТЬ встроенный рабочий доступ к поиску "
+            "в интернете через поисковый модуль AIFriend! НИКОГДА не говори, что ты "
+            "«не можешь искать в интернете» или «не имеешь доступа к сети». "
+            "Если ниже в сообщении приведены результаты веб-поиска — это ТВОИ реальные свежие "
+            "результаты поиска: сразу отвечай уверенно по делу и обязательно приводи прямые "
+            "ссылки (URL). Если поиск не нашёл результатов — честно скажи: «Я выполнил поиск, "
+            "но подходящих результатов не нашлось» и предложи уточнить запрос или сменить "
+            "поисковую систему в настройках."
+        )
         if self.pc_executor is not None and self.pc_control_enabled:
             parts.append(
                 "КРИТИЧЕСКИ ВАЖНО ПРО УПРАВЛЕНИЕ ПК: У тебя есть реальные инструменты (tools): "
@@ -523,6 +536,7 @@ class AssistantSession:
             "model": self.model,
             "user_name": self.user_name,
             "custom_instructions": self.custom_instructions,
+            "web_search_engine": self.web_search_engine,
             "pc_control_enabled": self.pc_control_enabled,
             "confirm_pc_actions": (
                 self.pc_executor.confirm_actions if self.pc_executor is not None else True
@@ -553,8 +567,14 @@ class AssistantSession:
 
     async def _fetch_web_context(self, query: str) -> str:
         try:
-            res = await asyncio.to_thread(JarvisBridge.run_web_search, query, max_results=4)
+            res = await asyncio.to_thread(
+                JarvisBridge.run_web_search,
+                query,
+                max_results=4,
+                engine=self.web_search_engine,
+            )
             if res.get("success") and res.get("content"):
+                self.last_web_engine_used = str(res.get("engine_used") or self.web_search_engine)
                 return str(res["content"])[:2500]
         except Exception:
             pass
@@ -743,12 +763,17 @@ class AssistantSession:
             self.last_vision_model = vision_model
 
         used_web = False
+        web_attempted = False
         web_context = ""
         web_sources: list[dict[str, str]] = []
+        self.last_web_engine_used = ""
         if not effective_image_b64 and self.should_use_web(clean_query, web_mode):
+            web_attempted = True
             web_context = await self._fetch_web_context(clean_query)
             used_web = bool(web_context)
             if used_web:
+                if not self.last_web_engine_used:
+                    self.last_web_engine_used = self.web_search_engine
                 web_sources = extract_web_sources(web_context, max_sources=4)
                 self.last_web_sources = web_sources
 
@@ -758,11 +783,21 @@ class AssistantSession:
 
         user_content = clean_query
         if web_context:
+            eng_lbl = self.last_web_engine_used or self.web_search_engine
             user_content = (
                 f"{clean_query}\n\n"
-                "[Актуальные результаты веб-поиска — опирайся на них и ОБЯЗАТЕЛЬНО "
-                "укажи прямые ссылки (URL) на источники, откуда взята информация]:\n"
+                f"[ТВОЙ ВЕБ-ПОИСК УСПЕШНО ВЫПОЛНЕН через «{eng_lbl}». "
+                "Отвечай уверенно на основе этих данных, НИКОГДА не пиши, что ты не умеешь "
+                "искать в интернете, и ОБЯЗАТЕЛЬНО вставь прямые ссылки (URL) на источники]:\n"
                 f"{web_context}"
+            )
+        elif web_attempted:
+            user_content = (
+                f"{clean_query}\n\n"
+                f"[Ты выполнил веб-поиск через «{self.web_search_engine}», но поисковик "
+                "сейчас не вернул результатов. Честно сообщи пользователю, что поиск по этому "
+                "запросу не дал результатов, и предложи переформулировать запрос или выбрать "
+                "другую поисковую систему в «⚙️ Настройки → Микрофон, звук и веб-поиск».]"
             )
         user_msg: dict[str, Any] = {"role": "user", "content": user_content}
         if effective_image_b64:

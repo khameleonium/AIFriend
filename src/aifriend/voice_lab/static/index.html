@@ -2060,11 +2060,22 @@
 
       <div class="drawer-section">
         <div class="drawer-section-title">Режим общения и озвучки</div>
-        <label for="hudWebMode">Веб-поиск (DuckDuckGo)</label>
+        <label for="hudWebMode">Режим веб-поиска</label>
         <select id="hudWebMode" onchange="saveLiveSettings(); scheduleSaveState();">
           <option value="auto">Авто (по смыслу вопроса)</option>
           <option value="always">Всегда искать в вебе</option>
           <option value="off">Выкл (только локальная LLM)</option>
+        </select>
+
+        <label for="hudWebEngine">Поисковая система</label>
+        <select id="hudWebEngine" onchange="saveLiveSettings(); scheduleSaveState();">
+          <option value="auto">Авто (умный выбор — рекомендуется)</option>
+          <option value="yahoo">Yahoo Search (стабильный RU/EN)</option>
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="startpage">Startpage (индекс Google)</option>
+          <option value="brave">Brave Search</option>
+          <option value="wikipedia">Википедия (RU / EN)</option>
+          <option value="mojeek">Mojeek</option>
         </select>
 
         <label for="hudSpeakTarget">Озвучка ответов чата</label>
@@ -4826,6 +4837,7 @@
       wake_words: wakeList.length ? wakeList : null,
       followup_window_sec: parseFloat(document.getElementById("hudFollowupSec").value) || 15.0,
       web_mode: document.getElementById("hudWebMode").value,
+      web_search_engine: document.getElementById("hudWebEngine")?.value || "auto",
       require_wake_word: document.getElementById("hudWakeWord").checked,
       speak_replies: document.getElementById("hudSpeakTarget").value !== "none",
       prefetch_pipeline: document.getElementById("hudPrefetch").checked,
@@ -4949,6 +4961,9 @@
           `Ждать ключевое слово перед ответом (${wakes.join(", ")})`;
       }
       if (st.web_mode) document.getElementById("hudWebMode").value = st.web_mode;
+      if (st.web_search_engine && document.getElementById("hudWebEngine")) {
+        document.getElementById("hudWebEngine").value = st.web_search_engine;
+      }
       if (st.require_wake_word !== undefined) document.getElementById("hudWakeWord").checked = Boolean(st.require_wake_word);
       if (st.prefetch_pipeline !== undefined) document.getElementById("hudPrefetch").checked = Boolean(st.prefetch_pipeline);
       if (st.thinking_cue) document.getElementById("hudThinkingCue").value = st.thinking_cue;
@@ -7018,7 +7033,9 @@
         status.innerHTML = `<span class="err">${formatApiError(resp, data, "ответ ассистента")}</span>`;
         return;
       }
-      status.textContent = data.used_web_search ? "✅ Ответил с веб-поиском" : "✅ Ответил";
+      status.textContent = data.used_web_search
+        ? `✅ Ответил с веб-поиском${data.web_engine_used ? ` (${data.web_engine_used})` : ""}`
+        : "✅ Ответил";
       if (data.audio_base64) {
         const audioEl = document.getElementById("hudReplyAudio");
         audioEl.src = `data:audio/wav;base64,${data.audio_base64}`;
@@ -8066,9 +8083,14 @@
       ex: "В наушниках полностью исключается эхо, и можно легко перебивать ассистента голосом.",
     },
     hudWebMode: {
-      title: "Веб-поиск (DuckDuckGo)",
-      desc: "Позволяет ассистенту подтягивать свежие данные из интернета (погода, курсы, новости).",
-      ex: "• Авто — ищет сам, когда видит слова «сегодня», «погода», «курс», «найди».\n• Выкл — 100% офлайн.",
+      title: "Режим веб-поиска",
+      desc: "Позволяет ассистенту искать свежие данные в интернете (погода, курсы, новости, ссылки).",
+      ex: "• Авто — ищет сам, когда видит слова «найди», «поищи», «погода», «курс», «новости».\n• Всегда — ищет перед каждым ответом.\n• Выкл — 100% офлайн.",
+    },
+    hudWebEngine: {
+      title: "Поисковая система (Web Search)",
+      desc: "Выбирает конкретный поисковик, через который ассистент ищет информацию в интернете (без API-ключей).",
+      ex: "• Авто (рекомендуется) — сам перебирает Yahoo → DuckDuckGo → Startpage → Википедию, пока не найдёт прямые ссылки.\n• Yahoo — самый стабильный для русских запросов.\n• Startpage — выдача Google.\n• Википедия — официальный API для фактов и справок.",
     },
     hudSpeakTarget: {
       title: "Куда озвучивать ответы чата",

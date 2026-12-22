@@ -36,6 +36,7 @@ from aifriend.assistant import (
 )
 from aifriend.chats import ChatAutomationEngine, ChatsService
 from aifriend.config import Settings, load_settings
+from aifriend.jarvis_bridge import WEB_SEARCH_ENGINES
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
     AceStepClient,
@@ -211,6 +212,7 @@ class AssistantSettingsPayload(BaseModel):
     wake_words: list[str] | None = None
     followup_window_sec: float | None = Field(default=None, ge=3.0, le=60.0)
     web_mode: Literal["auto", "always", "off"] | None = None
+    web_search_engine: str | None = None
     require_wake_word: bool | None = None
     speak_replies: bool | None = None
     prefetch_pipeline: bool | None = None
@@ -526,6 +528,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             voice_runtime["prefetch_pipeline"] = _saved_live["prefetch_pipeline"]
         if _saved_live.get("thinking_cue") in {"none", "chime", "filler"}:
             voice_runtime["thinking_cue"] = str(_saved_live["thinking_cue"])
+        if _saved_live.get("web_search_engine"):
+            assistant_session.web_search_engine = str(_saved_live["web_search_engine"])
         if isinstance(_saved_live.get("pc_control_enabled"), bool):
             assistant_session.pc_control_enabled = _saved_live["pc_control_enabled"]
         if isinstance(_saved_live.get("confirm_pc_actions"), bool):
@@ -1318,6 +1322,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             cfg.audio.followup_window_sec = float(payload.followup_window_sec)
         if payload.web_mode is not None:
             voice_runtime["web_mode"] = payload.web_mode
+        if payload.web_search_engine is not None:
+            clean_eng = payload.web_search_engine.strip().lower() or "auto"
+            assistant_session.web_search_engine = clean_eng
         if payload.require_wake_word is not None:
             voice_runtime["require_wake_word"] = payload.require_wake_word
         if payload.speak_replies is not None:
@@ -1362,6 +1369,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "model": assistant_session.model,
             "available_ollama_models": ollama_models,
             "personas": list_personas(),
+            "web_search_engines": list(WEB_SEARCH_ENGINES),
             "settings": _current_live_settings(),
             "history": assistant_session.history,
             "pending_actions": [
@@ -1530,6 +1538,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 "user_text": turn.user_text,
                 "assistant_text": turn.assistant_text,
                 "used_web_search": turn.used_web_search,
+                "web_engine_used": assistant_session.last_web_engine_used,
                 "web_sources": turn.web_sources,
                 "model": assistant_session.last_vision_model or turn.model,
                 "audio_base64": audio_b64,

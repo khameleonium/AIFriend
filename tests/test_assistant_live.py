@@ -324,3 +324,13 @@ async def test_llm_engine_options_and_two_tier_memory_api(tmp_path: Path) -> Non
     eng2 = client2.get("/api/llm/engine").json()
     assert eng2["options"]["num_ctx"] == 16384
     assert eng2["options"]["num_gpu"] == 24
+
+    # Search engine selection persists & system prompt explicitly confirms web search capability
+    st_res = client2.get("/api/assistant/status").json()
+    eng_ids = [e["id"] for e in st_res.get("web_search_engines", [])]
+    assert {"auto", "yahoo", "duckduckgo", "startpage", "wikipedia"} <= set(eng_ids)
+
+    upd_w = client2.put("/api/assistant/settings", json={"web_search_engine": "yahoo"})
+    assert upd_w.status_code == 200
+    assert upd_w.json()["settings"]["web_search_engine"] == "yahoo"
+    assert "ЕСТЬ встроенный рабочий доступ к поиску" in session.build_system_prompt()
