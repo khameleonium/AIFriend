@@ -2310,15 +2310,43 @@
             <input id="ruleDailyTime" type="time" />
           </div>
         </div>
-        <label for="ruleTimeWindow" style="margin-top:8px;">📅 За какой период скрипт собирает сообщения (0 токенов на сбор)</label>
-        <select id="ruleTimeWindow">
-          <option value="today" selected>За сегодня (с 00:00 до текущего момента)</option>
-          <option value="since_last">С последней проверки (только новые сообщения)</option>
-          <option value="24h">За последние 24 часа</option>
-          <option value="3d">За последние 3 дня</option>
-          <option value="7d">За последние 7 дней</option>
-          <option value="last_100">Последние 100 сообщений (без привязки к дате)</option>
+        <label for="ruleTimeWindow" style="margin-top:10px;">📅 За какой период скрипт собирает сообщения (0 токенов на сбор)</label>
+        <div class="mode-tabs" style="grid-template-columns:repeat(3, 1fr);margin:6px 0 8px;">
+          <button type="button" id="twBtn-today" class="mode-btn active" onclick="setRulePeriodMode('today')">📅 За сегодня</button>
+          <button type="button" id="twBtn-date_range" class="mode-btn" onclick="setRulePeriodMode('date_range')">🗓️ За период</button>
+          <button type="button" id="twBtn-all" class="mode-btn" onclick="setRulePeriodMode('all')">♾️ За всё время</button>
+        </div>
+        <div id="ruleDateRangeBox" style="display:none;padding:8px 10px;border-radius:10px;background:var(--panel-2);border:1px solid var(--border);margin-bottom:8px;">
+          <div class="row">
+            <div>
+              <label for="ruleDateFrom" style="margin-top:0;">Дата от (включительно)</label>
+              <input id="ruleDateFrom" type="date" />
+            </div>
+            <div>
+              <label for="ruleDateTo" style="margin-top:0;">Дата до (включительно)</label>
+              <input id="ruleDateTo" type="date" />
+            </div>
+          </div>
+          <div class="chips" style="margin-top:6px;">
+            <button type="button" class="chip" onclick="fillRuleDateRangeDays(1, 1)">Вчера</button>
+            <button type="button" class="chip" onclick="fillRuleDateRangeDays(1, 0)">Вчера + сегодня</button>
+            <button type="button" class="chip" onclick="fillRuleDateRangeDays(2, 0)">Последние 3 дня</button>
+            <button type="button" class="chip" onclick="fillRuleDateRangeDays(6, 0)">Последние 7 дней</button>
+          </div>
+        </div>
+        <select id="ruleTimeWindow" onchange="syncRulePeriodUi()" style="font-size:0.82rem;">
+          <option value="today" selected>📅 За сегодня — строго текущая дата (00:00–23:59, экономит токены)</option>
+          <option value="date_range">🗓️ За выбранный период (указать даты От и До)</option>
+          <option value="all">♾️ За всё время (насколько хватит контекстного окна)</option>
+          <option value="since_last">🆕 С последней проверки (только новые сообщения)</option>
+          <option value="24h">⏱️ За последние 24 часа</option>
+          <option value="3d">📆 За последние 3 дня</option>
+          <option value="7d">📆 За последние 7 дней</option>
+          <option value="last_100">🔢 Последние 100 сообщений (без привязки к дате)</option>
         </select>
+        <div class="warn-tip" style="margin-top:8px;line-height:1.45;">
+          <strong>❗ Важно про длинные периоды и контекстное окно:</strong> не выбирай слишком длинные периоды — контекстное окно локальной модели ограничено, а в очень активных чатах даже за <strong>один день</strong> может накопиться огромный объём текста (часть сообщений обрежется). В режиме <strong>«За сегодня»</strong> скрипт строго отбирает сообщения только за сегодняшнюю дату, игнорируя прошлые дни: в спокойных чатах это заметно экономит токены и время (если сегодня никто не писал — нейросеть вообще не вызывается!).
+        </div>
       </div>
 
       <div class="drawer-section">
@@ -5855,12 +5883,60 @@
 
   const TIME_WINDOW_LABELS = {
     today: "📅 За сегодня",
-    since_last: "📅 С посл. проверки",
-    "24h": "📅 За 24ч",
-    "3d": "📅 За 3 дня",
-    "7d": "📅 За 7 дней",
-    last_100: "📅 Посл. 100 сообщ.",
+    date_range: "🗓️ За период",
+    all: "♾️ За всё время",
+    since_last: "🆕 С посл. проверки",
+    "24h": "⏱️ За 24ч",
+    "3d": "📆 За 3 дня",
+    "7d": "📆 За 7 дней",
+    last_100: "🔢 Посл. 100 сообщ.",
   };
+
+  function formatIsoDateLocal(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatShortRuDate(iso) {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}.${m[2]}` : iso;
+  }
+
+  function fillRuleDateRangeDays(daysAgoStart, daysAgoEnd) {
+    const now = new Date();
+    const d1 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgoStart);
+    const d2 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgoEnd);
+    const fEl = document.getElementById("ruleDateFrom");
+    const tEl = document.getElementById("ruleDateTo");
+    if (fEl) fEl.value = formatIsoDateLocal(d1);
+    if (tEl) tEl.value = formatIsoDateLocal(d2);
+    setRulePeriodMode("date_range");
+  }
+
+  function setRulePeriodMode(mode) {
+    const sel = document.getElementById("ruleTimeWindow");
+    if (sel) sel.value = mode;
+    if (mode === "date_range") {
+      const fEl = document.getElementById("ruleDateFrom");
+      const tEl = document.getElementById("ruleDateTo");
+      const todayIso = formatIsoDateLocal(new Date());
+      if (fEl && !fEl.value) fEl.value = todayIso;
+      if (tEl && !tEl.value) tEl.value = todayIso;
+    }
+    syncRulePeriodUi();
+  }
+
+  function syncRulePeriodUi() {
+    const val = document.getElementById("ruleTimeWindow")?.value || "today";
+    const box = document.getElementById("ruleDateRangeBox");
+    if (box) box.style.display = val === "date_range" ? "block" : "none";
+    for (const m of ["today", "date_range", "all"]) {
+      const btn = document.getElementById(`twBtn-${m}`);
+      if (btn) btn.classList.toggle("active", val === m);
+    }
+  }
 
   function toggleListExpand(elId, btn) {
     const el = document.getElementById(elId);
@@ -6162,7 +6238,9 @@
         const schedTxt = r.daily_time
           ? `ежедневно в ${r.daily_time}`
           : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
-        const twLbl = TIME_WINDOW_LABELS[r.time_window || "today"] || "📅 За сегодня";
+        const twLbl = r.time_window === "date_range" && (r.date_from || r.date_to)
+          ? `🗓️ ${formatShortRuDate(r.date_from || "...")}–${formatShortRuDate(r.date_to || "...")}`
+          : (TIME_WINDOW_LABELS[r.time_window || "today"] || "📅 За сегодня");
         const conds = [];
         if (r.dialog_filter) conds.push(`диалоги: «${r.dialog_filter}»`);
         if (r.sender_filter) conds.push(`от: «${r.sender_filter}»`);
@@ -6227,6 +6305,10 @@
     document.getElementById("ruleIntervalMin").value = existing ? String(existing.interval_minutes ?? 30) : "30";
     document.getElementById("ruleDailyTime").value = existing ? (existing.daily_time || "") : "";
     document.getElementById("ruleTimeWindow").value = existing ? (existing.time_window || (existing.mode === "digest" ? "today" : "since_last")) : "today";
+    const todayIso = formatIsoDateLocal(new Date());
+    document.getElementById("ruleDateFrom").value = existing && existing.date_from ? existing.date_from : todayIso;
+    document.getElementById("ruleDateTo").value = existing && existing.date_to ? existing.date_to : todayIso;
+    syncRulePeriodUi();
     document.getElementById("ruleActNotify").checked = existing ? Boolean(existing.action_notify_hud) : true;
     document.getElementById("ruleActDigest").checked = existing ? Boolean(existing.action_ai_digest) : true;
     document.getElementById("ruleSortPrompt").value = existing ? (existing.sort_prompt || defaultChatSortPrompt) : defaultChatSortPrompt;
@@ -6261,6 +6343,8 @@
       interval_minutes: parseInt(document.getElementById("ruleIntervalMin").value, 10) || 0,
       daily_time: document.getElementById("ruleDailyTime").value || "",
       time_window: document.getElementById("ruleTimeWindow").value || "today",
+      date_from: document.getElementById("ruleTimeWindow").value === "date_range" ? (document.getElementById("ruleDateFrom").value || "") : "",
+      date_to: document.getElementById("ruleTimeWindow").value === "date_range" ? (document.getElementById("ruleDateTo").value || "") : "",
       action_notify_hud: document.getElementById("ruleActNotify").checked,
       action_ai_digest: document.getElementById("ruleActDigest").checked,
       sort_prompt: document.getElementById("ruleSortPrompt").value.trim(),

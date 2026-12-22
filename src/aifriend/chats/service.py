@@ -612,6 +612,8 @@ class ChatsService:
         *,
         time_window: str = "today",
         since_ts: float = 0.0,
+        date_from: str = "",
+        date_to: str = "",
     ) -> dict[str, Any]:
         """
         Open a specific group chat (e.g. 'Школьный чат' or 'Defold Chat') inside ``chat_id``
@@ -626,6 +628,9 @@ class ChatsService:
         messages_excerpt = ""
         opened_dialog = clean_dialog
         collected_count = 0
+        total_seen_count = 0
+        latest_msg_date = ""
+        found_any = False
         src = "none"
         status = "empty"
         msg_text = ""
@@ -635,15 +640,23 @@ class ChatsService:
         if tab is not None:
             try:
                 payload = await discover_participants_from_tab(
-                    tab.ws_url, clean_dialog, time_window=time_window, since_ts=since_ts
+                    tab.ws_url,
+                    clean_dialog,
+                    time_window=time_window,
+                    since_ts=since_ts,
+                    date_from=date_from,
+                    date_to=date_to,
                 )
                 found_dlg = bool(payload.get("found_dialog", True)) or not clean_dialog
                 if found_dlg:
+                    found_any = True
                     participants = list(payload.get("participants") or [])
                     messages_excerpt = str(payload.get("messages_excerpt") or "")
                     opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
                     collected_count = int(payload.get("collected_count") or 0)
-                    if participants or messages_excerpt:
+                    total_seen_count = int(payload.get("total_seen_count") or 0)
+                    latest_msg_date = str(payload.get("latest_msg_date") or "")
+                    if participants or messages_excerpt or total_seen_count > 0:
                         src = "browser_cdp"
                         status = "ok"
                         msg_text = f"Считано из открытой вкладки ({len(participants)} участников)."
@@ -651,7 +664,7 @@ class ChatsService:
                 msg_text = f"CDP: {exc}"
 
         # Priority 2: Portable Playwright MCP profile (headless by default)
-        if not participants and not messages_excerpt:
+        if not found_any:
             try:
                 nav_res = await self._call_playwright("browser_navigate", {"url": entry.url})
                 if "Browser is already in use" in nav_res:
@@ -660,7 +673,11 @@ class ChatsService:
                         "закрой окно входа и повтори попытку."
                     )
                 js_expr = build_discover_participants_js(
-                    clean_dialog, time_window=time_window, since_ts=since_ts
+                    clean_dialog,
+                    time_window=time_window,
+                    since_ts=since_ts,
+                    date_from=date_from,
+                    date_to=date_to,
                 )
                 found_dlg = False
                 for _attempt in range(3):
@@ -676,18 +693,16 @@ class ChatsService:
                         messages_excerpt = str(payload.get("messages_excerpt") or "")
                         opened_dialog = str(payload.get("opened_dialog") or clean_dialog)
                         collected_count = int(payload.get("collected_count") or 0)
-                        if messages_excerpt or participants:
+                        total_seen_count = int(payload.get("total_seen_count") or 0)
+                        latest_msg_date = str(payload.get("latest_msg_date") or "")
+                        if messages_excerpt or participants or total_seen_count > 0:
                             break
-                if found_dlg and participants:
-                    src = "playwright_mcp"
-                    status = "ok"
-                    msg_text = f"Считано через Playwright ({len(participants)} участников)."
-                elif found_dlg and messages_excerpt:
+                if found_dlg and (participants or messages_excerpt or total_seen_count > 0):
                     src = "playwright_mcp"
                     status = "ok"
                     msg_text = (
-                        f"Чат «{opened_dialog or clean_dialog}» открыт и прочитан "
-                        "(имена авторов можно также добавить вручную)."
+                        f"Считано через Playwright ({len(participants)} участников, "
+                        f"за период: {collected_count} сообщ.)."
                     )
                 else:
                     status = "empty"
@@ -718,6 +733,8 @@ class ChatsService:
             "participants": participants,
             "messages_excerpt": messages_excerpt,
             "collected_count": collected_count,
+            "total_seen_count": total_seen_count,
+            "latest_msg_date": latest_msg_date,
             "time_window": time_window,
             "source": src,
             "status": status,

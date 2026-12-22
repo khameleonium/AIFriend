@@ -373,10 +373,20 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
         }
     )
 
-    async def _fake_discover(chat_id: str, dlg: str, *, time_window: str = "today", since_ts=0.0):
+    async def _fake_discover(
+        chat_id: str,
+        dlg: str,
+        *,
+        time_window: str = "today",
+        since_ts=0.0,
+        date_from: str = "",
+        date_to: str = "",
+    ):
         return {
             "dialog_name": dlg,
             "collected_count": 2,
+            "total_seen_count": 10,
+            "latest_msg_date": "21.12.2026",
             "messages_excerpt": f"[21.12.2026] Иван: Сообщение из {dlg} в 14:30",
         }
 
@@ -398,6 +408,41 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
     assert "💬 Чат 1/2:" in res["summary"]
     assert "💬 Чат 2/2:" in res["summary"]
     assert "21.12.2026" in res["summary"]
+
+    # Strict date filter with 0 messages today MUST NOT call Ollama (0 tokens spent!)
+    quiet_rule = eng.upsert_rule(
+        {
+            "name": "Тихий чат за сегодня",
+            "chat_id": "telegram_web",
+            "chat_ids": ["telegram_web"],
+            "mode": "digest",
+            "enabled": True,
+            "dialog_filter": "Тихий чат",
+            "time_window": "date_range",
+            "date_from": "2026-12-22",
+            "date_to": "2026-12-22",
+            "action_ai_digest": True,
+            "action_notify_hud": False,
+        }
+    )
+    assert quiet_rule.date_from == "2026-12-22" and quiet_rule.date_to == "2026-12-22"
+
+    async def _fake_empty_today(*_args, **_kwargs):
+        return {
+            "dialog_name": "Тихий чат",
+            "collected_count": 0,
+            "total_seen_count": 15,
+            "latest_msg_date": "21.12.2026",
+            "messages_excerpt": "",
+        }
+
+    sort_calls.clear()
+    monkeypatch.setattr(eng.chats_service, "discover_dialog_participants", _fake_empty_today)
+    res_empty = asyncio.run(eng.run_rule(quiet_rule.id, force=True))
+    assert res_empty["matched"] is False
+    assert sort_calls == []
+    assert "0 токенов" in res_empty["message"]
+    assert "21.12.2026" in res_empty["message"]
 
 
 def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:

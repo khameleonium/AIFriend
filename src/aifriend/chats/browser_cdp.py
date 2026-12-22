@@ -279,34 +279,65 @@ def build_discover_participants_js(
     *,
     time_window: str = "today",
     since_ts: float = 0.0,
+    date_from: str = "",
+    date_to: str = "",
 ) -> str:
     """
     Build an async JS snippet that opens ``dialog_name`` (auto-scrolling virtualized
     sidebars if needed), scrolls up through messages until the requested ``time_window``
-    boundary (``since_last`` | ``today`` | ``24h`` | ``3d`` | ``7d`` | ``last_100``),
-    and collects both message authors and the exact time-filtered messages text.
+    boundary (``today`` | ``date_range`` | ``all`` | ``since_last`` | ``24h`` | ``3d`` |
+    ``7d`` | ``last_100``), and strictly collects ONLY messages within the requested date range
+    (never leaking older dates into LLM context when strict filtering is requested).
     """
     target_json = json.dumps((dialog_name or "").strip(), ensure_ascii=False)
     window_json = json.dumps((time_window or "today").strip().lower())
+    date_from_json = json.dumps((date_from or "").strip())
+    date_to_json = json.dumps((date_to or "").strip())
     since_ms = int(max(0.0, float(since_ts or 0.0)) * 1000)
     return (
         "(async () => {"
         f"  const target = ({target_json}).toLowerCase();"
         f"  const timeWindow = {window_json};"
+        f"  const dateFromStr = {date_from_json};"
+        f"  const dateToStr = {date_to_json};"
         f"  const sinceMs = {since_ms};"
         "  const sleep = ms => new Promise(r => setTimeout(r, ms));"
         "  const found = new Set();"
         "  let openedDialog = '';"
         "  const now = new Date();"
         "  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();"
+        "  const todayEnd = todayStart + 86400000 - 1;"
+        "  const parseIsoDay = (s, endOfDay) => {"
+        "    const m = (s || '').trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);"
+        "    if (!m) return null;"
+        "    const d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));"
+        "    return endOfDay ? (d.getTime() + 86400000 - 1) : d.getTime();"
+        "  };"
         "  let cutoffMs = todayStart;"
-        "  if (timeWindow === '24h') cutoffMs = Date.now() - 86400000;"
-        "  else if (timeWindow === '3d') cutoffMs = Date.now() - 3 * 86400000;"
-        "  else if (timeWindow === '7d') cutoffMs = Date.now() - 7 * 86400000;"
-        "  else if (timeWindow === 'since_last') {"
-        "    cutoffMs = sinceMs > 0 ? sinceMs : (Date.now() - 86400000);"
+        "  let endMs = Infinity;"
+        "  let strictDateFilter = true;"
+        "  if (timeWindow === 'today') {"
+        "    cutoffMs = todayStart; endMs = todayEnd; strictDateFilter = true;"
+        "  } else if (timeWindow === 'date_range') {"
+        "    const fMs = parseIsoDay(dateFromStr, false);"
+        "    const tMs = parseIsoDay(dateToStr, true);"
+        "    cutoffMs = fMs !== null ? fMs : todayStart;"
+        "    endMs = tMs !== null ? tMs : todayEnd;"
+        "    if (endMs < cutoffMs) {"
+        "      const tmp = cutoffMs; cutoffMs = endMs; endMs = tmp + 86399999;"
+        "    }"
+        "    strictDateFilter = true;"
+        "  } else if (timeWindow === '24h') {"
+        "    cutoffMs = Date.now() - 86400000; strictDateFilter = true;"
+        "  } else if (timeWindow === '3d') {"
+        "    cutoffMs = todayStart - 2 * 86400000; strictDateFilter = true;"
+        "  } else if (timeWindow === '7d') {"
+        "    cutoffMs = todayStart - 6 * 86400000; strictDateFilter = true;"
+        "  } else if (timeWindow === 'since_last') {"
+        "    cutoffMs = sinceMs > 0 ? sinceMs : (Date.now() - 86400000); strictDateFilter = true;"
+        "  } else {"
+        "    cutoffMs = 0; endMs = Infinity; strictDateFilter = false;"
         "  }"
-        "  else if (timeWindow === 'last_100') cutoffMs = 0;"
         "  const fmtDate = (ms) => {"
         "    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '';"
         "    const d = new Date(ms);"
@@ -320,11 +351,33 @@ def build_discover_participants_js(
         "    'jan':0,'feb':1,'mar':2,'apr':3,'may':4,'jun':5,"
         "    'jul':6,'aug':7,'sep':8,'oct':9,'nov':10,'dec':11"
         "  };"
+        "  const WEEKDAYS = {"
+        "    'воскресенье':0,'вс':0,'sunday':0,'sun':0,"
+        "    'понедельник':1,'пн':1,'monday':1,'mon':1,"
+        "    'вторник':2,'вт':2,'tuesday':2,'tue':2,"
+        "    'среда':3,'ср':3,'wednesday':3,'wed':3,"
+        "    'четверг':4,'чт':4,'thursday':4,'thu':4,"
+        "    'пятница':5,'пт':5,'friday':5,'fri':5,"
+        "    'суббота':6,'сб':6,'saturday':6,'sat':6"
+        "  };"
         "  const parseDateHeaderMs = (txt) => {"
         "    const s = (txt || '').trim().toLowerCase();"
-        "    if (!s || s.length > 42) return null;"
+        "    if (!s || s.length > 48) return null;"
         "    if (/^(сегодня|today)$/i.test(s)) return todayStart;"
         "    if (/^(вчера|yesterday)$/i.test(s)) return todayStart - 86400000;"
+        "    if (s in WEEKDAYS) {"
+        "      const want = WEEKDAYS[s];"
+        "      const cur = now.getDay();"
+        "      let diff = (cur - want + 7) % 7;"
+        "      if (diff === 0) diff = 7;"
+        "      return todayStart - diff * 86400000;"
+        "    }"
+        "    const mIso = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/);"
+        "    if (mIso) {"
+        "      return new Date("
+        "        parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10)"
+        "      ).getTime();"
+        "    }"
         "    const mDot = s.match(/^(\\d{1,2})[./](\\d{1,2})[./](\\d{2,4})$/);"
         "    if (mDot) {"
         "      let y = parseInt(mDot[3], 10); if (y < 100) y += 2000;"
@@ -483,6 +536,8 @@ def build_discover_participants_js(
         "в сети|был\\(а\\)|last seen|\\d{1,2}[:.]\\d{2}|\\d+)$/i;"
         "  const collectedMsgs = new Map();"
         "  let oldestSeenMs = Infinity;"
+        "  let newestSeenMs = 0;"
+        "  let sawAnyDate = false;"
         "  const collectStep = () => {"
         "    const winMid = window.innerWidth * 0.22;"
         "    for (const s of authorSels) {"
@@ -537,7 +592,23 @@ def build_discover_participants_js(
         "          const n = parseInt(tsAttr, 10);"
         "          msgMs = n < 1e11 ? n * 1000 : n;"
         "          msgDateLbl = fmtDate(msgMs);"
+        "        }"
+        "        if (msgMs === null) {"
+        "          const tm = el.querySelector("
+        "            'time[datetime], .message-time[title], [title*=\"202\"]'"
+        "          );"
+        "          const dtRaw = tm"
+        "            ? (tm.getAttribute('datetime') || tm.getAttribute('title') || '')"
+        "            : '';"
+        "          const parsed = dtRaw ? Date.parse(dtRaw) : NaN;"
+        "          if (Number.isFinite(parsed) && parsed > 1e12) {"
+        "            msgMs = parsed; msgDateLbl = fmtDate(parsed);"
+        "          }"
+        "        }"
+        "        if (msgMs !== null) {"
+        "          sawAnyDate = true;"
         "          if (msgMs < oldestSeenMs) oldestSeenMs = msgMs;"
+        "          if (msgMs > newestSeenMs) newestSeenMs = msgMs;"
         "        }"
         "        const txt = (el.innerText || '').trim();"
         "        if (!txt || txt.length < 2) return;"
@@ -578,10 +649,12 @@ def build_discover_participants_js(
         "  if (sc) {"
         "    const orig = sc.scrollTop;"
         "    const step = Math.max(340, Math.floor(sc.clientHeight * 0.85));"
-        "    const maxSteps = timeWindow === '7d' ? 32 : (timeWindow === '3d' ? 24 : 18);"
-        "    for (let i = 0; i < maxSteps && collectedMsgs.size < 280; i++) {"
+        "    const maxSteps = (timeWindow === 'date_range' || timeWindow === '7d') ? 45 "
+        ": (timeWindow === '3d' ? 28 : 20);"
+        "    for (let i = 0; i < maxSteps && collectedMsgs.size < 360; i++) {"
         "      if (cutoffMs > 0 && oldestSeenMs < cutoffMs - 86400000) break;"
-        "      if (timeWindow === 'last_100' && collectedMsgs.size >= 100) break;"
+        "      if ((timeWindow === 'last_100' || timeWindow === 'all')"
+        "          && collectedMsgs.size >= 160) break;"
         "      const prev = sc.scrollTop;"
         "      sc.scrollTop = Math.max(0, prev - step);"
         "      await sleep(230);"
@@ -591,17 +664,22 @@ def build_discover_participants_js(
         "    sc.scrollTop = orig;"
         "  }"
         "  const kept = [];"
-        "  const fallbackToday = fmtDate(Date.now());"
         "  for (const item of collectedMsgs.values()) {"
-        "    if (cutoffMs > 0 && item.ms !== null && item.ms < cutoffMs) continue;"
-        "    const dTag = item.dateLbl || (item.ms !== null ? fmtDate(item.ms) : fallbackToday);"
+        "    if (strictDateFilter) {"
+        "      if (item.ms !== null) {"
+        "        if (item.ms < cutoffMs || item.ms > endMs) continue;"
+        "      } else if (sawAnyDate) {"
+        "        continue;"
+        "      }"
+        "    }"
+        "    const dTag = item.dateLbl || (item.ms !== null ? fmtDate(item.ms) : '');"
         "    kept.push((dTag ? '[' + dTag + '] ' : '') + item.text);"
         "  }"
         "  let messagesText = '';"
         "  if (kept.length > 0) {"
         "    const slice = timeWindow === 'last_100' ? kept.slice(-100) : kept;"
         "    messagesText = slice.join('\\n---\\n').slice(-16000);"
-        "  } else {"
+        "  } else if (!strictDateFilter || collectedMsgs.size === 0) {"
         "    const mainEl = document.querySelector("
         "      '#MiddleColumn, .MessageList, .bubbles, main, [role=\"main\"]'"
         "    );"
@@ -613,6 +691,8 @@ def build_discover_participants_js(
         "    participants: [...found].slice(0, 300),"
         "    messages_excerpt: messagesText,"
         "    collected_count: kept.length,"
+        "    total_seen_count: collectedMsgs.size,"
+        "    latest_msg_date: newestSeenMs > 0 ? fmtDate(newestSeenMs) : '',"
         "    time_window: timeWindow"
         "  });"
         "})()"
@@ -630,6 +710,8 @@ def parse_participants_payload(raw_value: Any) -> dict[str, Any]:
             "participants": list(dict.fromkeys(items)),
             "messages_excerpt": str(raw_value.get("messages_excerpt") or ""),
             "collected_count": int(raw_value.get("collected_count") or 0),
+            "total_seen_count": int(raw_value.get("total_seen_count") or 0),
+            "latest_msg_date": str(raw_value.get("latest_msg_date") or ""),
             "time_window": str(raw_value.get("time_window") or "today"),
         }
     text = str(raw_value or "").strip()
@@ -640,6 +722,8 @@ def parse_participants_payload(raw_value: Any) -> dict[str, Any]:
             "participants": [],
             "messages_excerpt": "",
             "collected_count": 0,
+            "total_seen_count": 0,
+            "latest_msg_date": "",
             "time_window": "today",
         }
 
@@ -681,10 +765,16 @@ async def discover_participants_from_tab(
     *,
     time_window: str = "today",
     since_ts: float = 0.0,
+    date_from: str = "",
+    date_to: str = "",
 ) -> dict[str, Any]:
     """Open ``dialog_name`` inside a tab via CDP and collect time-filtered messages/authors."""
     expr = build_discover_participants_js(
-        dialog_name, time_window=time_window, since_ts=since_ts
+        dialog_name,
+        time_window=time_window,
+        since_ts=since_ts,
+        date_from=date_from,
+        date_to=date_to,
     )
     async with websockets.connect(
         ws_url, open_timeout=5, close_timeout=3, max_size=8_000_000

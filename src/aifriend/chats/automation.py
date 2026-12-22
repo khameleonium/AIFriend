@@ -54,7 +54,11 @@ class ChatRule:
     match_logic: Literal["and", "or"] = "and"
     interval_minutes: int = 30  # 0 = manual/daily only; >=5 = periodic check
     daily_time: str = ""  # e.g. "21:00"
-    time_window: Literal["since_last", "today", "24h", "3d", "7d", "last_100"] = "today"
+    time_window: Literal[
+        "since_last", "today", "date_range", "24h", "3d", "7d", "last_100", "all"
+    ] = "today"
+    date_from: str = ""  # YYYY-MM-DD (used when time_window == "date_range")
+    date_to: str = ""  # YYYY-MM-DD (used when time_window == "date_range")
     action_notify_hud: bool = True
     action_ai_digest: bool = True
     sort_prompt: str = DEFAULT_SORT_PROMPT
@@ -103,7 +107,7 @@ class ChatRule:
             logic = "and"
         default_tw = "today" if mode == "digest" else "since_last"
         tw = str(raw.get("time_window") or default_tw).strip().lower()
-        if tw not in ("since_last", "today", "24h", "3d", "7d", "last_100"):
+        if tw not in ("since_last", "today", "date_range", "24h", "3d", "7d", "last_100", "all"):
             tw = default_tw
         return cls(
             id=str(raw.get("id") or f"rule_{uuid.uuid4().hex[:8]}"),
@@ -120,6 +124,8 @@ class ChatRule:
             interval_minutes=interval,
             daily_time=str(raw.get("daily_time") or "").strip(),
             time_window=tw,  # type: ignore[arg-type]
+            date_from=str(raw.get("date_from") or "").strip(),
+            date_to=str(raw.get("date_to") or "").strip(),
             action_notify_hud=bool(raw.get("action_notify_hud", True)),
             action_ai_digest=bool(raw.get("action_ai_digest", True)),
             sort_prompt=str(raw.get("sort_prompt") or DEFAULT_SORT_PROMPT).strip(),
@@ -554,6 +560,16 @@ class ChatAutomationEngine:
         is_dry_test = sample_text is not None
 
         collected_chunks: list[tuple[str, str]] = []
+        empty_period_notes: list[str] = []
+        period_desc = (
+            f"{rule.date_from or '...'} — {rule.date_to or '...'}"
+            if rule.time_window == "date_range"
+            else (
+                f"За сегодня ({datetime.date.today().strftime('%d.%m.%Y')})"
+                if rule.time_window == "today"
+                else rule.time_window
+            )
+        )
         if is_dry_test:
             raw_text = str(sample_text or "")
             collected_chunks.append((chat_name, raw_text))
@@ -591,26 +607,33 @@ class ChatAutomationEngine:
                                 dlg_name,
                                 time_window=rule.time_window,
                                 since_ts=rule.last_checked_at,
+                                date_from=rule.date_from,
+                                date_to=rule.date_to,
                             )
                             excerpt = str(p_res.get("messages_excerpt") or "").strip()
                             d_title = str(p_res.get("dialog_name") or dlg_name).strip()
                             cnt = int(p_res.get("collected_count") or 0)
+                            latest_d = str(p_res.get("latest_msg_date") or "").strip()
                             cnt_tag = f" · {cnt} сообщ." if cnt > 0 else ""
                             if excerpt and d_title:
-                                note_zero = (
-                                    "\n[Примечание: за выбранный период новых сообщений нет, "
-                                    "приведены последние видимые сообщения чата]\n"
-                                    if cnt == 0 and rule.time_window != "last_100"
-                                    else ""
-                                )
                                 section_title = (
-                                    f"{ch_entry.name} — {d_title} ({rule.time_window}{cnt_tag})"
+                                    f"{ch_entry.name} — {d_title} ({period_desc}{cnt_tag})"
                                 )
-                                section_body = (
-                                    f"=== {section_title} ==={note_zero}\n{excerpt}"
-                                )
+                                section_body = f"=== {section_title} ===\n{excerpt}"
                                 parts.append(section_body)
                                 collected_chunks.append((section_title, section_body))
+                            elif (
+                                int(p_res.get("total_seen_count") or 0) > 0
+                                and cnt == 0
+                                and rule.time_window not in ("all", "last_100")
+                            ):
+                                last_hint = (
+                                    f" (последнее сообщение: {latest_d})" if latest_d else ""
+                                )
+                                empty_period_notes.append(
+                                    f"ℹ️ {ch_entry.name} — {d_title}: за период «{period_desc}» "
+                                    f"сообщений нет{last_hint}. ИИ не вызывался (0 токенов)."
+                                )
                             elif p_res.get("message"):
                                 diag_notes.append(f"{ch_entry.name}: {p_res['message']}")
                         except Exception as exc:
@@ -629,12 +652,12 @@ class ChatAutomationEngine:
                     except Exception as exc:
                         diag_notes.append(f"{ch_entry.name}: {exc}")
             raw_text = "\n\n".join(parts)
-            if not raw_text and diag_notes:
+            if not raw_text and (empty_period_notes or diag_notes):
                 rule.last_checked_at = time.time()
                 self._save_rules()
                 return {
                     "matched": False,
-                    "message": " | ".join(diag_notes),
+                    "message": " | ".join(empty_period_notes or diag_notes),
                     "rule": rule.to_dict(),
                 }
             snap_hash = hashlib.sha256(raw_text.encode("utf-8", errors="ignore")).hexdigest()[:16]
@@ -671,6 +694,7 @@ class ChatAutomationEngine:
         if rule.action_ai_digest:
             # Summarize ONE chat at a time so every chat has a clear header & full context!
             chunks_to_sort = collected_chunks or [(chat_name, raw_text)]
+            empty_tail = ("\n\n" + "\n".join(empty_period_notes)) if empty_period_notes else ""
             if len(chunks_to_sort) > 1:
                 section_outputs: list[str] = []
                 section_errors: list[str] = []
@@ -691,7 +715,7 @@ class ChatAutomationEngine:
                         section_errors.append(f"{sec_title}: {err_one}")
                         section_outputs.append(f"{header}\n❌ {err_one}")
                 if section_outputs:
-                    summary = "\n\n".join(section_outputs) + no_dialog_tip
+                    summary = "\n\n".join(section_outputs) + empty_tail + no_dialog_tip
                     actions_taken.append(
                         f"🧠 ИИ-сортировка / выжимка (чатов по очереди: {len(section_outputs)})"
                     )
@@ -702,7 +726,7 @@ class ChatAutomationEngine:
                 sorted_text, ai_error = await self._run_ai_sort(rule, sec_title, sec_body)
                 if sorted_text:
                     prefix_hdr = f"💬 Чат: {sec_title}\n\n" if not is_dry_test else ""
-                    summary = prefix_hdr + sorted_text + no_dialog_tip
+                    summary = prefix_hdr + sorted_text + empty_tail + no_dialog_tip
                     actions_taken.append("🧠 ИИ-сортировка / выжимка")
                 elif ai_error:
                     summary = f"❌ {ai_error}\n\nФрагмент собранных сообщений:\n{snippet[:600]}"
