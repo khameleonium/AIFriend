@@ -357,16 +357,27 @@
     body:not(.multi-grid-mode) .chat-shell {
       resize: none;
     }
+    body:not(.multi-grid-mode) .block-card .card-body {
+      flex: 0 0 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+    }
     body:not(.multi-grid-mode) .block-card .style-list,
     body:not(.multi-grid-mode) .block-card .tracks-scroll,
     body:not(.multi-grid-mode) .block-card .block-fill {
+      flex: 0 0 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
       max-height: none !important;
       overflow-y: visible !important;
+      resize: none !important;
     }
     body:not(.multi-grid-mode) .style-list {
       display: grid !important;
       grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
       gap: 12px;
+      align-content: start;
     }
     body:not(.multi-grid-mode) .block-card[data-block-id="music-styles"],
     body:not(.multi-grid-mode) .block-card[data-block-id="music-gallery"],
@@ -480,9 +491,9 @@
       box-shadow: var(--shadow-card);
       transition: border-color 0.2s, box-shadow 0.2s;
     }
-    .block-card.block-hidden { display: none !important; }
+    body.multi-grid-mode .block-card.block-hidden { display: none !important; }
     .block-card:hover { border-color: var(--border-strong); }
-    .block-card.custom-sized {
+    body.multi-grid-mode .block-card.custom-sized {
       flex: 0 0 auto !important;
       max-width: 100%;
     }
@@ -706,31 +717,31 @@
       overflow-y: auto;
       padding-right: 4px;
     }
-    /* Proportional inner content scaling when a block is resized or auto-stretched */
-    .block-card.custom-sized .card-body,
-    .block-card.uniform-stretched .card-body {
+    /* Proportional inner content scaling when a block is resized or auto-stretched (Multi-Grid Studio mode only) */
+    body.multi-grid-mode .block-card.custom-sized .card-body,
+    body.multi-grid-mode .block-card.uniform-stretched .card-body {
       flex: 1 1 0;
       min-height: 0;
     }
-    .block-card.custom-sized .card-body {
+    body.multi-grid-mode .block-card.custom-sized .card-body {
       overflow-y: auto;
     }
-    .block-card.custom-sized .block-fill,
-    .block-card.custom-sized .style-list,
-    .block-card.custom-sized .tracks-scroll,
-    .block-card.custom-sized .hud-feed,
-    .block-card.uniform-stretched .block-fill,
-    .block-card.uniform-stretched .style-list,
-    .block-card.uniform-stretched .tracks-scroll,
-    .block-card.uniform-stretched .hud-feed {
+    body.multi-grid-mode .block-card.custom-sized .block-fill,
+    body.multi-grid-mode .block-card.custom-sized .style-list,
+    body.multi-grid-mode .block-card.custom-sized .tracks-scroll,
+    body.multi-grid-mode .block-card.custom-sized .hud-feed,
+    body.multi-grid-mode .block-card.uniform-stretched .block-fill,
+    body.multi-grid-mode .block-card.uniform-stretched .style-list,
+    body.multi-grid-mode .block-card.uniform-stretched .tracks-scroll,
+    body.multi-grid-mode .block-card.uniform-stretched .hud-feed {
       flex: 1 1 0 !important;
       min-height: 110px !important;
       max-height: none !important;
       height: auto !important;
       resize: none;
     }
-    .block-card.custom-sized textarea.block-fill-text,
-    .block-card.uniform-stretched textarea.block-fill-text {
+    body.multi-grid-mode .block-card.custom-sized textarea.block-fill-text,
+    body.multi-grid-mode .block-card.uniform-stretched textarea.block-fill-text {
       flex: 1 1 120px !important;
       min-height: 90px !important;
       max-height: none !important;
@@ -1936,8 +1947,8 @@
           <div class="soft-toolbar">
             <label for="musicPrompt" style="margin:0;">Стиль, жанр, вокал и инструменты</label>
             <div class="soft-toolbar-actions">
-              <button type="button" class="soft-toggle" onclick="switchSubView('music', 'music-styles')">📚 Выбрать стиль</button>
-              <button type="button" class="soft-toggle" onclick="openMusicStyleBuilder()">🧩 Конструктор</button>
+              <button type="button" class="soft-toggle" onclick="switchSubView('music', 'music-styles')">📚 Библиотека стилей</button>
+              <button type="button" class="purple" style="padding:4px 11px;font-size:0.76rem;border-radius:999px;" onclick="openMusicStyleBuilder()" title="Интерактивный конструктор: жанры, поджанры, вокал, дуэты, хоры, инструменты">🧩 Конструктор стиля</button>
             </div>
           </div>
           <textarea id="musicPrompt" style="min-height:66px;resize:vertical;" oninput="scheduleSaveState()">atmospheric 80s synthwave rock, strictly clean emotional melancholic male baritone-tenor vocals throughout with clear articulation, crunchy electric rhythm guitars, pulsing Juno analog synth arpeggios, punchy gated-reverb rock drums, neon rain midnight mood</textarea>
@@ -2055,6 +2066,7 @@
           <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('styleLibraryList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
             <span id="styleCountBadge" class="badge">...</span>
+            <button class="purple" style="padding:5px 11px;font-size:0.78rem;" onclick="openMusicStyleBuilder()" title="Собрать свой детальный стиль из жанров, вокала, дуэтов, хоров и инструментов">🧩 Конструктор стиля</button>
             <button class="ghost" onclick="mixRandomStyles()">🎲 Случайный микс</button>
           </div>
         </div>
@@ -4252,7 +4264,10 @@
     try { localSt = JSON.parse(localStorage.getItem("aifriend_studio_state") || "{}"); } catch (e) {}
     savedState = { ...localSt, ...(srvState.state || {}) };
 
-    document.getElementById("vramBtn").textContent = "📊 Память VRAM/RAM";
+    const vramBtnEl = document.getElementById("vramBtn");
+    if (vramBtnEl) {
+      vramBtnEl.innerHTML = '<span>📊</span><span class="sidebar-foot-label">Память и модели</span>';
+    }
 
     const ttsSel = document.getElementById("ttsEngine");
     ttsSel.innerHTML = eng.tts.map(e =>
@@ -9855,10 +9870,40 @@
         pillsWrap.appendChild(btn);
       });
       bar.appendChild(pillsWrap);
+      if (tabName === "music") {
+        const rightAct = document.createElement("div");
+        rightAct.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+        const bBtn = document.createElement("button");
+        bBtn.type = "button";
+        bBtn.className = "purple";
+        bBtn.style.cssText = "padding:6px 12px;font-size:0.8rem;";
+        bBtn.textContent = "🧩 Конструктор стиля";
+        bBtn.title = "Собрать свой детальный стиль из жанров, вокала, дуэтов, хоров и инструментов";
+        bBtn.onclick = () => openMusicStyleBuilder();
+        rightAct.appendChild(bBtn);
+        bar.appendChild(rightAct);
+      }
       panel.insertBefore(bar, grid);
       const savedBid = (layoutPrefs.activeSubViews || {})[tabName];
       const initialBid = cards.some(c => c.dataset.blockId === savedBid) ? savedBid : cards[0].dataset.blockId;
       switchSubView(tabName, initialBid, false);
+    });
+  }
+
+  function syncSubViewActiveStates() {
+    document.querySelectorAll(".tab-panel").forEach(panel => {
+      const grid = panel.querySelector(":scope > .block-grid[data-tab]");
+      if (!grid) return;
+      const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+      if (!cards.length) return;
+      if (cards.length === 1) {
+        cards[0].classList.add("subview-active");
+        return;
+      }
+      const tabName = grid.dataset.tab;
+      const savedBid = (layoutPrefs.activeSubViews || {})[tabName];
+      const targetBid = cards.some(c => c.dataset.blockId === savedBid) ? savedBid : cards[0].dataset.blockId;
+      switchSubView(tabName, targetBid, false);
     });
   }
 
@@ -9949,17 +9994,18 @@
   function syncUniformBlockHeights() {
     const panel = document.querySelector(".tab-panel.active");
     if (!panel) return;
+    const isMulti = document.body.classList.contains("multi-grid-mode");
     const cards = [...panel.querySelectorAll(".block-card")];
     isApplyingLayout = true;
     try {
       cards.forEach(c => {
         c.style.minHeight = "";
         c.classList.remove("uniform-stretched");
-        if (!c.classList.contains("custom-sized")) {
+        if (!isMulti || !c.classList.contains("custom-sized")) {
           c.style.height = "";
         }
       });
-      if (!layoutPrefs.uniformHeight) return;
+      if (!isMulti || !layoutPrefs.uniformHeight) return;
       const visible = cards.filter(c => !c.classList.contains("block-hidden") && !c.classList.contains("custom-sized") && c.offsetParent !== null);
       if (visible.length <= 1) return;
       let maxH = 0;
@@ -10043,38 +10089,52 @@
       const uhChk = document.getElementById("layoutUniformHeight");
       if (uhChk) uhChk.checked = Boolean(layoutPrefs.uniformHeight);
 
-      // Apply saved block order per tab
+      // Apply saved block order per tab (only in Multi-Grid Studio Mode; Focused mode uses clean logical order)
       const savedOrder = layoutPrefs.blockOrder || {};
       document.querySelectorAll(".block-grid[data-tab]").forEach(grid => {
         const tab = grid.dataset.tab;
-        const order = savedOrder[tab];
-        if (Array.isArray(order) && order.length) {
-          const map = new Map();
-          grid.querySelectorAll(":scope > .block-card[data-block-id]").forEach(c => map.set(c.dataset.blockId, c));
-          order.forEach(bid => {
-            const el = map.get(bid);
-            if (el) grid.appendChild(el);
-          });
+        const cards = [...grid.querySelectorAll(":scope > .block-card[data-block-id]")];
+        if (isMulti) {
+          const order = savedOrder[tab];
+          if (Array.isArray(order) && order.length) {
+            const map = new Map();
+            cards.forEach(c => map.set(c.dataset.blockId, c));
+            order.forEach(bid => {
+              const el = map.get(bid);
+              if (el) grid.appendChild(el);
+            });
+          }
+        } else {
+          cards.sort((a, b) => Number(a.dataset.origIndex || 0) - Number(b.dataset.origIndex || 0));
+          cards.forEach(c => grid.appendChild(c));
         }
       });
 
-      // Apply visibility & custom dragged sizes
+      // Apply visibility & custom dragged sizes (Multi-Grid Studio Mode only; never collapse Focused mode cards!)
       const savedSizes = layoutPrefs.blockSizes || {};
       document.querySelectorAll(".block-card[data-block-id]").forEach(c => {
         const bid = c.dataset.blockId;
-        const hidden = Boolean(layoutPrefs.hiddenBlocks[bid]);
-        c.classList.toggle("block-hidden", hidden);
-        const sz = savedSizes[bid];
-        if (sz && Number(sz.w) >= 260 && Number(sz.h) >= 160) {
-          c.classList.add("custom-sized");
-          c.style.width = `${Math.round(sz.w)}px`;
-          c.style.height = `${Math.round(sz.h)}px`;
+        if (isMulti) {
+          const hidden = Boolean(layoutPrefs.hiddenBlocks[bid]);
+          c.classList.toggle("block-hidden", hidden);
+          const sz = savedSizes[bid];
+          if (sz && Number(sz.w) >= 260 && Number(sz.h) >= 160) {
+            c.classList.add("custom-sized");
+            c.style.width = `${Math.round(sz.w)}px`;
+            c.style.height = `${Math.round(sz.h)}px`;
+          } else {
+            c.classList.remove("custom-sized");
+            c.style.width = "";
+            c.style.height = "";
+          }
         } else {
-          c.classList.remove("custom-sized");
+          c.classList.remove("block-hidden", "custom-sized", "uniform-stretched");
           c.style.width = "";
           c.style.height = "";
         }
       });
+
+      syncSubViewActiveStates();
 
       // Stretch single visible block full-width on horizontal desktop!
       document.querySelectorAll(".block-grid").forEach(grid => {
