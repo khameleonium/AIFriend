@@ -2463,7 +2463,7 @@
       <input id="ruleEditId" type="hidden" value="" />
 
       <div class="drawer-section">
-        <div class="drawer-section-title">📚 Готовые шаблоны под каждую задачу (клик — заполнить)</div>
+        <div class="drawer-section-title">📚 Готовые шаблоны обработки (чаты и мессенджеры выбираются отдельно)</div>
         <div class="style-cats" style="margin:4px 0 8px;">
           <button type="button" id="rpCat-all" class="cat-chip active" onclick="filterRulePresets('all')">Все</button>
           <button type="button" id="rpCat-digest" class="cat-chip" onclick="filterRulePresets('digest')">📰 Выжимки</button>
@@ -5296,21 +5296,30 @@
     const p = cachedRulePresets.find(x => x.preset_id === presetId);
     if (!p || !p.rule) return;
     const r = p.rule;
-    document.getElementById("ruleName").value = r.name || p.title;
-    document.getElementById("ruleMode").value = r.mode || "digest";
-    renderRuleChatCheckboxes(r.chat_ids || [r.chat_id]);
-    // Preserve already-picked chats if the preset leaves dialog_filter open
-    if (r.dialog_filter) {
-      document.getElementById("ruleDialogFilter").value = r.dialog_filter;
+    // Never overwrite the user's selected messengers (chat_ids) or chats (dialog_filter):
+    // a template defines ONLY how selected chats are processed (mode, filters, schedule, prompt, actions).
+    const nameEl = document.getElementById("ruleName");
+    const curName = (nameEl.value || "").trim();
+    const isPresetDefaultName = !curName || cachedRulePresets.some(
+      x => curName === (x.rule?.name || "") || curName === (x.title || "")
+    );
+    if (isPresetDefaultName) {
+      nameEl.value = r.name || p.title;
     }
-    document.getElementById("ruleSenderFilter").value = r.sender_filter || "";
+    document.getElementById("ruleMode").value = r.mode || "digest";
+    const senderEl = document.getElementById("ruleSenderFilter");
+    if (r.sender_filter && !(senderEl.value || "").trim()) {
+      senderEl.value = r.sender_filter;
+    }
     document.getElementById("ruleKeywords").value = Array.isArray(r.keywords) ? r.keywords.join(", ") : (r.keywords || "");
     document.getElementById("ruleUseRegex").checked = Boolean(r.use_regex);
     document.getElementById("ruleMatchLogic").value = r.match_logic || "and";
     document.getElementById("ruleIntervalMin").value = String(r.interval_minutes ?? 15);
     document.getElementById("ruleDailyTime").value = r.daily_time || "";
-    if (r.time_window && document.getElementById("ruleTimeWindow")) {
+    const isNewRule = !(document.getElementById("ruleEditId").value || "").trim();
+    if (isNewRule && r.time_window && document.getElementById("ruleTimeWindow")) {
       document.getElementById("ruleTimeWindow").value = r.time_window;
+      syncRulePeriodUi();
     }
     document.getElementById("ruleActNotify").checked = r.action_notify_hud !== false;
     document.getElementById("ruleActDigest").checked = Boolean(r.action_ai_digest);
@@ -5318,6 +5327,10 @@
     document.getElementById("ruleShellCmd").value = r.action_shell_cmd || "";
     document.getElementById("ruleReplyText").value = r.action_reply_text || "";
     document.getElementById("ruleRequireConfirm").checked = r.require_confirm !== false;
+    const statusEl = document.getElementById("ruleDiscoverStatus");
+    if (statusEl) {
+      statusEl.innerHTML = `✅ Применён шаблон <strong>«${p.title}»</strong> — настройки обработки и промпт обновлены, а выбранные мессенджеры и чаты сохранены.`;
+    }
   }
 
   function renderRegexHelperChips() {

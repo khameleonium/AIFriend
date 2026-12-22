@@ -279,8 +279,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "📰 Общая выжимка и сортировка",
             "mode": "digest",
-            "chat_ids": ["telegram_web"],
-            "dialog_filter": "",
             "sender_filter": "",
             "keywords": "",
             "use_regex": False,
@@ -315,8 +313,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "📖 Пересказ-хроника событий чата",
             "mode": "digest",
-            "chat_ids": ["telegram_web", "max_web"],
-            "dialog_filter": "",
             "sender_filter": "",
             "keywords": "",
             "use_regex": False,
@@ -341,8 +337,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "📰 Вечерняя выжимка рабочих чатов",
             "mode": "digest",
-            "chat_ids": ["telegram_web", "max_web"],
-            "dialog_filter": "",
             "sender_filter": "",
             "keywords": "",
             "use_regex": False,
@@ -373,7 +367,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "🔗 Дайджест ссылок и новостей",
             "mode": "digest",
-            "chat_ids": ["telegram_web"],
             "keywords": r"https?://\S+, релиз, вышло, анонс",
             "use_regex": True,
             "match_logic": "and",
@@ -399,7 +392,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "💳 Финансовая сводка по чатам",
             "mode": "digest",
-            "chat_ids": ["telegram_web", "max_web", "whatsapp_web"],
             "keywords": r"\b\d+[\s,.]?\d*\s?(?:руб|₽|р\.|\$|€), перевод, оплат\w*, счёт",
             "use_regex": True,
             "match_logic": "and",
@@ -424,10 +416,8 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
             "ТОЛЬКО за сообщениями конкретных участников."
         ),
         "rule": {
-            "name": "🏫 Школьный чат → Классный руководитель",
+            "name": "🏫 Общий чат → важные участники",
             "mode": "watch_person",
-            "chat_ids": ["max_web", "telegram_web", "whatsapp_web"],
-            "dialog_filter": "Школьный чат",
             "sender_filter": "Классный руководитель, Мария Ивановна",
             "keywords": "",
             "use_regex": False,
@@ -453,7 +443,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "❤️ Сообщения от близких (Жена, Мама, Иван)",
             "mode": "watch_person",
-            "chat_ids": ["max_web", "telegram_web", "whatsapp_web"],
             "sender_filter": "Жена, Мама, Иван",
             "keywords": "",
             "use_regex": False,
@@ -475,8 +464,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "🔎 Слежение по RegExp: Жен.*",
             "mode": "watch_person",
-            "chat_ids": ["telegram_web", "max_web"],
-            "dialog_filter": r"\bЖен\w*",
             "sender_filter": r"\bЖен\w*",
             "use_regex": True,
             "match_logic": "or",
@@ -497,7 +484,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "⭐ VIP-контакты (важное)",
             "mode": "watch_person",
-            "chat_ids": ["telegram_web", "max_web"],
             "sender_filter": "Директор, Начальник, Иван",
             "keywords": "срочно, вопрос, позвони, нужно, проект",
             "use_regex": False,
@@ -517,7 +503,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "🚨 Срочный алерт (дедлайн / авария)",
             "mode": "trigger",
-            "chat_ids": ["telegram_web", "max_web"],
             "keywords": "срочно, дедлайн, сервер упал, ошибка + прод, помоги",
             "use_regex": False,
             "match_logic": "and",
@@ -539,7 +524,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "🖥️ Кодовая фраза → команда ПК",
             "mode": "trigger",
-            "chat_ids": ["telegram_web"],
             "keywords": "запусти бэкап, собери отчёт, проверь сервер",
             "use_regex": False,
             "match_logic": "and",
@@ -562,7 +546,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "📅 Встречи и созвоны",
             "mode": "trigger",
-            "chat_ids": ["telegram_web", "max_web", "whatsapp_web"],
             "keywords": (
                 r"\b\d{1,2}[:.]\d{2}\b + созвон, "
                 r"\b\d{1,2}[:.]\d{2}\b + встреча, zoom\.us, meet\.google"
@@ -591,7 +574,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "✉️ Авто-черновик «Сейчас занят»",
             "mode": "trigger",
-            "chat_ids": ["max_web", "telegram_web"],
             "sender_filter": "Жена, Мама, Иван",
             "keywords": "где ты, ты тут, ответь, позвони",
             "use_regex": False,
@@ -612,7 +594,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "❓ Важные вопросы (без рекламы)",
             "mode": "trigger",
-            "chat_ids": ["telegram_web", "max_web"],
             "keywords": r"\? + !реклама + !скидка + !акция",
             "use_regex": True,
             "match_logic": "and",
@@ -634,7 +615,6 @@ CHAT_RULE_PRESETS: tuple[dict[str, Any], ...] = (
         "rule": {
             "name": "🎯 Мониторинг темы (И + ИЛИ)",
             "mode": "digest",
-            "chat_ids": ["telegram_web"],
             "keywords": "нейросет + локальн, ИИ + видеокарт, RTX 2080, Ollama",
             "use_regex": False,
             "match_logic": "and",

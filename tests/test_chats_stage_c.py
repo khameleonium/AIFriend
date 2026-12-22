@@ -646,6 +646,12 @@ def test_narrative_briefing_preset_and_script_computed_metadata() -> None:
     assert preset["rule"]["sort_prompt"] == NARRATIVE_BRIEFING_PROMPT
     assert "{period_label}" in NARRATIVE_BRIEFING_PROMPT
 
+    # Presets must ONLY define processing settings — never messengers (chat_ids) or dialog_filter
+    for p in CHAT_RULE_PRESETS:
+        rule_cfg = p.get("rule") or {}
+        assert "chat_ids" not in rule_cfg and "chat_id" not in rule_cfg
+        assert "dialog_filter" not in rule_cfg
+
     sample = (
         "[12.12.2026]\n"
         "Анна\nЗадавали ли домашнее задание?\n11:30\n"
