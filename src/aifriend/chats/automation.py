@@ -376,6 +376,65 @@ class ChatAutomationEngine:
             return True
         return False
 
+    def reorder_rules(self, rule_ids: list[str]) -> list[ChatRule]:
+        """Persist exact top-to-bottom priority order of rules."""
+        by_id = {r.id: r for r in self._rules}
+        ordered: list[ChatRule] = []
+        seen: set[str] = set()
+        for rid in rule_ids:
+            if rid in by_id and rid not in seen:
+                ordered.append(by_id[rid])
+                seen.add(rid)
+        for r in self._rules:
+            if r.id not in seen:
+                ordered.append(r)
+        self._rules = ordered
+        self._save_rules()
+        return list(self._rules)
+
+    def bulk_update_rules(self, action: str, rule_ids: list[str]) -> dict[str, Any]:
+        """Apply a bulk action (enable/disable/delete/move_top/move_bottom) to selected rules."""
+        selected_set = {str(x).strip() for x in rule_ids if str(x).strip()}
+        if not selected_set:
+            return {"ok": False, "affected": 0, "message": "Не выбрано ни одного правила."}
+
+        act = action.strip().lower()
+        affected = 0
+        if act == "enable":
+            for r in self._rules:
+                if r.id in selected_set:
+                    r.enabled = True
+                    affected += 1
+            msg = f"Включено правил: {affected}."
+        elif act == "disable":
+            for r in self._rules:
+                if r.id in selected_set:
+                    r.enabled = False
+                    affected += 1
+            msg = f"Отключено правил: {affected}."
+        elif act == "delete":
+            before = len(self._rules)
+            self._rules = [r for r in self._rules if r.id not in selected_set]
+            affected = before - len(self._rules)
+            msg = f"Удалено правил: {affected}."
+        elif act == "move_top":
+            top = [r for r in self._rules if r.id in selected_set]
+            rest = [r for r in self._rules if r.id not in selected_set]
+            affected = len(top)
+            self._rules = top + rest
+            msg = f"Перемещено в начало списка: {affected}."
+        elif act == "move_bottom":
+            rest = [r for r in self._rules if r.id not in selected_set]
+            bottom = [r for r in self._rules if r.id in selected_set]
+            affected = len(bottom)
+            self._rules = rest + bottom
+            msg = f"Перемещено в конец списка: {affected}."
+        else:
+            raise ValueError(f"Неизвестное массовое действие: {action}")
+
+        self._save_rules()
+        return {"ok": True, "affected": affected, "message": msg, "state": self.get_state()}
+
     def clear_events(self) -> None:
         self._events.clear()
         self._save_events()
@@ -658,6 +717,95 @@ class ChatAutomationEngine:
             "summary": summary,
             "error": ai_error,
             "actions_taken": actions_taken,
+        }
+
+    async def run_rules_batch(
+        self,
+        *,
+        rule_ids: list[str] | None = None,
+        only_enabled: bool = True,
+        on_progress: Callable[[int, int, ChatRule], None] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Execute rules sequentially in exact top-to-bottom priority order.
+        If ``rule_ids`` is given, runs only those selected rules (in their priority order).
+        Otherwise runs all enabled rules (falling back to all rules if none are enabled).
+        """
+        if rule_ids is not None:
+            wanted = {str(x).strip() for x in rule_ids if str(x).strip()}
+            targets = [r for r in self._rules if r.id in wanted]
+        elif only_enabled:
+            targets = [r for r in self._rules if r.enabled]
+            if not targets:
+                targets = list(self._rules)
+        else:
+            targets = list(self._rules)
+
+        if not targets:
+            return {
+                "ok": False,
+                "count": 0,
+                "matched_count": 0,
+                "error_count": 0,
+                "message": "Нет правил для выполнения.",
+                "results": [],
+            }
+
+        results: list[dict[str, Any]] = []
+        matched_count = 0
+        error_count = 0
+        total = len(targets)
+        for idx, rule in enumerate(targets, start=1):
+            if on_progress is not None:
+                try:
+                    on_progress(idx, total, rule)
+                except Exception:
+                    pass
+            try:
+                res = await self.run_rule(rule.id, force=True)
+                has_err = bool(res.get("error"))
+                if res.get("matched"):
+                    matched_count += 1
+                if has_err:
+                    error_count += 1
+                results.append(
+                    {
+                        "rule_id": rule.id,
+                        "rule": rule.name,
+                        "ok": not has_err,
+                        "matched": bool(res.get("matched")),
+                        "error": res.get("error") or "",
+                        "message": res.get("message") or "",
+                    }
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error_count += 1
+                results.append(
+                    {
+                        "rule_id": rule.id,
+                        "rule": rule.name,
+                        "ok": False,
+                        "matched": False,
+                        "error": str(exc),
+                    }
+                )
+
+        summary_msg = (
+            f"Выполнено правил по очереди: {len(results)} из {total} "
+            f"(сработало: {matched_count}"
+            + (f", ошибок: {error_count}" if error_count else "")
+            + ")."
+        )
+        return {
+            "ok": True,
+            "count": len(results),
+            "total": total,
+            "matched_count": matched_count,
+            "error_count": error_count,
+            "message": summary_msg,
+            "results": results,
         }
 
     async def run_daily_digest_all(self) -> dict[str, Any]:

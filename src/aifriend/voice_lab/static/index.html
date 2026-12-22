@@ -874,6 +874,81 @@
       border: 1px solid var(--border); font-size: 0.78rem;
     }
     .ctx-stat-box strong { display: block; font-size: 0.92rem; color: var(--text); margin-top: 2px; }
+
+    /* ================= CHAT RULES PRIORITY, DRAG-REORDER & BULK BAR ================= */
+    .rules-bulk-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 7px 10px;
+      margin-bottom: 8px;
+      border-radius: 10px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+    }
+    .rules-bulk-bar.has-selection {
+      border-color: rgba(59, 130, 246, 0.55);
+      background: rgba(59, 130, 246, 0.08);
+    }
+    .rules-bulk-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .rules-bulk-actions button {
+      padding: 4px 8px;
+      font-size: 0.75rem;
+    }
+    .rule-item-card {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      transition: border-color 0.15s, background 0.15s, opacity 0.15s;
+    }
+    .rule-item-card.rule-selected {
+      border-color: rgba(59, 130, 246, 0.65);
+      background: rgba(59, 130, 246, 0.09);
+    }
+    .rule-item-card.rule-dragging {
+      opacity: 0.45;
+      border-style: dashed;
+      border-color: var(--accent);
+    }
+    .rule-item-card.rule-drag-over {
+      border-color: var(--accent-2);
+      box-shadow: 0 -2px 0 0 var(--accent-2);
+    }
+    .rule-drag-handle {
+      cursor: grab;
+      user-select: none;
+      color: var(--muted);
+      padding: 1px 4px;
+      border-radius: 5px;
+      font-size: 0.92rem;
+      line-height: 1;
+    }
+    .rule-drag-handle:hover {
+      color: var(--text);
+      background: rgba(148, 163, 184, 0.14);
+    }
+    .rule-drag-handle:active { cursor: grabbing; }
+    .rule-priority-num {
+      font-size: 0.72rem;
+      font-weight: 700;
+      font-family: monospace;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.15);
+      color: #cbd5e1;
+    }
+    .rule-move-btn {
+      padding: 2px 6px !important;
+      font-size: 0.74rem !important;
+      min-width: 24px;
+    }
   </style>
 </head>
 <body>
@@ -1467,6 +1542,10 @@
           <h2>⚡ Сценарии и выжимки</h2>
           <div class="card-tools">
             <button class="purple" style="padding:6px 10px;font-size:0.78rem;" onclick="openChatRuleEditor(null)">➕ Правило</button>
+            <span style="display:inline-flex;align-items:center;gap:2px;">
+              <button id="runAllRulesBtn" class="success" style="padding:6px 10px;font-size:0.78rem;" onclick="runAllChatRules()">▶ Выполнить все</button>
+              <button type="button" class="help-q" data-help-key="runAllRulesBtn" aria-label="Справка: Выполнить все правила">?</button>
+            </span>
             <button id="digestNowBtn" class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()">📰 Дайджест</button>
             <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')">⏹ Стоп</button>
             <button type="button" class="ghost" onclick="toggleListExpand('chatRulesList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
@@ -1501,6 +1580,20 @@
           <input id="chatRulesFilterInput" style="margin-bottom:8px;padding:6px 10px;font-size:0.8rem;"
                  placeholder="🔎 Быстрый поиск по правилам (название, чат, контакт)..."
                  oninput="renderFilteredChatRules()" />
+          <div id="chatRulesBulkBar" class="rules-bulk-bar">
+            <label class="check-row" style="margin:0;font-size:0.8rem;">
+              <input id="chatRulesSelectAll" type="checkbox" onchange="toggleSelectAllChatRules(this.checked)" />
+              <span id="chatRulesSelectLabel">Выбрать все (0)</span>
+            </label>
+            <div class="rules-bulk-actions">
+              <button type="button" id="bulkRunRulesBtn" class="success" disabled onclick="bulkRunSelectedRules()" title="Выполнить отмеченные правила по очереди сверху вниз">▶ Выполнить</button>
+              <button type="button" class="secondary bulk-sel-btn" disabled onclick="bulkActionChatRules('move_top')" title="Поместить отмеченные в начало (высший приоритет)">⬆ Вверх</button>
+              <button type="button" class="secondary bulk-sel-btn" disabled onclick="bulkActionChatRules('move_bottom')" title="Поместить отмеченные в конец списка">⬇ Вниз</button>
+              <button type="button" class="secondary bulk-sel-btn" disabled onclick="bulkActionChatRules('enable')" title="Включить все отмеченные правила">✅ Вкл</button>
+              <button type="button" class="secondary bulk-sel-btn" disabled onclick="bulkActionChatRules('disable')" title="Выключить все отмеченные правила">⏸ Выкл</button>
+              <button type="button" class="danger bulk-sel-btn" disabled onclick="bulkActionChatRules('delete')" title="Удалить отмеченные правила">🗑️ Удалить</button>
+            </div>
+          </div>
           <div id="chatRulesList" class="tracks-scroll small">Загрузка правил...</div>
         </div>
       </article>
@@ -5805,6 +5898,234 @@
       : (q ? '<div class="small">По фильтру ничего не найдено.</div>' : '<div class="small">Список веб-чатов пуст. Добавь любой URL ниже!</div>');
   }
 
+  let selectedChatRuleIds = new Set();
+  let draggedRuleId = null;
+
+  function syncChatRulesBulkBar() {
+    const validIds = new Set(cachedChatRules.map(r => r.id));
+    for (const id of [...selectedChatRuleIds]) {
+      if (!validIds.has(id)) selectedChatRuleIds.delete(id);
+    }
+    const selCount = selectedChatRuleIds.size;
+    const totalCount = cachedChatRules.length;
+    const bar = document.getElementById("chatRulesBulkBar");
+    if (bar) bar.classList.toggle("has-selection", selCount > 0);
+    const allChk = document.getElementById("chatRulesSelectAll");
+    if (allChk) {
+      allChk.checked = totalCount > 0 && selCount === totalCount;
+      allChk.indeterminate = selCount > 0 && selCount < totalCount;
+    }
+    const lbl = document.getElementById("chatRulesSelectLabel");
+    if (lbl) {
+      lbl.textContent = selCount > 0
+        ? `Выбрано: ${selCount} из ${totalCount}`
+        : `Выбрать все (${totalCount})`;
+    }
+    const runBtn = document.getElementById("bulkRunRulesBtn");
+    if (runBtn && !window._batchRulesRunning) runBtn.disabled = selCount === 0;
+    document.querySelectorAll(".bulk-sel-btn").forEach(b => {
+      b.disabled = selCount === 0;
+    });
+  }
+
+  function toggleChatRuleSelection(ruleId, checked) {
+    if (checked) selectedChatRuleIds.add(ruleId);
+    else selectedChatRuleIds.delete(ruleId);
+    const card = document.querySelector(`.rule-item-card[data-rule-id="${CSS.escape(ruleId)}"]`);
+    if (card) card.classList.toggle("rule-selected", Boolean(checked));
+    syncChatRulesBulkBar();
+  }
+
+  function toggleSelectAllChatRules(checked) {
+    const q = (document.getElementById("chatRulesFilterInput")?.value || "").trim().toLowerCase();
+    const visibleCards = [...document.querySelectorAll(".rule-item-card[data-rule-id]")];
+    if (!checked && !q) {
+      selectedChatRuleIds.clear();
+    } else {
+      visibleCards.forEach(el => {
+        const rid = el.dataset.ruleId;
+        if (!rid) return;
+        if (checked) selectedChatRuleIds.add(rid);
+        else selectedChatRuleIds.delete(rid);
+      });
+    }
+    renderFilteredChatRules();
+  }
+
+  async function persistChatRulesOrder(newOrderIds) {
+    const msg = document.getElementById("chatRulesActionMsg");
+    try {
+      const resp = await fetch("/api/chats/rules/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rule_ids: newOrderIds }),
+      });
+      const data = await readJsonSafe(resp);
+      if (resp.ok && data.state && Array.isArray(data.state.rules)) {
+        cachedChatRules = data.state.rules;
+        renderFilteredChatRules();
+        if (msg) msg.innerHTML = '<div class="small">✅ Порядок приоритета правил сохранён.</div>';
+      } else if (!resp.ok && msg) {
+        msg.innerHTML = `<div class="err">${formatApiError(resp, data, "сортировка правил")}</div>`;
+      }
+    } catch (e) {
+      if (msg) msg.innerHTML = `<div class="err">${formatFetchException(e, "сортировка правил")}</div>`;
+    }
+  }
+
+  async function moveChatRuleStep(ruleId, delta) {
+    const idx = cachedChatRules.findIndex(r => r.id === ruleId);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= cachedChatRules.length) return;
+    const ids = cachedChatRules.map(r => r.id);
+    const [moved] = ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, moved);
+    await persistChatRulesOrder(ids);
+  }
+
+  async function bulkActionChatRules(action) {
+    const ids = [...selectedChatRuleIds];
+    if (!ids.length) return;
+    if (action === "delete") {
+      const ok = window.confirm(`Удалить выбранные правила (${ids.length} шт.)?`);
+      if (!ok) return;
+    }
+    const msg = document.getElementById("chatRulesActionMsg");
+    try {
+      const resp = await fetch("/api/chats/rules/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, rule_ids: ids }),
+      });
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) {
+        if (msg) msg.innerHTML = `<div class="err">${formatApiError(resp, data, "массовое действие")}</div>`;
+        return;
+      }
+      if (action === "delete") selectedChatRuleIds.clear();
+      if (msg) msg.innerHTML = `<div class="ok-msg">✅ ${data.message || "Готово!"}</div>`;
+      await refreshChatRules();
+    } catch (e) {
+      if (msg) msg.innerHTML = `<div class="err">${formatFetchException(e, "массовое действие")}</div>`;
+    }
+  }
+
+  async function runRulesBatchInternal(ruleIds = null, triggerBtn = null) {
+    if (window._batchRulesRunning) return;
+    window._batchRulesRunning = true;
+    const allBtn = document.getElementById("runAllRulesBtn");
+    const bulkBtn = document.getElementById("bulkRunRulesBtn");
+    const origAll = allBtn ? allBtn.textContent : "";
+    const origBulk = bulkBtn ? bulkBtn.textContent : "";
+    if (allBtn) { allBtn.disabled = true; if (!ruleIds) allBtn.textContent = "⏳ Выполняю..."; }
+    if (bulkBtn) { bulkBtn.disabled = true; if (ruleIds) bulkBtn.textContent = "⏳ Выполняю..."; }
+    const msg = document.getElementById("chatRulesActionMsg");
+    const label = ruleIds ? `выбранных правил (${ruleIds.length})` : "всех правил по очереди";
+    if (msg) {
+      msg.innerHTML = `<div class="small">⏳ Запускаю выполнение ${label} сверху вниз по приоритету (прогресс и кнопка «⏹ СТОП» в верхней панели)...</div>`;
+      msg.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    setTimeout(pollActivity, 250);
+    try {
+      const resp = await fetch("/api/chats/rules/run-all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rule_ids: ruleIds, only_enabled: !ruleIds }),
+      });
+      const data = await readJsonSafe(resp);
+      if (!resp.ok) {
+        if (msg) msg.innerHTML = `<div class="err">${formatApiError(resp, data, "выполнение правил")}</div>`;
+        return;
+      }
+      if (data.cancelled) {
+        if (msg) msg.innerHTML = `<div class="small">⏹ Выполнение правил остановлено пользователем.</div>`;
+      } else if (data.ok) {
+        const cls = data.error_count ? "err" : "ok-msg";
+        if (msg) msg.innerHTML = `<div class="${cls}">${data.error_count ? "⚠️" : "✅"} ${data.message} Смотри результаты в «📰 Ленте выжимок и событий».</div>`;
+      } else {
+        if (msg) msg.innerHTML = `<div class="small">ℹ️ ${data.message || "Нет правил для выполнения."}</div>`;
+      }
+      await refreshChatRules();
+      await refreshVisionAndPcStatus();
+      const evBox = document.getElementById("chatEventsList");
+      if (evBox && data.matched_count > 0) evBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (e) {
+      if (msg) msg.innerHTML = `<div class="err">${formatFetchException(e, "выполнение правил")}</div>`;
+    } finally {
+      window._batchRulesRunning = false;
+      if (allBtn) { allBtn.textContent = origAll; allBtn.disabled = false; }
+      if (bulkBtn) { bulkBtn.textContent = origBulk; }
+      syncChatRulesBulkBar();
+      pollActivity();
+    }
+  }
+
+  async function runAllChatRules() {
+    await runRulesBatchInternal(null, document.getElementById("runAllRulesBtn"));
+  }
+
+  async function bulkRunSelectedRules() {
+    // Preserve exact priority order from cachedChatRules
+    const orderedIds = cachedChatRules
+      .filter(r => selectedChatRuleIds.has(r.id))
+      .map(r => r.id);
+    if (!orderedIds.length) return;
+    await runRulesBatchInternal(orderedIds, document.getElementById("bulkRunRulesBtn"));
+  }
+
+  function bindChatRuleVerticalDrag(container) {
+    if (!container) return;
+    const cards = [...container.querySelectorAll(".rule-item-card[data-rule-id]")];
+    cards.forEach(card => {
+      const handle = card.querySelector(".rule-drag-handle");
+      if (handle) {
+        handle.addEventListener("mousedown", () => { card.draggable = true; });
+        handle.addEventListener("mouseup", () => { card.draggable = false; });
+      }
+      card.addEventListener("dragstart", (e) => {
+        if (!card.draggable) { e.preventDefault(); return; }
+        draggedRuleId = card.dataset.ruleId;
+        card.classList.add("rule-dragging");
+        try {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", draggedRuleId || "");
+        } catch (err) {}
+      });
+      card.addEventListener("dragend", () => {
+        card.draggable = false;
+        card.classList.remove("rule-dragging");
+        container.querySelectorAll(".rule-drag-over").forEach(el => el.classList.remove("rule-drag-over"));
+        draggedRuleId = null;
+      });
+      card.addEventListener("dragover", (e) => {
+        if (!draggedRuleId || draggedRuleId === card.dataset.ruleId) return;
+        e.preventDefault();
+        try { e.dataTransfer.dropEffect = "move"; } catch (err) {}
+        card.classList.add("rule-drag-over");
+      });
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("rule-drag-over");
+      });
+      card.addEventListener("drop", async (e) => {
+        if (!draggedRuleId || draggedRuleId === card.dataset.ruleId) return;
+        e.preventDefault();
+        card.classList.remove("rule-drag-over");
+        const targetId = card.dataset.ruleId;
+        const ids = cachedChatRules.map(r => r.id);
+        const fromIdx = ids.indexOf(draggedRuleId);
+        const toIdx = ids.indexOf(targetId);
+        if (fromIdx === -1 || toIdx === -1) return;
+        const [moved] = ids.splice(fromIdx, 1);
+        const rect = card.getBoundingClientRect();
+        const insertAfter = e.clientY > rect.top + rect.height / 2;
+        const newTo = ids.indexOf(targetId);
+        ids.splice(insertAfter ? newTo + 1 : newTo, 0, moved);
+        await persistChatRulesOrder(ids);
+      });
+    });
+  }
+
   function renderFilteredChatRules() {
     const rulesHost = document.getElementById("chatRulesList");
     if (!rulesHost) return;
@@ -5829,8 +6150,12 @@
             .toLowerCase().includes(q)
         )
       : cachedChatRules;
+    const totalRules = cachedChatRules.length;
     rulesHost.innerHTML = items.length
       ? items.map(r => {
+        const prioIdx = cachedChatRules.findIndex(x => x.id === r.id);
+        const prioNum = prioIdx >= 0 ? prioIdx + 1 : 1;
+        const isSel = selectedChatRuleIds.has(r.id);
         const schedTxt = r.daily_time
           ? `ежедневно в ${r.daily_time}`
           : (r.interval_minutes > 0 ? `раз в ${r.interval_minutes} мин` : "вручную");
@@ -5845,10 +6170,22 @@
         if (r.action_shell_cmd) acts.push("🖥️ Скрипт");
         if (r.action_reply_text) acts.push("✉️ Ответ");
         return `
-          <div class="engine-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div class="engine-item rule-item-card${isSel ? " rule-selected" : ""}" data-rule-id="${esc(r.id)}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong>${esc(r.name)}</strong>
-              <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <input type="checkbox" ${isSel ? "checked" : ""}
+                       style="width:15px;height:15px;margin:0;cursor:pointer;flex:0 0 auto;"
+                       onchange="toggleChatRuleSelection('${esc(r.id)}', this.checked)"
+                       title="Отметить правило для массовых действий" />
+                <span class="rule-drag-handle" title="Перетащи вверх/вниз, чтобы задать очередность выполнения">⋮⋮</span>
+                <span class="rule-priority-num" title="Приоритет (очерёдность при выполнении всех правил)">#${prioNum}</span>
+                <strong>${esc(r.name)}</strong>
+              </div>
+              <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="ghost rule-move-btn" ${prioIdx <= 0 || q ? "disabled" : ""}
+                        onclick="moveChatRuleStep('${esc(r.id)}', -1)" title="Поднять выше (раньше по очереди)">↑</button>
+                <button type="button" class="ghost rule-move-btn" ${prioIdx >= totalRules - 1 || q ? "disabled" : ""}
+                        onclick="moveChatRuleStep('${esc(r.id)}', 1)" title="Опустить ниже (позже по очереди)">↓</button>
                 <span class="badge">${modeLabels[r.mode] || r.mode}</span>
                 <span class="badge">${twLbl}</span>
                 ${r.use_regex ? '<span class="badge">.* RegExp</span>' : ""}
@@ -5868,6 +6205,8 @@
           </div>`;
       }).join("")
       : (q ? '<div class="small">По фильтру правил не найдено.</div>' : '<div class="small">Правил пока нет. Нажми «➕ Правило», чтобы выбрать готовый шаблон или создать свой сценарий!</div>');
+    if (!q) bindChatRuleVerticalDrag(rulesHost);
+    syncChatRulesBulkBar();
   }
 
   function openChatRuleEditor(ruleId) {
@@ -7521,6 +7860,11 @@
       desc: "Единая высота для всех списков с прокруткой в студии: правила чатов, мессенджеры, лента событий, библиотека стилей и треки.",
       ex: "Можно выбрать «Без ограничения», потянуть любой список за нижний угол мышкой или нажать кнопку ⤢ в шапке нужного блока.",
     },
+    runAllRulesBtn: {
+      title: "Выполнить все правила за один проход",
+      desc: "Ассистент последовательно пройдётся по всем активным правилам (а если все выключены — по всему списку) строго сверху вниз в порядке приоритета (#1, #2, #3...).",
+      ex: "• Идеально, если ты не держишь программу запущенной весь день, а запускаешь вечером один раз.\n• Меняй очерёдность, перетаскивая правила за значок ⋮⋮ или кнопками ↑ / ↓.\n• Чтобы выполнить только часть правил — отметь их галочками и нажми «▶ Выполнить» на панели выделения.",
+    },
   };
 
   let helpHideTimer = null;
@@ -7616,6 +7960,25 @@
     document.querySelectorAll("label.check-row").forEach(lbl => {
       const inp = lbl.querySelector("input[id]");
       if (inp) attachBtn(lbl, inp.id);
+    });
+    // Wire any standalone inline '?' buttons placed next to action controls
+    document.querySelectorAll("button.help-q[data-help-key]").forEach(btn => {
+      if (btn.dataset.helpBound === "1") return;
+      const key = btn.dataset.helpKey;
+      if (!PARAM_HELP[key]) return;
+      btn.dataset.helpBound = "1";
+      btn.addEventListener("mouseenter", () => {
+        if (!helpPinnedKey) showParamHelp(key, btn, false);
+      });
+      btn.addEventListener("mouseleave", () => {
+        if (!helpPinnedKey) helpHideTimer = setTimeout(() => hideParamHelp(false), 220);
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (helpPinnedKey === key) hideParamHelp(true);
+        else showParamHelp(key, btn, true);
+      });
     });
   }
 

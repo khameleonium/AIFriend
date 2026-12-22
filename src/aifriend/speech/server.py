@@ -305,6 +305,20 @@ class ChatRulePayload(BaseModel):
     require_confirm: bool = True
 
 
+class ChatRulesReorderPayload(BaseModel):
+    rule_ids: list[str] = Field(default_factory=list)
+
+
+class ChatRulesBulkPayload(BaseModel):
+    action: Literal["enable", "disable", "delete", "move_top", "move_bottom"]
+    rule_ids: list[str] = Field(default_factory=list)
+
+
+class ChatRulesBatchRunPayload(BaseModel):
+    rule_ids: list[str] | None = None
+    only_enabled: bool = True
+
+
 class ChatDiscoverPayload(BaseModel):
     chat_ids: list[str] = Field(default_factory=list)
 
@@ -2691,6 +2705,72 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if not chat_automations.delete_rule(rule_id):
             raise HTTPException(status_code=404, detail="Правило не найдено.")
         return {"ok": True, "deleted": rule_id}
+
+    @app.post("/api/chats/rules/reorder")
+    async def chats_reorder_rules(payload: ChatRulesReorderPayload) -> dict[str, Any]:
+        ordered = chat_automations.reorder_rules(payload.rule_ids)
+        return {
+            "ok": True,
+            "order": [r.id for r in ordered],
+            "state": chat_automations.get_state(),
+        }
+
+    @app.post("/api/chats/rules/bulk")
+    async def chats_bulk_rules(payload: ChatRulesBulkPayload) -> dict[str, Any]:
+        try:
+            return chat_automations.bulk_update_rules(payload.action, payload.rule_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/chats/rules/run-all")
+    async def chats_run_all_rules(
+        payload: ChatRulesBatchRunPayload | None = None,
+    ) -> dict[str, Any]:
+        rule_ids = payload.rule_ids if payload else None
+        only_enabled = payload.only_enabled if payload else True
+        title = (
+            f"▶ Выполнение выбранных правил ({len(rule_ids)})"
+            if rule_ids
+            else "▶ Последовательное выполнение всех правил"
+        )
+        act = activity.start(
+            kind="chats",
+            title=title,
+            detail="Запуск правил по очереди (сверху вниз по приоритету)...",
+            progress_pct=2.0,
+        )
+        act_id = act.id
+        activity.register_cancel_hook(act_id, lambda: mcp_hub.close_server("playwright"))
+
+        def _on_prog(idx: int, total: int, rule_obj: Any) -> None:
+            pct = max(5.0, min(95.0, round(((idx - 1) / max(1, total)) * 100.0, 1)))
+            activity.update(
+                act_id,
+                detail=f"Шаг {idx} из {total}: {rule_obj.name}",
+                progress_pct=pct,
+            )
+
+        try:
+            res = await chat_automations.run_rules_batch(
+                rule_ids=rule_ids,
+                only_enabled=only_enabled,
+                on_progress=_on_prog,
+            )
+            activity.succeed(act_id, detail=str(res.get("message") or "Все правила выполнены!"))
+            return res
+        except asyncio.CancelledError:
+            await activity.cancel(act_id, reason="Выполнение правил остановлено пользователем")
+            return {
+                "ok": False,
+                "cancelled": True,
+                "count": 0,
+                "message": "⏹ Выполнение правил остановлено пользователем.",
+                "results": [],
+            }
+        except Exception as exc:
+            msg = humanize_server_error(exc, "Ошибка выполнения правил")
+            activity.fail(act_id, error=msg)
+            raise HTTPException(status_code=500, detail=msg) from exc
 
     @app.put("/api/chats/scheduler")
     async def chats_update_scheduler(payload: ChatSchedulerPayload) -> dict[str, Any]:

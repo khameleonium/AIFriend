@@ -290,6 +290,62 @@ def test_chats_api_web_send_confirmation_and_channels(tmp_path: Path, monkeypatc
     bm2 = client.post("/api/chats/browser-mode", json={"show_browser": False})
     assert bm2.status_code == 200 and bm2.json()["headless"] is True
 
+    # 8. Priority reorder, bulk actions (move_top/move_bottom/enable/disable/delete), & batch run
+    r1 = client.post(
+        "/api/chats/rules",
+        json={"name": "Правило A", "chat_id": "telegram_web", "enabled": False},
+    ).json()["rule"]["id"]
+    r2 = client.post(
+        "/api/chats/rules",
+        json={"name": "Правило B", "chat_id": "telegram_web", "enabled": False},
+    ).json()["rule"]["id"]
+    r3 = client.post(
+        "/api/chats/rules",
+        json={"name": "Правило C", "chat_id": "telegram_web", "enabled": False},
+    ).json()["rule"]["id"]
+
+    # Reorder explicitly: r3, r1, r2
+    reord = client.post("/api/chats/rules/reorder", json={"rule_ids": [r3, r1, r2]})
+    assert reord.status_code == 200
+    assert reord.json()["order"][:3] == [r3, r1, r2]
+
+    # Bulk move_top brings r2 to #1, move_bottom sends r3 to end
+    mt = client.post("/api/chats/rules/bulk", json={"action": "move_top", "rule_ids": [r2]})
+    assert mt.status_code == 200 and mt.json()["state"]["rules"][0]["id"] == r2
+    mb = client.post("/api/chats/rules/bulk", json={"action": "move_bottom", "rule_ids": [r3]})
+    assert mb.status_code == 200 and mb.json()["state"]["rules"][-1]["id"] == r3
+
+    # Bulk enable & disable
+    en = client.post("/api/chats/rules/bulk", json={"action": "enable", "rule_ids": [r1, r2]})
+    assert en.status_code == 200 and en.json()["affected"] == 2
+    by_id = {x["id"]: x for x in en.json()["state"]["rules"]}
+    assert by_id[r1]["enabled"] is True and by_id[r2]["enabled"] is True
+    dis = client.post("/api/chats/rules/bulk", json={"action": "disable", "rule_ids": [r1]})
+    assert dis.status_code == 200 and dis.json()["affected"] == 1
+
+    # Sequential batch run respects exact priority order (r2 before r3)
+    run_order: list[str] = []
+
+    async def _fake_run_rule(rule_id: str, *, sample_text=None, force: bool = True):
+        run_order.append(rule_id)
+        return {"matched": True, "summary": f"ok:{rule_id}", "error": ""}
+
+    monkeypatch.setattr(app.state.chat_automations, "run_rule", _fake_run_rule)
+    batch = client.post(
+        "/api/chats/rules/run-all",
+        json={"rule_ids": [r3, r2], "only_enabled": False},
+    )
+    assert batch.status_code == 200
+    assert batch.json()["ok"] is True and batch.json()["count"] == 2
+    assert run_order == [r2, r3]
+
+    # Bulk delete removes all 3 test rules cleanly
+    bdel = client.post(
+        "/api/chats/rules/bulk",
+        json={"action": "delete", "rule_ids": [r1, r2, r3]},
+    )
+    assert bdel.status_code == 200 and bdel.json()["affected"] == 3
+
 
 def test_playwright_markdown_eval_and_snapshot_dialog_extraction() -> None:
     from aifriend.chats.browser_cdp import parse_discover_payload
