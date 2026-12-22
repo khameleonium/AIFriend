@@ -69,7 +69,9 @@
     body.theme-light .ok-msg { color: #216e43; }
     body.theme-light .err { color: #a13434; }
     body.theme-light .builder-chip.active { color: #2d2360; }
-    body.theme-light .chat-topbar { background: rgba(240, 238, 232, 0.85); }
+    body.theme-light .chat-topbar { background: var(--panel); }
+    body.theme-light .chat-statusbar,
+    body.theme-light .card-statusbar { background: var(--surface-0); }
     body.theme-light .hud-msg.user { background: rgba(85, 102, 201, 0.13); border-color: rgba(85, 102, 201, 0.25); }
     body.theme-light .drawer-backdrop { background: rgba(31, 35, 43, 0.35); }
 
@@ -342,6 +344,19 @@
     }
     body:not(.multi-grid-mode) .block-card .drag-handle,
     body:not(.multi-grid-mode) .block-card .card-expand-btn { display: none !important; }
+    body:not(.multi-grid-mode) .card-head {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    body:not(.multi-grid-mode) .card-head:has(.card-expand-btn) h2 {
+      padding-right: 0;
+    }
+    body:not(.multi-grid-mode) .chat-shell {
+      resize: none;
+    }
     body:not(.multi-grid-mode) .block-card .style-list,
     body:not(.multi-grid-mode) .block-card .tracks-scroll,
     body:not(.multi-grid-mode) .block-card .block-fill {
@@ -868,9 +883,9 @@
     /* ================= CHATGPT / LM-STUDIO STYLE ASSISTANT WORKSPACE ================= */
     .chat-shell {
       width: 100%;
-      max-width: 1080px;
+      max-width: 1040px;
       margin: 0 auto;
-      height: calc(100vh - 158px);
+      height: calc(100vh - 68px);
       min-height: 520px;
       display: flex;
       flex-direction: column;
@@ -885,45 +900,161 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding: 10px 16px;
-      background: rgba(13, 19, 32, 0.72);
+      gap: 12px;
+      padding: 11px 18px;
+      background: var(--panel);
       border-bottom: 1px solid var(--border);
     }
     .chat-topbar-left {
       display: flex;
       align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
+      gap: 9px;
       min-width: 0;
     }
     .chat-topbar-right {
       display: flex;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
+      flex-shrink: 0;
     }
-    .chat-ctx-pill {
-      display: inline-flex;
+    /* Dedicated bottom status bars (IDE / LM Studio style) */
+    .chat-statusbar {
+      display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 4px 10px;
-      border-radius: 999px;
+      justify-content: space-between;
+      gap: 10px 16px;
+      flex-wrap: wrap;
+      padding: 7px 16px;
+      background: var(--surface-0);
+      border-top: 1px solid var(--border);
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .card-statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      padding: 7px 12px;
+      border-radius: 10px;
       background: var(--surface-0);
       border: 1px solid var(--border);
       font-size: 0.75rem;
       color: var(--muted);
-      cursor: pointer;
-      transition: border-color 0.15s;
     }
-    .chat-ctx-pill:hover { border-color: rgba(59, 130, 246, 0.55); color: var(--text); }
+    .sb-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .sb-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--border-strong);
+      flex-shrink: 0;
+    }
+    .sb-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-2);
+      flex-shrink: 0;
+    }
+    .sb-dot.busy {
+      background: var(--purple);
+      box-shadow: 0 0 0 3px var(--purple-soft);
+    }
+    .sb-dot.warn { background: var(--warn); }
+    .sb-dot.off { background: var(--muted); }
+    .sb-text {
+      color: var(--text-soft);
+      font-weight: 500;
+    }
+    .sb-muted {
+      color: var(--muted);
+      font-size: 0.74rem;
+    }
+    .sb-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 2px 7px;
+      border-radius: 7px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      font-size: 0.74rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .sb-btn:hover {
+      color: var(--text);
+      background: var(--panel-2);
+      border-color: var(--border);
+      filter: none;
+    }
     .chat-ctx-mini-track {
+      display: inline-block;
       width: 44px;
       height: 5px;
       border-radius: 999px;
-      background: rgba(255,255,255,0.08);
+      background: rgba(148, 163, 184, 0.16);
       overflow: hidden;
+      vertical-align: middle;
+    }
+    .composer-menu {
+      position: relative;
+      display: inline-block;
+    }
+    .composer-menu summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text-soft);
+      font-size: 0.78rem;
+      font-weight: 600;
+      user-select: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .composer-menu summary::-webkit-details-marker { display: none; }
+    .composer-menu summary:hover { border-color: var(--border-strong); color: var(--text); }
+    .composer-menu-pop {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 6px);
+      z-index: 40;
+      min-width: 210px;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-float);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .composer-menu-pop button {
+      justify-content: flex-start;
+      width: 100%;
+      padding: 7px 10px;
+      font-size: 0.79rem;
+      font-weight: 500;
+      background: transparent;
+      border-color: transparent;
+      color: var(--text);
+    }
+    .composer-menu-pop button:hover {
+      background: var(--panel-2);
+      filter: none;
     }
     .chat-stream {
       flex: 1 1 0;
@@ -1698,14 +1829,10 @@
         <div class="card-head">
           <h2>🎵 Студия музыки</h2>
           <div class="card-tools">
-            <span id="musicEngineBadge" class="badge off">Проверка...</span>
-            <button id="startMusicBtn" class="secondary" onclick="startAceStepServer()">⚡ Старт ACE-Step</button>
-            <button class="purple" onclick="openMusicStyleBuilder()" title="Собрать свой детальный стиль из жанров, вокала, дуэтов, хоров и инструментов">🧩 Конструктор стиля</button>
             <button class="ghost" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Параметры и пресеты</button>
           </div>
         </div>
         <div class="card-body">
-          <div id="musicServerMsg" class="small"></div>
 
           <div class="mode-tabs">
             <button id="modeBtn-create" class="mode-btn active" onclick="setMusicMode('create')">Создать</button>
@@ -1911,6 +2038,15 @@
             <button class="secondary" style="flex:0 0 auto;" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Seed и параметры</button>
           </div>
         </div>
+        <div class="card-statusbar">
+          <div class="sb-group">
+            <span id="musicEngineBadge" class="badge off">Проверка...</span>
+            <span id="musicServerMsg" class="sb-muted"></span>
+          </div>
+          <div class="sb-group">
+            <button id="startMusicBtn" type="button" class="ghost" style="padding:3px 9px;font-size:0.74rem;" onclick="startAceStepServer()">⚡ Запустить ACE-Step</button>
+          </div>
+        </div>
       </article>
 
       <article class="block-card" data-block-id="music-styles" data-block-title="Библиотека стилей">
@@ -1952,6 +2088,9 @@
       <article class="block-card" data-block-id="stt-main" data-block-title="Распознавание речи (STT)">
         <div class="card-head">
           <h2>🎧 Распознавание речи (STT)</h2>
+          <div class="card-tools">
+            <button type="button" id="sttWhisperToggleBtn" class="soft-toggle" style="display:none;" onclick="toggleSoftFold('sttWhisperBox', this)">⚙️ Точность Whisper: large-v3-turbo · beam 5</button>
+          </div>
         </div>
         <div class="card-body">
           <div class="row">
@@ -1976,16 +2115,16 @@
             </div>
             <div>
               <label for="sttFile">Аудиофайл (WAV / MP3 / FLAC / OGG)</label>
-              <input id="sttFile" type="file" accept="audio/*" />
+              <input id="sttFile" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" />
             </div>
           </div>
 
-          <div id="sttWhisperBox" class="preset-bar" style="margin-top:12px;">
+          <div id="sttWhisperBox" class="soft-fold" style="margin-top:10px;">
             <div class="preset-bar-title">🎛️ Параметры точности Faster-Whisper</div>
             <div class="row">
               <div>
                 <label for="sttWhisperModel">Размер модели Whisper</label>
-                <select id="sttWhisperModel" onchange="scheduleSaveState()">
+                <select id="sttWhisperModel" onchange="updateSttWhisperPill(); scheduleSaveState();">
                   <option value="large-v3-turbo" selected>large-v3-turbo (~1.6 ГБ — лучший баланс)</option>
                   <option value="medium">medium (~1.5 ГБ — классическая)</option>
                   <option value="small">small (~0.5 ГБ — быстрее, меньше VRAM)</option>
@@ -1994,14 +2133,14 @@
               </div>
               <div>
                 <label for="sttTask">Режим работы</label>
-                <select id="sttTask" onchange="scheduleSaveState()">
+                <select id="sttTask" onchange="updateSttWhisperPill(); scheduleSaveState();">
                   <option value="transcribe" selected>Распознать речь (оригинальный язык)</option>
                   <option value="translate">Перевести речь на английский</option>
                 </select>
               </div>
               <div>
                 <label for="sttBeamSize">Качество поиска (beam_size)</label>
-                <select id="sttBeamSize" onchange="scheduleSaveState()">
+                <select id="sttBeamSize" onchange="updateSttWhisperPill(); scheduleSaveState();">
                   <option value="1">1 — максимально быстро</option>
                   <option value="3">3 — баланс</option>
                   <option value="5" selected>5 — высокая точность (рекомендуется)</option>
@@ -2019,7 +2158,6 @@
               </label>
             </div>
           </div>
-          <div id="sttEngineHint" class="small" style="margin-top:6px;"></div>
 
           <div id="sttStatus"></div>
           <div id="sttResult" class="metrics block-fill" style="display:none;"></div>
@@ -2031,6 +2169,9 @@
             <button id="stopSttBtn" type="button" class="danger" style="display:none;flex:0 0 auto;" onclick="stopActivityByKind('stt')">⏹ Стоп</button>
           </div>
         </div>
+        <div class="card-statusbar">
+          <div id="sttEngineHint" class="sb-muted"></div>
+        </div>
       </article>
     </div>
   </section>
@@ -2040,20 +2181,12 @@
     <div class="chat-shell" id="assistantChatShell">
       <div class="chat-topbar">
         <div class="chat-topbar-left">
-          <strong style="font-size:0.96rem;">🟢 AIFriend Ассистент</strong>
-          <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
-          <div id="liveContextBar" class="chat-ctx-pill" onclick="openMemoryDrawer()"
-               title="Нажми, чтобы открыть Инспектор контекста и Долгосрочную память">
-            <span id="liveContextText">🧠 Контекст: ...</span>
-            <div class="chat-ctx-mini-track">
-              <div id="liveContextFill" class="ctx-meter-fill" style="width:0%"></div>
-            </div>
-            <span id="liveContextMeta" class="small"></span>
-          </div>
+          <span id="hudTopDot" class="sb-dot"></span>
+          <strong style="font-size:0.95rem;letter-spacing:-0.01em;">AIFriend Ассистент</strong>
         </div>
         <div class="chat-topbar-right">
-          <button class="secondary" style="padding:6px 11px;font-size:0.8rem;" onclick="openDrawer('drawerAssistantHub')" title="Настройки микрофона, роли, голоса, движка LLM, памяти и шаблонов">⚙️ Настройки</button>
           <button class="ghost" style="padding:6px 10px;font-size:0.8rem;" onclick="clearHudChat()" title="Начать новый диалог (очистить историю)">🧹 Новый чат</button>
+          <button class="secondary" style="padding:6px 11px;font-size:0.8rem;" onclick="openDrawer('drawerAssistantHub')" title="Настройки микрофона, роли, голоса, движка LLM, памяти и шаблонов">⚙️ Настройки</button>
         </div>
       </div>
 
@@ -2089,16 +2222,44 @@
               <button id="hudStopVoiceBtn" class="danger" onclick="stopLiveVoice()" disabled title="Остановить микрофон">⏹</button>
               <button id="hudOneShotMicBtn" class="purple" onclick="toggleHudOneShotMic()" title="Записать и отправить одну голосовую фразу">🎤 Фраза</button>
               <button class="ghost" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋</button>
-              <button id="hudVisionBtn" class="secondary" onclick="lookAtScreen()" title="Сделать скриншот всего экрана и спросить ассистента">👁️ Экран</button>
-              <button class="secondary" onclick="captureScreenRegion('ocr')" title="Выделить область экрана мышкой и распознать текст (OCR)">✂️ OCR</button>
-              <button class="secondary" onclick="captureScreenRegion('translate')" title="Выделить область экрана мышкой и перевести на русский">🌍 Перевод</button>
+              <details id="hudVisionMenu" class="composer-menu">
+                <summary title="Зрение экрана, OCR и перевод выделенной области">👁️ Экран ▾</summary>
+                <div class="composer-menu-pop">
+                  <button id="hudVisionBtn" type="button" onclick="this.closest('details').removeAttribute('open'); lookAtScreen()">👁️ Описать весь экран</button>
+                  <button type="button" onclick="this.closest('details').removeAttribute('open'); captureScreenRegion('ocr')">✂️ Распознать текст области (OCR)</button>
+                  <button type="button" onclick="this.closest('details').removeAttribute('open'); captureScreenRegion('translate')">🌍 Перевести область на русский</button>
+                </div>
+              </details>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span id="hudChatStatus" class="small">Готов</span>
-              <span id="hudVoiceMsg" class="small"></span>
+            <div style="display:flex;align-items:center;gap:8px;">
               <button id="hudSendBtn" onclick="sendHudChat()">➤ Отправить</button>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- DEDICATED SLIM STATUS BAR BELOW COMPOSER -->
+      <div class="chat-statusbar" aria-label="Строка состояния ассистента">
+        <div class="sb-group">
+          <span id="hudStateDot" class="sb-dot"></span>
+          <span id="hudStatePill" class="sb-text">Готов к запуску</span>
+          <span class="sb-sep"></span>
+          <span id="hudChatStatus" class="sb-muted">Готов</span>
+          <span id="hudVoiceMsg" class="sb-muted"></span>
+        </div>
+        <div class="sb-group">
+          <button type="button" id="liveContextBar" class="sb-btn" onclick="openMemoryDrawer()"
+                  title="Нажми, чтобы открыть Инспектор контекста и Долгосрочную память">
+            <span id="liveContextText">🧠 Контекст: ...</span>
+            <span class="chat-ctx-mini-track">
+              <span id="liveContextFill" class="ctx-meter-fill" style="width:0%;display:block;"></span>
+            </span>
+          </button>
+          <span class="sb-sep"></span>
+          <button type="button" id="liveContextMeta" class="sb-btn" onclick="openLLMEngineDrawer()"
+                  title="Нажми, чтобы открыть настройки движка LLM (слои GPU, контекст, температура)">
+            🎮 GPU: ...
+          </button>
         </div>
       </div>
     </div>
@@ -2111,8 +2272,7 @@
         <div class="card-head">
           <h2>🖥️ Зрение и управление ПК</h2>
           <div class="card-tools">
-            <span id="hudVisionPill" class="badge">Проверка Vision...</span>
-            <button class="ghost" onclick="refreshVisionAndPcStatus()" title="Обновить статус Vision и MCP">↻</button>
+            <button class="ghost" onclick="refreshVisionAndPcStatus()" title="Обновить статус Vision и MCP">↻ Обновить</button>
           </div>
         </div>
         <div class="card-body">
@@ -2145,8 +2305,11 @@
 
           <div id="hudPcQuickOut" class="metrics block-fill" style="display:none;margin-top:10px;"></div>
         </div>
-        <div class="card-footer">
-          <div id="hudMcpSummary" class="small">MCP-серверы: загрузка...</div>
+        <div class="card-statusbar">
+          <div class="sb-group">
+            <span id="hudVisionPill" class="badge">Проверка Vision...</span>
+          </div>
+          <div id="hudMcpSummary" class="sb-muted">MCP-серверы: загрузка...</div>
         </div>
       </article>
     </div>
@@ -2154,17 +2317,6 @@
 
   <!-- ==================== TAB 5: WEB CHATS, AUTOMATIONS & OPENJARVIS CHANNELS ==================== -->
   <section id="tab-chats" class="tab-panel">
-    <details class="preset-bar" style="margin-bottom:14px;">
-      <summary style="cursor:pointer;font-weight:600;color:#93c5fd;font-size:0.86rem;">
-        📖 Как пользоваться чатами и сценариями за 3 шага (нажми, чтобы свернуть / раскрыть)
-      </summary>
-      <div class="small" style="margin-top:8px;line-height:1.55;">
-        <strong>Шаг 1.</strong> В блоке <strong>«🌐 Веб-чаты»</strong> нажми <strong>«🔑 Войти»</strong> у нужного мессенджера (например, <strong>MAX</strong> или <strong>Telegram Web</strong>) и один раз авторизуйся — сессия сохранится в портативной папке <code>data/browser_profile/</code>.<br/>
-        <strong>Шаг 2.</strong> В блоке <strong>«⚡ Сценарии и выжимки»</strong> нажми <strong>«➕ Правило»</strong> (или отредактируй готовые примеры): выбери режим <em>Дневная выжимка и сортировка</em>, <em>Слежение за человеком</em> или <em>Триггер по фразе → скрипт/ответ/алерт</em>, и задай удобный интервал проверки (например раз в 15–60 мин или 1 раз в день в 21:00, чтобы не нагружать ПК).<br/>
-        <strong>Шаг 3.</strong> Нажми <strong>«🧪 Тест»</strong>, чтобы сразу проверить правило на пробном сообщении, либо включи <strong>«Автопроверку по расписанию»</strong> — готовые выжимки и сработавшие события появятся в <strong>«📰 Ленте выжимок»</strong> и в <strong>Live HUD</strong>!
-      </div>
-    </details>
-
     <div class="block-grid" data-tab="chats">
       <article class="block-card" data-block-id="chats-rules" data-block-title="Сценарии, слежение и выжимки (Если → То)">
         <div class="card-head">
@@ -2180,17 +2332,26 @@
               <button id="digestNowBtn" class="secondary" style="padding:6px 10px;font-size:0.78rem;" onclick="runDailyDigestNow()" title="Запустить ТОЛЬКО правила в режиме «Выжимка» (игнорируя слежение и триггеры)">📰 Дайджест</button>
               <button type="button" class="help-q" data-help-key="digestNowBtn" aria-label="Справка: Дайджест">?</button>
             </span>
+            <button type="button" class="soft-toggle" onclick="toggleSoftFold('chatSchedFold', this)" title="Настроить фоновую автопроверку и тихие часы">⏰ Расписание</button>
+            <button type="button" class="soft-toggle" onclick="toggleSoftFold('chatsGuideFold', this)" title="Краткая инструкция за 3 шага">📖 Справка</button>
             <button id="stopChatsBtn" type="button" class="danger" style="display:none;padding:6px 10px;font-size:0.78rem;" onclick="stopActivityByKind('chats')" title="Немедленно остановить текущую проверку чатов">⏹ Стоп</button>
           </div>
         </div>
         <div class="card-body">
-          <div class="preset-bar" style="margin-bottom:10px;">
+          <div id="chatsGuideFold" class="soft-fold" style="margin-top:0;margin-bottom:10px;">
+            <div class="small" style="line-height:1.55;">
+              <strong>Шаг 1.</strong> В подразделе <strong>«Веб-чаты»</strong> нажми <strong>«🔑 Войти»</strong> у нужного мессенджера (например, <strong>MAX</strong> или <strong>Telegram Web</strong>) и один раз авторизуйся — сессия сохранится в портативной папке <code>data/browser_profile/</code>.<br/>
+              <strong>Шаг 2.</strong> Нажми <strong>«➕ Правило»</strong> (или отредактируй готовые): выбери <em>Дневная выжимка</em>, <em>Слежение за контактом</em> или <em>Триггер по фразе</em>, и задай нужный период или интервал.<br/>
+              <strong>Шаг 3.</strong> Нажми <strong>«▶ Выполнить все»</strong>, <strong>«📰 Дайджест»</strong> или включи автопроверку в <strong>«⏰ Расписание»</strong> — результаты появятся в <strong>«Ленте выжимок»</strong> и в чате ассистента.
+            </div>
+          </div>
+
+          <div id="chatSchedFold" class="soft-fold" style="margin-top:0;margin-bottom:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
               <label class="check-row" style="margin:0;">
                 <input id="chatSchedEnabled" type="checkbox" onchange="saveChatScheduler()" />
                 <span><strong>Фоновая автопроверка по расписанию</strong></span>
               </label>
-              <span id="chatSchedBadge" class="badge">выкл (0% нагрузки)</span>
             </div>
             <div class="row" style="margin-top:8px;">
               <div>
@@ -2228,6 +2389,13 @@
           </div>
           <div id="chatRulesList" class="tracks-scroll small">Загрузка правил...</div>
         </div>
+        <div class="card-statusbar">
+          <div class="sb-group">
+            <span>⏰ Автопроверка:</span>
+            <span id="chatSchedBadge" class="badge">выкл (0% нагрузки)</span>
+          </div>
+          <button type="button" class="sb-btn" onclick="toggleSoftFold('chatSchedFold')">Настроить расписание ▾</button>
+        </div>
       </article>
 
       <article class="block-card" data-block-id="chats-events" data-block-title="Лента выжимок и событий">
@@ -2241,7 +2409,7 @@
         </div>
         <div class="card-body">
           <div id="chatEventsList" class="tracks-scroll small">
-            Пока нет сохранённых выжимок и событий. Нажми «🧪 Тест» на любом правиле слева или «📰 Дайджест»!
+            Пока нет сохранённых выжимок и событий. Нажми «🧪 Тест» на любом правиле или «📰 Дайджест»!
           </div>
         </div>
       </article>
@@ -2251,15 +2419,14 @@
           <h2>🌐 Веб-чаты (профиль)</h2>
           <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('webChatsList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
-            <span id="chatsProfileBadge" class="badge">Профиль...</span>
+            <button type="button" class="soft-toggle" onclick="toggleSoftFold('chatsCdpFold', this)" title="Настройка подключения к уже открытому Chrome/Edge (CDP) и режима показа окна браузера">🔌 Браузер и CDP</button>
             <button class="ghost" onclick="refreshChats()" title="Обновить список чатов">↻</button>
           </div>
         </div>
         <div class="card-body">
-          <div class="preset-bar" style="margin-bottom:10px;">
+          <div id="chatsCdpFold" class="soft-fold" style="margin-top:0;margin-bottom:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong style="font-size:0.8rem;">🔌 Уже открытый браузер (без повторного входа, 0 Vision-токенов)</strong>
-              <span id="chatsCdpBadge" class="badge">проверка CDP...</span>
             </div>
             <div id="chatsCdpInfo" class="small" style="margin-top:4px;">
               Если запустить обычный Chrome/Edge с CDP (порт 9222), бот сам читает текст уже открытых вкладок (MAX, Telegram, WhatsApp) напрямую из DOM.
@@ -2297,13 +2464,20 @@
             </div>
           </div>
         </div>
+        <div class="card-statusbar">
+          <div class="sb-group">
+            <span id="chatsProfileBadge" class="badge">Профиль...</span>
+            <span class="sb-sep"></span>
+            <span id="chatsCdpBadge" class="badge">проверка CDP...</span>
+          </div>
+          <button type="button" class="sb-btn" onclick="toggleSoftFold('chatsCdpFold')">Параметры браузера ▾</button>
+        </div>
       </article>
 
       <article class="block-card" data-block-id="chats-mcp-io" data-block-title="Ручная отправка и каналы OpenJarvis">
         <div class="card-head">
           <h2>✉️ Отправка и каналы</h2>
           <div class="card-tools">
-            <span id="chatsPlaywrightBadge" class="badge">Playwright...</span>
             <button class="ghost" onclick="openStorageFolder('data')" title="Открыть портативную папку data/">📂 data/</button>
           </div>
         </div>
@@ -2347,6 +2521,12 @@
               <div id="channelsActionMsg" class="small" style="margin-top:6px;"></div>
             </div>
           </details>
+        </div>
+        <div class="card-statusbar">
+          <div class="sb-group">
+            <span>Браузерный движок:</span>
+            <span id="chatsPlaywrightBadge" class="badge">Playwright...</span>
+          </div>
         </div>
       </article>
     </div>
@@ -3577,16 +3757,28 @@
     }
   }
 
+  function updateSttWhisperPill() {
+    const btn = document.getElementById("sttWhisperToggleBtn");
+    if (!btn) return;
+    const model = document.getElementById("sttWhisperModel")?.value || "large-v3-turbo";
+    const beam = document.getElementById("sttBeamSize")?.value || "5";
+    const task = document.getElementById("sttTask")?.value === "translate" ? " · EN" : "";
+    btn.textContent = `⚙️ Точность Whisper: ${model} · beam ${beam}${task}`;
+  }
+
   function updateSttEngineUi() {
     const eng = document.getElementById("sttEngine")?.value || "gigaam_v3";
     const box = document.getElementById("sttWhisperBox");
+    const toggleBtn = document.getElementById("sttWhisperToggleBtn");
     const hint = document.getElementById("sttEngineHint");
     const isWhisper = eng === "faster_whisper";
-    if (box) box.style.display = isWhisper ? "block" : "none";
+    if (toggleBtn) toggleBtn.style.display = isWhisper ? "inline-flex" : "none";
+    if (box && !isWhisper) box.classList.remove("open");
+    if (isWhisper) updateSttWhisperPill();
     if (hint) {
       hint.innerHTML = isWhisper
-        ? "💡 <strong>Faster-Whisper (GPU):</strong> поддерживает 99 языков, выбор размера модели и словарь-подсказку. При самом первом запуске скачивает веса ~1.6 ГБ с Hugging Face (1–3 мин), далее работает за &lt;1с."
-        : "💡 <strong>GigaAM v3 (CPU INT8):</strong> рекордное качество русской речи и пунктуации без расхода видеопамяти GPU (~0.3–3с). Для других языков выбери Faster-Whisper.";
+        ? "💡 <strong>Faster-Whisper (GPU):</strong> 99 языков, выбор размера модели и словарь-подсказка. При первом запуске скачает веса (~1.6 ГБ), далее работает &lt;1с."
+        : "💡 <strong>GigaAM v3 (CPU INT8):</strong> рекордное качество русской речи и пунктуации без расхода VRAM (~0.3–3с). Для других языков выбери Faster-Whisper.";
     }
     scheduleUniformHeightSync();
   }
@@ -4930,30 +5122,41 @@
     const startBtn = document.getElementById("startMusicBtn");
     if (ms.running) {
       if (_musicBootPollTimer) { clearTimeout(_musicBootPollTimer); _musicBootPollTimer = null; }
-      badge.textContent = "ACE-Step 1.5 ГОТОВ ✅";
+      badge.textContent = "ACE-Step 1.5 готов";
       badge.className = "badge ok";
       startBtn.disabled = true;
-      msg.textContent = `API активен (${ms.base_url}) · Веса: ${ms.checkpoints_dir}`;
+      startBtn.style.display = "none";
+      msg.textContent = `Сервер активен (${ms.base_url})`;
+      msg.title = `Веса: ${ms.checkpoints_dir}`;
     } else if (ms.starting) {
       badge.textContent = "⏳ Запускается...";
       badge.className = "badge";
       startBtn.disabled = true;
-      msg.textContent = `Сервер ACE-Step 1.5 загружается (обычно 10–25 сек)...`;
+      startBtn.style.display = "none";
+      msg.textContent = "Сервер ACE-Step 1.5 загружается (обычно 10–25 сек)...";
+      msg.title = "";
       scheduleMusicBootPoll();
     } else if (ms.installed && ms.venv_ready) {
-      badge.textContent = "Установлен (автозапуск при генерации)";
+      badge.textContent = "Автозапуск готов";
       badge.className = "badge";
       startBtn.disabled = false;
-      msg.textContent = `Запустится автоматически при нажатии «Сгенерировать» (или вручную кнопкой) · Веса: ${ms.checkpoints_dir}`;
+      startBtn.style.display = "inline-flex";
+      msg.textContent = "Запустится сам при генерации трека";
+      msg.title = `Веса: ${ms.checkpoints_dir}`;
     } else if (ms.installed) {
       badge.textContent = "Установка окружения...";
       badge.className = "badge";
       startBtn.disabled = true;
-      msg.textContent = `Репозиторий в ${ms.install_dir}`;
+      startBtn.style.display = "none";
+      msg.textContent = "Подготовка Python-окружения ACE-Step...";
+      msg.title = `Репозиторий: ${ms.install_dir}`;
     } else {
       badge.textContent = "Не установлен";
       badge.className = "badge off";
       startBtn.disabled = true;
+      startBtn.style.display = "none";
+      msg.textContent = "Установи ACE-Step 1.5 в разделе «Настройка»";
+      msg.title = "";
     }
 
     const tracks = tr.tracks || [];
@@ -8388,7 +8591,24 @@
         meter.style.width = `${Math.min(100, Math.round(ev.mic_level * 100))}%`;
       }
       if (ev.detail || (ev.state && ev.mic_level === null)) {
-        pill.textContent = ev.detail ? `${ev.state} — ${ev.detail}` : (ev.state || "IDLE");
+        const stRaw = String(ev.state || "IDLE").toUpperCase();
+        const stateNames = {
+          IDLE: "Готов",
+          LISTENING: "Слушаю",
+          THINKING: "Думаю",
+          SPEAKING: "Говорю",
+          ERROR: "Ошибка",
+        };
+        const niceState = stateNames[stRaw] || ev.state || "Готов";
+        const det = ev.detail ? String(ev.detail) : "";
+        pill.textContent = (stRaw === "IDLE" && det) ? det : (det ? `${niceState} · ${det}` : niceState);
+        const dotCls = stRaw === "IDLE"
+          ? "sb-dot"
+          : (stRaw === "ERROR" ? "sb-dot warn" : "sb-dot busy");
+        const sDot = document.getElementById("hudStateDot");
+        const tDot = document.getElementById("hudTopDot");
+        if (sDot) sDot.className = dotCls;
+        if (tDot) tDot.className = dotCls;
       }
       if (data.type === "snapshot") {
         if ((data.history || []).length) feed.innerHTML = "";
@@ -9267,9 +9487,9 @@
   // =========================================================================
   // Slide-Over Drawers + Configurable Resizable / Draggable Block Grid (PC)
   // =========================================================================
-  // Close open track action kebab menus on outside click
+  // Close open track/composer dropdown menus on outside click
   document.addEventListener("click", (ev) => {
-    document.querySelectorAll("details.track-menu[open]").forEach(menu => {
+    document.querySelectorAll("details.track-menu[open], details.composer-menu[open]").forEach(menu => {
       if (!menu.contains(ev.target)) menu.open = false;
     });
   });
@@ -9529,6 +9749,7 @@
     if (!el) return;
     const isOpen = el.classList.toggle("open");
     if (btnEl) btnEl.classList.toggle("active", isOpen);
+    else if (isOpen) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     scheduleUniformHeightSync();
   }
 
