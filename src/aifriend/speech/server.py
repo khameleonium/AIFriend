@@ -42,6 +42,7 @@ from aifriend.music import (
     AceStepClient,
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
+    get_style_builder_catalog,
     list_music_styles,
     list_style_categories,
 )
@@ -1808,6 +1809,10 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "categories": list_style_categories(),
             "styles": list_music_styles(category=category, query=q),
         }
+
+    @app.get("/api/music/builder-options")
+    async def music_builder_options() -> dict[str, Any]:
+        return get_style_builder_catalog()
 
     @app.get("/api/music/status")
     async def music_status() -> dict[str, Any]:

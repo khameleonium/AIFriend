@@ -205,8 +205,8 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     styles_all = client.get("/api/music/styles")
     assert styles_all.status_code == 200
     body = styles_all.json()
-    assert len(body["categories"]) >= 6
-    assert len(body["styles"]) == 38
+    assert len(body["categories"]) >= 7
+    assert len(body["styles"]) == 49
     style_ids = {s["id"] for s in body["styles"]}
     assert {
         "black_metal_growl",
@@ -215,23 +215,39 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
         "gothic_metal_dark",
         "love_metal_him",
         "dark_bass_gothic_doom",
+        "dual_male_growl_baritone",
+        "dual_male_clean_rock",
+        "dual_female_soprano_alto",
+        "beauty_and_beast_gothic",
+        "dual_mf_dark_synthpop",
+        "gregorian_chant_metal",
+        "gregorian_ambient_enigma",
+        "childrens_choir_dark_rock",
+        "folk_metal_throat_singing",
+        "cyber_opera_industrial",
+        "balkan_brass_folk_punk",
     } <= style_ids
     assert all(
         30 <= s["bpm"] <= 300
         and s["inference_steps"] >= 8
+        and 6.0 <= s["guidance_scale"] <= 12.0
         and 180 <= s["duration_sec"] <= 240
+        and len(s["prompt"]) >= 160
         and s["sample_title"]
-        and "[verse]" in s["sample_lyrics"]
+        and "[verse" in s["sample_lyrics"]
         and len(s["sample_lyrics"].splitlines()) >= 20
         for s in body["styles"]
     )
     # Variety: both chorus-based songs and chorus-free continuous poetry/ballads
-    with_chorus = [s for s in body["styles"] if "[chorus]" in s["sample_lyrics"]]
-    no_chorus = [s for s in body["styles"] if "[chorus]" not in s["sample_lyrics"]]
-    assert len(with_chorus) >= 25 and len(no_chorus) >= 6
+    with_chorus = [s for s in body["styles"] if "[chorus" in s["sample_lyrics"]]
+    no_chorus = [s for s in body["styles"] if "[chorus" not in s["sample_lyrics"]]
+    assert len(with_chorus) >= 34 and len(no_chorus) >= 7
 
     synth_only = client.get("/api/music/styles?category=synth").json()["styles"]
     assert synth_only and all(s["category"] == "synth" for s in synth_only)
+
+    duets_only = client.get("/api/music/styles?category=duets").json()["styles"]
+    assert len(duets_only) == 11
 
     sax_search = client.get("/api/music/styles?q=саксофон").json()["styles"]
     assert any(s["id"] == "jazzhop_sax" for s in sax_search)
@@ -240,7 +256,37 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     assert any(s["id"] == "love_metal_him" for s in him_search)
 
     growl_search = client.get("/api/music/styles?q=гроул").json()["styles"]
-    assert len(growl_search) >= 3
+    assert len(growl_search) >= 5
+
+    # Style Prompt Constructor API & deterministic builder check
+    b_resp = client.get("/api/music/builder-options")
+    assert b_resp.status_code == 200
+    b_cat = b_resp.json()
+    assert len(b_cat["genres"]) >= 25
+    assert len(b_cat["vocals"]) >= 20
+    assert len(b_cat["instruments"]) >= 25
+
+    from aifriend.music import build_custom_style_prompt
+
+    built_bm = build_custom_style_prompt(
+        genres=["black_metal", "gothic_metal"],
+        vocals=["male_guttural_growl"],
+        vocal_strictness="strict_extreme",
+        instruments=["tremolo_guitars", "blast_beats", "pipe_organ"],
+        moods=["cold_grim"],
+    )
+    assert "genre fusion" in built_bm["prompt"]
+    assert "guttural" in built_bm["prompt"]
+    assert built_bm["guidance_scale"] >= 9.8
+    assert built_bm["thinking"] is False
+
+    built_inst = build_custom_style_prompt(
+        genres=["cinematic_ost"],
+        vocals=["instrumental_only"],
+        instruments=["symphonic_strings", "taiko_war_drums"],
+    )
+    assert built_inst["recommended_language"] == "instrumental"
+    assert "zero vocals" in built_inst["prompt"]
 
 
 def test_lyrics_language_resolution_and_model_catalog(tmp_path: Path, monkeypatch) -> None:

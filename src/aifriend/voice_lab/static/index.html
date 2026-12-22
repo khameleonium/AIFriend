@@ -465,6 +465,37 @@
       border-radius: 999px;
     }
     button.chip:hover { border-color: rgba(59, 130, 246, 0.5); background: var(--panel-2); filter: none; }
+    .builder-chip {
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      font-size: 0.77rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .builder-chip:hover { border-color: rgba(139, 92, 246, 0.55); color: var(--text); }
+    .builder-chip.active {
+      background: rgba(139, 92, 246, 0.22);
+      border-color: rgba(167, 139, 250, 0.85);
+      color: #f5f3ff;
+      box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.35);
+    }
+    .builder-sec-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .builder-footer {
+      border-top: 1px solid var(--border);
+      padding: 12px 16px;
+      background: var(--surface-1);
+      flex-shrink: 0;
+    }
     button.success { background: #16a34a; }
     button.purple { background: var(--purple); }
     button.danger { background: rgba(220, 38, 38, 0.16); border-color: rgba(220, 38, 38, 0.45); color: #fca5a5; }
@@ -1326,6 +1357,7 @@
           <div class="card-tools">
             <span id="musicEngineBadge" class="badge off">Проверка...</span>
             <button id="startMusicBtn" class="secondary" onclick="startAceStepServer()">⚡ Старт ACE-Step</button>
+            <button class="purple" onclick="openMusicStyleBuilder()" title="Собрать свой детальный стиль из жанров, вокала, дуэтов, хоров и инструментов">🧩 Конструктор стиля</button>
             <button class="ghost" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Параметры и пресеты</button>
           </div>
         </div>
@@ -1456,8 +1488,11 @@
             </div>
           </div>
 
-          <label for="musicPrompt">Стиль, жанр, инструменты, вокал</label>
-          <input id="musicPrompt" value="atmospheric synthwave rock, melancholic male vocals, electric guitar, punchy drums, neon night mood" oninput="scheduleSaveState()" />
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0 4px;">
+            <label for="musicPrompt" style="margin:0;">Стиль, жанр, инструменты, вокал (детальный промпт)</label>
+            <button type="button" class="chip" style="padding:3px 9px;font-size:0.75rem;" onclick="openMusicStyleBuilder()">🧩 Собрать в конструкторе</button>
+          </div>
+          <textarea id="musicPrompt" style="min-height:66px;resize:vertical;" oninput="scheduleSaveState()">atmospheric 80s synthwave rock, strictly clean emotional melancholic male baritone-tenor vocals throughout with clear articulation, crunchy electric rhythm guitars, pulsing Juno analog synth arpeggios, punchy gated-reverb rock drums, neon rain midnight mood</textarea>
 
           <label for="musicLyrics">Текст песни ([verse], [chorus], [bridge] — или пусто для инструментала)</label>
           <textarea id="musicLyrics" class="block-fill-text" style="flex:1;min-height:170px;" oninput="scheduleSaveState()">[intro]
@@ -2464,6 +2499,38 @@
       </div>
       <div id="templatesStatusMsg" class="small" style="margin-bottom:8px;"></div>
       <div id="templatesEditorList" class="small">Загрузка шаблонов...</div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== SLIDE-OVER DRAWER 6B: MUSIC STYLE PROMPT CONSTRUCTOR ==================== -->
+<div id="drawerMusicBuilder" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" style="max-width:780px;" role="dialog" aria-label="Конструктор стиля и промпта для ACE-Step 1.5">
+    <div class="drawer-head">
+      <h2>🧩 Конструктор стиля и промпта</h2>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="secondary" style="width:auto;height:auto;padding:5px 10px;font-size:0.78rem;" onclick="randomizeMusicBuilder()">🎲 Случайная смесь</button>
+        <button type="button" class="ghost" style="width:auto;height:auto;padding:5px 10px;font-size:0.78rem;" onclick="resetMusicBuilder()">↺ Сбросить</button>
+        <button type="button" class="ghost" onclick="closeAllDrawers()" title="Закрыть">✕</button>
+      </div>
+    </div>
+    <div class="drawer-body" style="padding-bottom:14px;">
+      <div class="small" style="margin-bottom:8px;">
+        Выбирай 1–3 жанра (несколько жанров автоматически создают кроссовер), нужные вокалы/дуэты/хоры, строгость вокала, инструменты, настроение и звук. Промпт на английском и оптимальные параметры (BPM, Guidance, Шаги) собираются автоматически!
+      </div>
+      <input id="builderSearch" placeholder="🔍 Поиск по всем вариантам (напр.: гроул, дуэт, орган, хор, HIM, гусли, бластбит...)" oninput="renderMusicBuilderBody()" style="margin-bottom:10px;" />
+      <div id="musicBuilderSections">Загрузка конструктора...</div>
+    </div>
+    <div class="builder-footer">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <span class="small" style="font-weight:600;color:var(--text);">Собранный промпт для ACE-Step 1.5:</span>
+        <div id="builderParamsBadges" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+      </div>
+      <textarea id="builderPreviewPrompt" style="min-height:68px;max-height:130px;font-size:0.8rem;margin-bottom:8px;" placeholder="Выбери жанры, вокал и инструменты выше — здесь появится готовый детальный промпт..."></textarea>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="purple" style="flex:1.4;" onclick="applyMusicBuilderResult(false)">✨ Применить промпт и параметры</button>
+        <button type="button" class="secondary" style="flex:1;" onclick="applyMusicBuilderResult(true)">➕ Добавить к текущему промпту</button>
+      </div>
     </div>
   </aside>
 </div>
@@ -4089,6 +4156,9 @@
     document.getElementById("musicDur").value = s.duration_sec;
     updateMusicDurLabel(s.duration_sec);
     document.getElementById("musicSteps").value = s.inference_steps;
+    if (s.guidance_scale !== undefined && s.guidance_scale !== null) {
+      document.getElementById("musicGuidance").value = s.guidance_scale;
+    }
     document.getElementById("musicThinking").checked = Boolean(s.thinking);
     const langSel = document.getElementById("musicLang");
     if ([...langSel.options].some(o => o.value === s.recommended_language)) {
@@ -4151,6 +4221,252 @@
     mixMusicStyle(cachedStyles[j].id);
     document.getElementById("musicGenStatus").innerHTML =
       `<div class="ok-msg">🎲 Случайный кроссовер: <strong>${cachedStyles[i].name}</strong> + <strong>${cachedStyles[j].name}</strong>!</div>`;
+  }
+
+  // ==================== INTERACTIVE MUSIC STYLE PROMPT CONSTRUCTOR ====================
+  let musicBuilderCatalog = null;
+  const musicBuilderState = {
+    genres: new Set(),
+    subgenres: new Set(),
+    vocals: new Set(),
+    vocal_strictness: "strict_consistent",
+    instruments: new Set(),
+    moods: new Set(),
+    production: new Set(),
+    tempo_preset: "auto",
+  };
+
+  async function ensureMusicBuilderCatalog() {
+    if (musicBuilderCatalog) return musicBuilderCatalog;
+    const resp = await fetch("/api/music/builder-options");
+    if (resp.ok) musicBuilderCatalog = await resp.json();
+    return musicBuilderCatalog;
+  }
+
+  async function openMusicStyleBuilder() {
+    openDrawer("drawerMusicBuilder");
+    await ensureMusicBuilderCatalog();
+    renderMusicBuilderBody();
+    updateMusicBuilderPreview();
+  }
+
+  function toggleBuilderChip(section, id, isSingle = false) {
+    if (isSingle) {
+      musicBuilderState[section] = id;
+    } else {
+      const set = musicBuilderState[section];
+      if (section === "vocals" && id === "instrumental_only") {
+        if (set.has(id)) set.delete(id);
+        else { set.clear(); set.add(id); }
+      } else {
+        if (section === "vocals") set.delete("instrumental_only");
+        if (set.has(id)) set.delete(id);
+        else set.add(id);
+      }
+      if (section === "vocals" && musicBuilderCatalog) {
+        const vMap = Object.fromEntries((musicBuilderCatalog.vocals || []).map(x => [x.id, x]));
+        const kinds = [...set].map(v => vMap[v]?.kind).filter(Boolean);
+        if (kinds.includes("contrast") || (kinds.includes("extreme") && kinds.includes("clean"))) {
+          musicBuilderState.vocal_strictness = "strict_contrast";
+        } else if (kinds.includes("extreme")) {
+          musicBuilderState.vocal_strictness = "strict_extreme";
+        } else if (kinds.length > 0 && kinds.every(k => k === "clean")) {
+          musicBuilderState.vocal_strictness = "strict_clean";
+        }
+      }
+    }
+    renderMusicBuilderBody();
+    updateMusicBuilderPreview();
+  }
+
+  function resetMusicBuilder() {
+    musicBuilderState.genres.clear();
+    musicBuilderState.subgenres.clear();
+    musicBuilderState.vocals.clear();
+    musicBuilderState.vocal_strictness = "strict_consistent";
+    musicBuilderState.instruments.clear();
+    musicBuilderState.moods.clear();
+    musicBuilderState.production.clear();
+    musicBuilderState.tempo_preset = "auto";
+    const sInp = document.getElementById("builderSearch");
+    if (sInp) sInp.value = "";
+    renderMusicBuilderBody();
+    updateMusicBuilderPreview();
+  }
+
+  function randomizeMusicBuilder() {
+    if (!musicBuilderCatalog) return;
+    resetMusicBuilder();
+    const pick = (arr, n = 1) => {
+      const copy = [...(arr || [])];
+      const out = [];
+      while (copy.length && out.length < n) {
+        out.push(copy.splice(Math.floor(Math.random() * copy.length), 1)[0]);
+      }
+      return out;
+    };
+    pick(musicBuilderCatalog.genres, 2).forEach(x => musicBuilderState.genres.add(x.id));
+    pick(musicBuilderCatalog.subgenres, 1).forEach(x => musicBuilderState.subgenres.add(x.id));
+    const vPick = pick((musicBuilderCatalog.vocals || []).filter(x => x.id !== "instrumental_only"), 1);
+    vPick.forEach(x => musicBuilderState.vocals.add(x.id));
+    if (vPick[0]?.kind === "extreme") musicBuilderState.vocal_strictness = "strict_extreme";
+    else if (vPick[0]?.kind === "contrast") musicBuilderState.vocal_strictness = "strict_contrast";
+    else musicBuilderState.vocal_strictness = "strict_clean";
+    pick(musicBuilderCatalog.instruments, 3).forEach(x => musicBuilderState.instruments.add(x.id));
+    pick(musicBuilderCatalog.moods, 2).forEach(x => musicBuilderState.moods.add(x.id));
+    pick(musicBuilderCatalog.production, 1).forEach(x => musicBuilderState.production.add(x.id));
+    renderMusicBuilderBody();
+    updateMusicBuilderPreview();
+  }
+
+  function computeMusicBuilderOutput() {
+    if (!musicBuilderCatalog) {
+      return { prompt: "", bpm: 124, guidance_scale: 8.0, inference_steps: 10, thinking: true, language: "auto" };
+    }
+    const index = (arr) => Object.fromEntries((arr || []).map(x => [x.id, x]));
+    const gMap = index(musicBuilderCatalog.genres);
+    const sMap = index(musicBuilderCatalog.subgenres);
+    const vMap = index(musicBuilderCatalog.vocals);
+    const stMap = index(musicBuilderCatalog.vocal_strictness);
+    const iMap = index(musicBuilderCatalog.instruments);
+    const mMap = index(musicBuilderCatalog.moods);
+    const pMap = index(musicBuilderCatalog.production);
+    const tMap = index(musicBuilderCatalog.tempo_presets);
+
+    const selGenres = [...musicBuilderState.genres].map(id => gMap[id]).filter(Boolean);
+    const selSub = [...musicBuilderState.subgenres].map(id => sMap[id]).filter(Boolean);
+    const selVoc = [...musicBuilderState.vocals].map(id => vMap[id]).filter(Boolean);
+    const selInst = [...musicBuilderState.instruments].map(id => iMap[id]).filter(Boolean);
+    const selMood = [...musicBuilderState.moods].map(id => mMap[id]).filter(Boolean);
+    const selProd = [...musicBuilderState.production].map(id => pMap[id]).filter(Boolean);
+    const strictItem = stMap[musicBuilderState.vocal_strictness] || null;
+    const tempoItem = tMap[musicBuilderState.tempo_preset] || null;
+
+    const parts = [];
+    if (selGenres.length > 1) {
+      parts.push(selGenres.map(g => g.prompt).join(" and ") + " genre fusion");
+    } else if (selGenres.length === 1) {
+      parts.push(selGenres[0].prompt);
+    }
+    selSub.forEach(s => parts.push(s.prompt));
+
+    const isInstrumental = selVoc.some(v => v.kind === "instrumental");
+    const isExtreme = selVoc.some(v => v.kind === "extreme");
+    const hasClean = selVoc.some(v => v.kind === "clean" || v.kind === "contrast");
+
+    if (isInstrumental) {
+      parts.push("strictly instrumental only with zero vocals and no singing");
+    } else {
+      selVoc.forEach(v => parts.push(v.prompt));
+      if (strictItem && strictItem.prompt) parts.push(strictItem.prompt);
+    }
+    selInst.forEach(i => parts.push(i.prompt));
+    selMood.forEach(m => parts.push(m.prompt));
+    selProd.forEach(p => parts.push(p.prompt));
+
+    let bpm = 124;
+    if (tempoItem && tempoItem.bpm > 0) bpm = tempoItem.bpm;
+    else if (selGenres.length) bpm = Math.round(selGenres.reduce((a, g) => a + (g.bpm || 120), 0) / selGenres.length);
+
+    let guidance = strictItem ? Number(strictItem.guidance_scale || 8.0) : 8.0;
+    let thinking = strictItem ? Boolean(strictItem.thinking) : true;
+    if (isExtreme && !hasClean) {
+      guidance = Math.max(guidance, 9.8);
+      thinking = false;
+    }
+    const steps = (isExtreme || selGenres.length > 1 || selVoc.length > 1) ? 12 : 10;
+    return {
+      prompt: parts.filter(Boolean).join(", "),
+      bpm,
+      guidance_scale: guidance,
+      inference_steps: steps,
+      thinking,
+      language: isInstrumental ? "instrumental" : "auto",
+    };
+  }
+
+  function updateMusicBuilderPreview() {
+    const out = computeMusicBuilderOutput();
+    const ta = document.getElementById("builderPreviewPrompt");
+    if (ta) ta.value = out.prompt;
+    const badges = document.getElementById("builderParamsBadges");
+    if (badges) {
+      badges.innerHTML = [
+        `<span class="badge">🥁 ${out.bpm} BPM</span>`,
+        `<span class="badge">🎯 Guidance ${out.guidance_scale}</span>`,
+        `<span class="badge">⚡ ${out.inference_steps} шагов</span>`,
+        `<span class="badge ${out.thinking ? "ok" : ""}">🧠 Thinking: ${out.thinking ? "ВКЛ" : "ВЫКЛ"}</span>`,
+        out.language === "instrumental" ? `<span class="badge">🎹 Инструментал</span>` : "",
+      ].join("");
+    }
+  }
+
+  function renderMusicBuilderBody() {
+    const host = document.getElementById("musicBuilderSections");
+    if (!host || !musicBuilderCatalog) return;
+    const q = (document.getElementById("builderSearch")?.value || "").trim().toLowerCase();
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    const sectionDefs = [
+      { key: "genres", title: "1. 🎸 Основные жанры (можно выбрать 2–3 для смешивания)", single: false },
+      { key: "subgenres", title: "2. 🧬 Поджанры и оттенки звучания", single: false },
+      { key: "vocals", title: "3. 🎤 Вокал, дуэты (2 мужских / 2 женских / М+Ж), хоры и экзотика", single: false },
+      { key: "vocal_strictness", title: "4. 🔒 Строгость подачи вокала (ограничитель модели)", single: true },
+      { key: "instruments", title: "5. 🎻 Инструменты, гитары, ударные, орган, оркестр и этника", single: false },
+      { key: "moods", title: "6. 🌑 Настроение и атмосфера", single: false },
+      { key: "production", title: "7. 🎚️ Звучание, сведение и продакшн", single: false },
+      { key: "tempo_presets", title: "8. ⏱️ Темп (BPM)", single: true },
+    ];
+
+    host.innerHTML = sectionDefs.map(sec => {
+      const items = (musicBuilderCatalog[sec.key] || []).filter(item => {
+        if (!q) return true;
+        return `${item.label} ${item.prompt || ""}`.toLowerCase().includes(q);
+      });
+      if (!items.length) return "";
+      const selCount = sec.single ? 1 : musicBuilderState[sec.key].size;
+      const chipsHtml = items.map(item => {
+        const active = sec.single
+          ? musicBuilderState[sec.key] === item.id
+          : musicBuilderState[sec.key].has(item.id);
+        return `<button type="button" class="builder-chip ${active ? "active" : ""}" title="${esc(item.prompt || item.label)}" onclick="toggleBuilderChip('${sec.key}', '${esc(item.id)}', ${sec.single})">${esc(item.label)}</button>`;
+      }).join("");
+      return `
+        <div class="drawer-section">
+          <div class="builder-sec-head">
+            <div class="drawer-section-title" style="margin:0;">${sec.title}</div>
+            ${!sec.single && selCount > 0 ? `<span class="badge ok">Выбрано: ${selCount}</span>` : ""}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">${chipsHtml}</div>
+        </div>`;
+    }).join("") || '<div class="small">По запросу ничего не найдено.</div>';
+  }
+
+  function applyMusicBuilderResult(appendMode = false) {
+    const out = computeMusicBuilderOutput();
+    const finalPrompt = (document.getElementById("builderPreviewPrompt")?.value || out.prompt || "").trim();
+    if (!finalPrompt) {
+      alert("Сначала выбери хотя бы один жанр, вокал или инструмент в конструкторе.");
+      return;
+    }
+    const promptEl = document.getElementById("musicPrompt");
+    if (appendMode && promptEl.value.trim()) {
+      promptEl.value = `${promptEl.value.trim()}, ${finalPrompt}`;
+    } else {
+      promptEl.value = finalPrompt;
+    }
+    document.getElementById("musicBpm").value = out.bpm;
+    document.getElementById("musicGuidance").value = out.guidance_scale;
+    document.getElementById("musicSteps").value = out.inference_steps;
+    document.getElementById("musicThinking").checked = Boolean(out.thinking);
+    if (out.language === "instrumental") {
+      document.getElementById("musicLang").value = "instrumental";
+    }
+    closeAllDrawers();
+    document.getElementById("musicGenStatus").innerHTML =
+      `<div class="ok-msg">🧩 Промпт из конструктора применён (${out.bpm} BPM, Guidance ${out.guidance_scale}, ${out.inference_steps} шагов, Thinking: ${out.thinking ? "ВКЛ" : "ВЫКЛ"})!</div>`;
+    scheduleSaveState();
   }
 
   let _musicBootPollTimer = null;

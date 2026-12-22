@@ -1,5 +1,10 @@
 """Music Lab: ACE-Step 1.5 integration, AI lyricist, and local track gallery."""
 
+from aifriend.music.builder import (
+    STYLE_BUILDER_CATALOG,
+    build_custom_style_prompt,
+    get_style_builder_catalog,
+)
 from aifriend.music.client import (
     SUPPORTED_MUSIC_LANGUAGES,
     AceStepClient,
@@ -21,9 +26,12 @@ __all__ = [
     "MusicStylePreset",
     "MusicTrack",
     "MusicTrackGallery",
+    "STYLE_BUILDER_CATALOG",
     "STYLE_CATEGORIES",
     "SUPPORTED_MUSIC_LANGUAGES",
+    "build_custom_style_prompt",
     "generate_song_lyrics_with_ollama",
+    "get_style_builder_catalog",
     "list_music_styles",
     "list_style_categories",
 ]
