@@ -14,12 +14,14 @@ def test_root_launchers_exist_and_linux_script_uses_lf() -> None:
     assert start_bat.is_file(), "START.bat must exist in the project root"
     assert start_sh.is_file(), "START.sh must exist in the project root"
 
-    bat_text = start_bat.read_text(encoding="utf-8")
-    assert "aifriend.exe" in bat_text and "run --open-ui" in bat_text
+    bat_bytes = start_bat.read_bytes()
+    assert b"\r\n" in bat_bytes, "START.bat must use CRLF line endings for Windows"
+    bat_text = bat_bytes.decode("utf-8")
+    assert "aifriend.exe" in bat_text and "--open-ui" in bat_text and "42" in bat_text
 
     sh_bytes = start_sh.read_bytes()
     assert b"\r\n" not in sh_bytes, "START.sh must use LF line endings for Linux"
-    assert b"aifriend run --open-ui" in sh_bytes
+    assert b"aifriend run" in sh_bytes and b"--open-ui" in sh_bytes and b"42" in sh_bytes
 
 
 def test_run_all_when_already_running_opens_ui_without_rebinding(monkeypatch) -> None:

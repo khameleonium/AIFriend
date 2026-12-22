@@ -94,6 +94,37 @@ _DIGEST_CMD_RE = re.compile(
     r"(?:сделай|собери|покажи|прочитай)\s+(?:дневн\w+\s+|свеж\w+\s+)?(?:выжимк\w*|дайджест|сводк\w*)\s+(?:по\s+)?чат\w*",
     re.IGNORECASE,
 )
+_RUN_ALL_RULES_RE = re.compile(
+    r"(?:выполни|запусти|прогони|проверь)\s+(?:все\s+)?(?:активн\w+\s+)?правил\w*",
+    re.IGNORECASE,
+)
+_LIST_RULES_RE = re.compile(
+    r"(?:покажи|список|какие)\s+(?:у\s+меня\s+|есть\s+)?правил\w*(?:\s+чат\w*)?",
+    re.IGNORECASE,
+)
+_CREATE_RULE_RE = re.compile(
+    r"(?:создай|добавь|настрой)\s+(?:новое\s+)?правил\w*",
+    re.IGNORECASE,
+)
+_ONE_SHOT_DIGEST_RE = re.compile(
+    r"(?:сделай|собери|подготовь|дай)\s+(?:мне\s+)?(?:однократн\w+\s+|быстр\w+\s+|разов\w+\s+)?"
+    r"(?:выжимк\w*|дайджест|сводк\w*)\s+(?:из|по)\s+(?:чат\w*\s+|канал\w*\s+)?(?P<rest>.+)",
+    re.IGNORECASE,
+)
+_UNLOAD_SINGLE_RE = re.compile(
+    r"(?:выгрузи|убери\s+из\s+памяти|освободи)\s+(?:модель\s+)?"
+    r"(?P<model>qwen3[\s-]*tts|qwen|silero|силеро|faster[\s-]*whisper|whisper|виспер|"
+    r"gigaam|гигаам|ace[\s-]*step|музык\w*|ollama|оллам\w*)",
+    re.IGNORECASE,
+)
+_SCREEN_OCR_RE = re.compile(
+    r"(?:распознай|прочитай|скопируй)\s+текст\s+(?:с\s+|на\s+)?(?:област\w*|экран\w*)",
+    re.IGNORECASE,
+)
+_SCREEN_TRANSLATE_RE = re.compile(
+    r"(?:переведи)\s+(?:област\w*|текст\s+на\s+экран\w*|фрагмент\s+экран\w*)",
+    re.IGNORECASE,
+)
 
 
 def format_duration_ru(sec: float) -> str:
@@ -149,11 +180,108 @@ def detect_explicit_studio_command(text: str) -> tuple[str, dict[str, Any]] | No
     if _CANCEL_CMD_RE.search(clean):
         return "studio_cancel_task", {}
 
+    m_unload = _UNLOAD_SINGLE_RE.search(clean)
+    if m_unload:
+        raw_m = m_unload.group("model").lower()
+        target_id = "ollama"
+        if "qwen" in raw_m:
+            target_id = "qwen3_tts"
+        elif "silero" in raw_m or "силеро" in raw_m:
+            target_id = "silero_v5"
+        elif "whisper" in raw_m or "виспер" in raw_m:
+            target_id = "faster_whisper"
+        elif "gigaam" in raw_m or "гигаам" in raw_m:
+            target_id = "gigaam_v3"
+        elif "ace" in raw_m or "музык" in raw_m:
+            target_id = "acestep"
+        return "studio_unload_model", {"model_id": target_id}
+
     if _FREE_VRAM_RE.search(clean):
         return "studio_free_vram", {}
 
     if _CLEAN_TEMP_RE.search(clean):
         return "studio_clean_temp", {}
+
+    if _SCREEN_TRANSLATE_RE.search(clean):
+        return "studio_screen_action", {"mode": "translate"}
+
+    if _SCREEN_OCR_RE.search(clean):
+        return "studio_screen_action", {"mode": "ocr"}
+
+    if _RUN_ALL_RULES_RE.search(clean):
+        return "studio_run_all_chat_rules", {}
+
+    if _LIST_RULES_RE.search(clean) and len(clean) <= 75:
+        return "studio_list_chat_rules", {}
+
+    if _CREATE_RULE_RE.search(clean):
+        mode = "digest"
+        if any(w in low for w in ("следи", "слежен", "отслежив", "сообщения от")):
+            mode = "watch_person"
+        elif any(w in low for w in ("триггер", "если напиш", "слово", "фраз")):
+            mode = "trigger"
+        m_time = re.search(r"\bв\s+(\d{1,2}:\d{2})\b", clean)
+        daily_time = m_time.group(1) if m_time else ("21:00" if mode == "digest" else "")
+        tw = "today"
+        if "всё время" in low or "все время" in low:
+            tw = "all"
+        elif "24 час" in low or "сутк" in low:
+            tw = "24h"
+        elif "3 дн" in low:
+            tw = "3d"
+        elif "7 дн" in low or "недел" in low:
+            tw = "7d"
+        m_dlg = re.search(
+            r"(?:для\s+чат\w*|из\s+чат\w*|в\s+чат\w*|канал\w*)\s+[«\"']?([^«\"',.;!?]+?)[»\"']?"
+            r"(?:\s+(?:за|в|с|по|—|-|\bдела|\bследи)|\s*$)",
+            clean,
+            re.IGNORECASE,
+        )
+        dlg = m_dlg.group(1).strip() if m_dlg else ""
+        return "studio_create_chat_rule", {
+            "name": f"{'📰 Выжимка' if mode == 'digest' else '⚡ Правило'}: {dlg or clean[:40]}",
+            "mode": mode,
+            "dialog_filter": dlg,
+            "time_window": tw,
+            "daily_time": daily_time,
+        }
+
+    m_oneshot = _ONE_SHOT_DIGEST_RE.search(clean)
+    if m_oneshot and not _DIGEST_CMD_RE.fullmatch(clean):
+        rest = m_oneshot.group("rest").strip()
+        if not re.match(r"^чат(?:ам|ов|а)?\s*$", rest, re.IGNORECASE):
+            tw = "today"
+            date_from = ""
+            date_to = ""
+            import datetime as _dt
+
+            if "вчера" in low:
+                yest = (_dt.date.today() - _dt.timedelta(days=1)).isoformat()
+                tw = "date_range"
+                date_from = yest
+                date_to = yest
+            elif "всё время" in low or "все время" in low:
+                tw = "all"
+            elif "24 час" in low or "сутк" in low:
+                tw = "24h"
+            elif "3 дн" in low:
+                tw = "3d"
+            elif "7 дн" in low or "недел" in low:
+                tw = "7d"
+            dlg_clean = re.sub(
+                r"\s+(?:за\s+сегодня|за\s+вчера|за\s+24\s+час\w*|за\s+сутк\w*|"
+                r"за\s+3\s+дн\w*|за\s+7\s+дн\w*|за\s+недел\w*|за\s+вс[её]\s+время).*$",
+                "",
+                rest,
+                flags=re.IGNORECASE,
+            ).strip(" «»\"'.,!?")
+            if dlg_clean:
+                return "studio_one_shot_digest", {
+                    "dialog_name": dlg_clean,
+                    "time_window": tw,
+                    "date_from": date_from,
+                    "date_to": date_to,
+                }
 
     if _STATUS_CMD_RE.search(clean) and len(clean) <= 85:
         return "studio_status", {}
@@ -250,6 +378,8 @@ class StudioOrchestrator:
         get_live_settings_fn: Callable[[], dict[str, Any]],
         chats_service: ChatsService | None = None,
         chat_automations: ChatAutomationEngine | None = None,
+        screen_action_fn: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
+        publish_rich_fn: Callable[..., Awaitable[Any]] | None = None,
     ) -> None:
         self.settings = settings
         self.templates = templates
@@ -267,6 +397,8 @@ class StudioOrchestrator:
         self.get_live_settings_fn = get_live_settings_fn
         self.chats_service = chats_service
         self.chat_automations = chat_automations
+        self.screen_action_fn = screen_action_fn
+        self.publish_rich_fn = publish_rich_fn
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _background_active_tasks(self) -> list[dict[str, Any]]:
@@ -296,11 +428,15 @@ class StudioOrchestrator:
             lines.append(
                 f"- GPU: {gpu.name}, свободно ~{free_mb} / {gpu.total_vram_mb} МБ VRAM"
             )
+        rules_count = 0
+        if self.chat_automations is not None:
+            rules_count = len(self.chat_automations.get_state().get("rules") or [])
         lines.append(
             f"- Настройки: голос={live.get('voice_id')} ({live.get('tts_engine')}), "
             f"скорость={live.get('speech_speed')}x, роль={live.get('persona_id')}, "
             f"STT={self.settings.speech_server.stt.engine}, "
-            f"музыкальная модель={self.music_client.config_path}, треков в галерее={tracks_count}."
+            f"музыкальная модель={self.music_client.config_path}, треков={tracks_count}, "
+            f"правил чатов={rules_count}."
         )
         return "\n".join(lines)
 
@@ -527,6 +663,159 @@ class StudioOrchestrator:
                             "text": {"type": "string", "description": "Текст сообщения"},
                         },
                         "required": ["chat_query", "text"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_one_shot_digest",
+                    "description": (
+                        "Сделать однократную (разовую) выжимку из одного или нескольких чатов "
+                        "без создания постоянного правила, с точными датами и временем."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "dialog_name": {
+                                "type": "string",
+                                "description": (
+                                    "Название чата/канала или список через запятую "
+                                    "(напр.: 'Defold Chat' или 'Defold Chat, Рабочий чат')."
+                                ),
+                            },
+                            "messenger": {
+                                "type": "string",
+                                "description": "Мессенджер: telegram_web, max_web, whatsapp_web.",
+                            },
+                            "time_window": {
+                                "type": "string",
+                                "enum": ["today", "date_range", "24h", "3d", "7d", "all"],
+                                "description": "Период сбора сообщений (по умолч. today).",
+                            },
+                            "date_from": {
+                                "type": "string",
+                                "description": "Начальная дата YYYY-MM-DD (для date_range).",
+                            },
+                            "date_to": {
+                                "type": "string",
+                                "description": "Конечная дата YYYY-MM-DD (для date_range).",
+                            },
+                            "custom_prompt": {
+                                "type": "string",
+                                "description": "Особая задача сортировки/поиска в выжимке.",
+                            },
+                        },
+                        "required": ["dialog_name"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_create_chat_rule",
+                    "description": (
+                        "Создать и сохранить постоянное правило для чатов (выжимка, слежение "
+                        "за конкретным человеком в общем чате или триггер по словам)."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Название правила"},
+                            "mode": {
+                                "type": "string",
+                                "enum": ["digest", "watch_person", "trigger"],
+                            },
+                            "messenger": {
+                                "type": "string",
+                                "description": "telegram_web, max_web или whatsapp_web",
+                            },
+                            "dialog_filter": {
+                                "type": "string",
+                                "description": "Чаты/каналы через запятую (напр. 'Defold Chat')",
+                            },
+                            "sender_filter": {
+                                "type": "string",
+                                "description": "От кого следить (напр. 'Иван, Классный рук.')",
+                            },
+                            "keywords": {
+                                "type": "string",
+                                "description": "Ключевые слова/триггеры через запятую",
+                            },
+                            "time_window": {
+                                "type": "string",
+                                "enum": ["today", "date_range", "24h", "3d", "7d", "all"],
+                            },
+                            "daily_time": {
+                                "type": "string",
+                                "description": "Время ежедневного запуска (напр. '21:00')",
+                            },
+                            "sort_prompt": {
+                                "type": "string",
+                                "description": "Промпт сортировки выжимки (опционально)",
+                            },
+                        },
+                        "required": ["name"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_run_all_chat_rules",
+                    "description": (
+                        "Выполнить все активные правила чатов по очереди (сверху вниз по "
+                        "приоритету) за один проход."
+                    ),
+                    "parameters": {"type": "object", "properties": {}, "required": []},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_list_chat_rules",
+                    "description": "Показать список всех правил чатов в порядке приоритета.",
+                    "parameters": {"type": "object", "properties": {}, "required": []},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_unload_model",
+                    "description": (
+                        "Выгрузить конкретную модель из памяти GPU/ОЗУ: ollama, acestep, "
+                        "qwen3_tts, silero_v5, faster_whisper, gigaam_v3."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "model_id": {
+                                "type": "string",
+                                "description": "ID модели для выгрузки",
+                            }
+                        },
+                        "required": ["model_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "studio_screen_action",
+                    "description": (
+                        "Распознать текст с области экрана (ocr), перевести область экрана "
+                        "(translate) или описать экран (describe)."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "mode": {
+                                "type": "string",
+                                "enum": ["ocr", "translate", "describe"],
+                            },
+                            "prompt": {"type": "string"},
+                        },
+                        "required": ["mode"],
                     },
                 },
             },
@@ -840,6 +1129,18 @@ class StudioOrchestrator:
                 return await self._handle_send_chat(clean_args)
             if name == "studio_chat_digest":
                 return await self._handle_chat_digest()
+            if name == "studio_one_shot_digest":
+                return await self._handle_one_shot_digest(clean_args)
+            if name == "studio_create_chat_rule":
+                return await self._handle_create_chat_rule(clean_args)
+            if name == "studio_run_all_chat_rules":
+                return await self._handle_run_all_chat_rules()
+            if name == "studio_list_chat_rules":
+                return await self._handle_list_chat_rules()
+            if name == "studio_unload_model":
+                return await self._handle_unload_model(clean_args)
+            if name == "studio_screen_action":
+                return await self._handle_screen_action(clean_args)
             return f"Неизвестная команда студии: {tool_name}"
         except Exception as exc:
             return f"Ошибка при выполнении команды студии ({name}): {exc}"
@@ -885,14 +1186,170 @@ class StudioOrchestrator:
     async def _handle_chat_digest(self) -> str:
         if self.chat_automations is None:
             return "Модуль автоматизации чатов не подключён."
+        res = await self.chat_automations.run_daily_digest_all()
+        if not res.get("ok"):
+            return str(res.get("message") or "Нет правил выжимки.")
         events = self.chat_automations.get_state().get("events") or []
         if events:
             latest = events[0]
             return (
-                f"Последняя выжимка ({latest.get('rule_name')} · {latest.get('chat_name')}): "
+                f"📰 {latest.get('rule_name')} ({latest.get('chat_name')}):\n"
                 f"{latest.get('summary')}"
             )
-        return (
-            "Сохранённых выжимок пока нет. Настрой правило во вкладке «💬 Чаты» "
-            "и нажми «📰 Дайджест сейчас» или включи расписание."
+        return str(res.get("message") or "Дайджест выполнен.")
+
+    def _resolve_chat_id(self, raw_messenger: str) -> str:
+        val = (raw_messenger or "").strip().lower()
+        if not val:
+            return "telegram_web"
+        if val in ("telegram_web", "max_web", "whatsapp_web", "vk_messenger", "discord_web"):
+            return val
+        if "max" in val or "макс" in val:
+            return "max_web"
+        if "whats" in val or "ватс" in val or "вотс" in val:
+            return "whatsapp_web"
+        if "vk" in val or "вк" in val:
+            return "vk_messenger"
+        if "disc" in val or "диск" in val:
+            return "discord_web"
+        return "telegram_web"
+
+    async def _handle_one_shot_digest(self, args: dict[str, Any]) -> str:
+        if self.chat_automations is None:
+            return "Модуль чатов не подключён."
+        dialog_name = str(args.get("dialog_name") or "").strip()
+        if not dialog_name:
+            return (
+                "Укажи название чата или канала "
+                "(например: «Сделай выжимку из Defold Chat за сегодня»)."
+            )
+        cid = self._resolve_chat_id(str(args.get("messenger") or ""))
+        tw = str(args.get("time_window") or "today").strip().lower()
+        date_from = str(args.get("date_from") or "").strip()
+        date_to = str(args.get("date_to") or "").strip()
+        custom_prompt = str(args.get("custom_prompt") or "").strip()
+
+        from aifriend.chats.automation import DEFAULT_SORT_PROMPT, ChatRule
+
+        temp_id = f"_oneshot_{int(asyncio.get_running_loop().time() * 1000)}"
+        temp_rule = ChatRule(
+            id=temp_id,
+            name=f"📰 Разовая выжимка: {dialog_name}",
+            chat_id=cid,
+            chat_ids=[cid],
+            mode="digest",
+            enabled=True,
+            dialog_filter=dialog_name,
+            time_window=tw,  # type: ignore[arg-type]
+            date_from=date_from,
+            date_to=date_to,
+            action_notify_hud=False,
+            action_ai_digest=True,
+            sort_prompt=custom_prompt or DEFAULT_SORT_PROMPT,
         )
+        self.chat_automations._rules.append(temp_rule)
+        try:
+            res = await self.chat_automations.run_rule(temp_id, force=True)
+        finally:
+            self.chat_automations._rules = [
+                r for r in self.chat_automations._rules if r.id != temp_id
+            ]
+        if res.get("error"):
+            return f"⚠️ {res['error']}"
+        if not res.get("matched"):
+            fallback_msg = f"В чате «{dialog_name}» сообщений за период не найдено."
+            return str(res.get("message") or fallback_msg)
+        return str(res.get("summary") or "Выжимка готова.")
+
+    async def _handle_create_chat_rule(self, args: dict[str, Any]) -> str:
+        if self.chat_automations is None:
+            return "Модуль чатов не подключён."
+        cid = self._resolve_chat_id(str(args.get("messenger") or ""))
+        mode = str(args.get("mode") or "digest").strip().lower()
+        if mode not in ("digest", "watch_person", "trigger"):
+            mode = "digest"
+        name = str(args.get("name") or "Новое правило чата").strip()
+        payload = {
+            "name": name,
+            "chat_id": cid,
+            "chat_ids": [cid],
+            "mode": mode,
+            "enabled": True,
+            "dialog_filter": str(args.get("dialog_filter") or "").strip(),
+            "sender_filter": str(args.get("sender_filter") or "").strip(),
+            "keywords": str(args.get("keywords") or "").strip(),
+            "time_window": str(args.get("time_window") or "today").strip(),
+            "date_from": str(args.get("date_from") or "").strip(),
+            "date_to": str(args.get("date_to") or "").strip(),
+            "daily_time": str(args.get("daily_time") or "").strip(),
+            "interval_minutes": int(args.get("interval_minutes") or 0),
+            "action_notify_hud": True,
+            "action_ai_digest": mode == "digest",
+            "sort_prompt": str(args.get("sort_prompt") or "").strip(),
+        }
+        created = self.chat_automations.upsert_rule(payload)
+        details = [f"режим: {created.mode}", f"период: {created.time_window}"]
+        if created.dialog_filter:
+            details.append(f"чаты: «{created.dialog_filter}»")
+        if created.sender_filter:
+            details.append(f"от: «{created.sender_filter}»")
+        if created.daily_time:
+            details.append(f"время: {created.daily_time}")
+        return (
+            f"✅ Создал и сохранил правило «{created.name}» ({', '.join(details)}).\n"
+            "Оно уже доступно во вкладке «💬 Чаты» — скажи «выполни все правила», если хочешь "
+            "прогнать его прямо сейчас!"
+        )
+
+    async def _handle_run_all_chat_rules(self) -> str:
+        if self.chat_automations is None:
+            return "Модуль чатов не подключён."
+        res = await self.chat_automations.run_rules_batch(only_enabled=True)
+        if not res.get("ok"):
+            return str(res.get("message") or "Нет правил для выполнения.")
+        lines = [f"✅ {res.get('message')}"]
+        for r in (res.get("results") or [])[:10]:
+            st = "✅" if r.get("ok") else "❌"
+            note = (
+                r.get("error")
+                or r.get("message")
+                or ("сработало" if r.get("matched") else "без совпадений")
+            )
+            lines.append(f"• {st} {r.get('rule')}: {note}")
+        return "\n".join(lines)
+
+    async def _handle_list_chat_rules(self) -> str:
+        if self.chat_automations is None:
+            return "Модуль чатов не подключён."
+        rules = self.chat_automations.get_state().get("rules") or []
+        if not rules:
+            return (
+                "Правил чатов пока нет. Скажи, например: "
+                "«Создай правило для чата Defold Chat — выжимка за сегодня»."
+            )
+        lines = [f"Правила чатов по порядку приоритета ({len(rules)} шт.):"]
+        for i, r in enumerate(rules, start=1):
+            st = "ВКЛ" if r.get("enabled") else "ВЫКЛ"
+            dlg = r.get("dialog_filter") or "все чаты"
+            tw = r.get("time_window")
+            lines.append(f"#{i}. {r.get('name')} [{st}] · {r.get('mode')} · {dlg} ({tw})")
+        return "\n".join(lines)
+
+    async def _handle_unload_model(self, args: dict[str, Any]) -> str:
+        mid = str(args.get("model_id") or "").strip().lower()
+        if not mid or mid == "all":
+            return await self._handle_free_vram()
+        res = await self.memory_guardian.resolve(action="unload_model", targets=[mid])
+        taken = ", ".join(res.get("actions_taken") or []) or f"модель {mid} не была загружена"
+        free_mb = res["state"]["vram"]["free_mb"]
+        return f"🧹 {taken}. Свободно ~{free_mb} МБ VRAM."
+
+    async def _handle_screen_action(self, args: dict[str, Any]) -> str:
+        if self.screen_action_fn is None:
+            return "Модуль зрения экрана не подключён."
+        mode = str(args.get("mode") or "ocr").strip().lower()
+        prompt = str(args.get("prompt") or "").strip()
+        res = await self.screen_action_fn(mode, prompt)
+        if res.get("cancelled"):
+            return "Выделение области экрана отменено."
+        return str(res.get("text") or res.get("assistant_text") or "Готово!")

@@ -1571,19 +1571,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         prompt_text = payload.prompt.strip() or "Опиши кратко, что сейчас на моём экране."
         try:
             shot = await asyncio.to_thread(capture_screen, max_side=payload.max_side)
-            await hud_hub.broadcast_json(
-                {
-                    "type": "screenshot",
-                    "screenshot": shot.to_meta_dict(),
-                    "prompt": prompt_text,
-                }
-            )
-            await hud_hub.publish(
-                VoiceEvent(
-                    state="THINKING",
-                    detail=f"Смотрю на экран ({shot.width}×{shot.height})...",
-                    user_text=f"👁️ [Экран] {prompt_text}",
-                )
+            shot_meta = shot.to_meta_dict()
+            await hud_hub.publish_rich_message(
+                role="user",
+                text=f"👁️ [Экран] {prompt_text}",
+                detail=f"Смотрю на экран ({shot.width}×{shot.height})...",
+                attachments=[
+                    {
+                        "kind": "image",
+                        "url": shot_meta.get("data_url") or "",
+                        "title": f"👁️ Скриншот экрана ({shot.width}×{shot.height})",
+                    }
+                ],
             )
             activity.update(
                 act_id,
@@ -1755,6 +1754,34 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                         detail=detail_msg,
                         result_ref=str(track.get("id") or ""),
                     )
+                    music_attachments: list[dict[str, Any]] = []
+                    for tr_item in (tracks if tracks else ([track] if track else [])):
+                        tid = str(tr_item.get("id") or "")
+                        if not tid:
+                            continue
+                        t_title = str(tr_item.get("title") or title)
+                        dur_s = int(round(float(tr_item.get("duration_sec") or 0)))
+                        seed_v = tr_item.get("seed")
+                        meta_parts = [f"{dur_s // 60}:{dur_s % 60:02d}" if dur_s else ""]
+                        if seed_v is not None:
+                            meta_parts.append(f"seed={seed_v}")
+                        if tr_item.get("bpm"):
+                            meta_parts.append(f"{tr_item['bpm']} BPM")
+                        music_attachments.append(
+                            {
+                                "kind": "audio",
+                                "url": f"/api/music/tracks/{tid}/audio",
+                                "title": f"🎵 {t_title}",
+                                "meta": " · ".join(p for p in meta_parts if p),
+                            }
+                        )
+                    if music_attachments:
+                        await hud_hub.publish_rich_message(
+                            role="assistant",
+                            text=f"🎵 {detail_msg}",
+                            detail=detail_msg,
+                            attachments=music_attachments,
+                        )
                     return
                 activity.fail(
                     task_id,
@@ -2299,13 +2326,31 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     )
 
     async def _on_chat_hud_alert(title: str, body: str) -> None:
-        await hud_hub.publish(
-            VoiceEvent(
-                state="IDLE",
-                detail=title,
-                assistant_text=body,
-                assistant_partial=False,
+        await hud_hub.publish_rich_message(
+            role="assistant",
+            text="",
+            detail=title,
+            attachments=[
+                {
+                    "kind": "card",
+                    "badge": "📰 Чаты",
+                    "title": title,
+                    "body": body,
+                }
+            ],
+        )
+
+    async def _studio_screen_action(mode: str, prompt: str) -> dict[str, Any]:
+        clean_mode = (mode or "ocr").strip().lower()
+        if clean_mode == "describe" and prompt:
+            return await vision_look_at_screen(
+                VisionScreenPayload(prompt=prompt, speak=False, speak_target="none")
             )
+        reg_mode: Literal["ocr", "translate", "describe"] = (
+            clean_mode if clean_mode in ("ocr", "translate", "describe") else "ocr"
+        )
+        return await vision_region_capture(
+            VisionRegionPayload(mode=reg_mode, target_lang="русский", copy_to_clipboard=True)
         )
 
     chat_automations = ChatAutomationEngine(
@@ -2331,6 +2376,8 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         get_live_settings_fn=_current_live_settings,
         chats_service=chats_service,
         chat_automations=chat_automations,
+        screen_action_fn=_studio_screen_action,
+        publish_rich_fn=hud_hub.publish_rich_message,
     )
     assistant_session.studio = studio_orchestrator
     app.state.template_store = template_store
@@ -2991,12 +3038,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         )
         act_id = act.id
         try:
-            await hud_hub.broadcast_json(
-                {
-                    "type": "screenshot",
-                    "screenshot": shot.to_meta_dict(),
-                    "prompt": title_map.get(payload.mode, "Область экрана"),
-                }
+            shot_meta = shot.to_meta_dict()
+            await hud_hub.publish_rich_message(
+                role="user",
+                text=title_map.get(payload.mode, "✂️ Область экрана"),
+                detail=f"Фрагмент {shot.width}×{shot.height}...",
+                attachments=[
+                    {
+                        "kind": "image",
+                        "url": shot_meta.get("data_url") or "",
+                        "title": f"✂️ Выделенная область ({shot.width}×{shot.height})",
+                    }
+                ],
             )
             res = await analyze_region_image(
                 cfg,
@@ -3018,13 +3071,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 )
             )
             suffix = " (скопировано в буфер обмена)" if copied else ""
-            await hud_hub.publish(
-                VoiceEvent(
-                    state="IDLE",
-                    detail=f"{prefix}{suffix}",
-                    assistant_text=f"{prefix}{suffix}:\n{text}",
-                    assistant_partial=False,
-                )
+            await hud_hub.publish_rich_message(
+                role="assistant",
+                text="",
+                detail=f"{prefix}{suffix}",
+                attachments=[
+                    {
+                        "kind": "card",
+                        "badge": prefix,
+                        "title": f"{prefix}{suffix}",
+                        "body": text,
+                    }
+                ],
             )
             activity.succeed(act_id, detail=f"{prefix} готов{suffix}")
             return {

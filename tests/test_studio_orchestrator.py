@@ -127,3 +127,62 @@ def test_templates_api_and_busy_task_context_reaction(tmp_path: Path, monkeypatc
     assert rst.status_code == 200
     busy_tpl = next(t for t in rst.json()["templates"] if t["id"] == "busy_heavy_task")
     assert busy_tpl["customized"] is False
+
+    # 3. Full assistant knowledge & tools: create rule, list rules, one-shot digest, unload model
+    tool_names = {t["function"]["name"] for t in orch.get_ollama_tools()}
+    assert {
+        "studio_one_shot_digest",
+        "studio_create_chat_rule",
+        "studio_run_all_chat_rules",
+        "studio_list_chat_rules",
+        "studio_unload_model",
+        "studio_screen_action",
+    } <= tool_names
+
+    # Explicit command router recognizes new chat, screen, and unload commands
+    assert detect_explicit_studio_command("Выполни все правила чатов") == (
+        "studio_run_all_chat_rules",
+        {},
+    )
+    assert detect_explicit_studio_command("Выгрузи Qwen3-TTS") == (
+        "studio_unload_model",
+        {"model_id": "qwen3_tts"},
+    )
+    assert detect_explicit_studio_command("Распознай текст с области экрана") == (
+        "studio_screen_action",
+        {"mode": "ocr"},
+    )
+    os_cmd = detect_explicit_studio_command("Сделай однократную выжимку из Defold Chat за сегодня")
+    assert os_cmd is not None and os_cmd[0] == "studio_one_shot_digest"
+    assert os_cmd[1]["dialog_name"] == "Defold Chat" and os_cmd[1]["time_window"] == "today"
+
+    # Creating a rule from dialogue persists it and lists it in priority order
+    cr_reply = asyncio.run(
+        orch.execute_tool(
+            "studio_create_chat_rule",
+            {
+                "name": "Вечерний Defold",
+                "mode": "digest",
+                "dialog_filter": "Defold Chat",
+                "time_window": "today",
+                "daily_time": "21:00",
+            },
+        )
+    )
+    assert "Вечерний Defold" in cr_reply
+    ls_reply = asyncio.run(orch.execute_tool("studio_list_chat_rules", {}))
+    assert "Вечерний Defold" in ls_reply
+
+    # Rich attachments persist in HUDHub history and separate PC tab renders cleanly
+    asyncio.run(
+        app.state.hud_hub.publish_rich_message(
+            role="assistant",
+            text="🎵 Трек готов!",
+            attachments=[{"kind": "audio", "url": "/api/music/tracks/t1/audio", "title": "Neon"}],
+        )
+    )
+    assert app.state.hud_hub.history[-1]["attachments"][0]["kind"] == "audio"
+
+    html = client.get("/").text
+    assert 'id="tab-pc"' in html and 'id="assistantChatShell"' in html
+    assert 'id="drawerAssistantHub"' in html

@@ -78,6 +78,36 @@ class HUDHub:
                 self.history.append(
                     {"role": "assistant", "text": event.assistant_text, "partial": is_partial}
                 )
-        self.history = self.history[-30:]
+        self.history = self.history[-40:]
 
         await self.broadcast_json({"type": "event", "event": payload})
+
+    async def publish_rich_message(
+        self,
+        *,
+        role: str = "assistant",
+        text: str = "",
+        detail: str | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Publish and persist a rich chat message (audio players, screenshots, digest cards)."""
+        entry: dict[str, Any] = {
+            "role": role,
+            "text": text,
+            "partial": False,
+            "attachments": list(attachments or []),
+        }
+        self.history.append(entry)
+        self.history = self.history[-40:]
+        if detail is not None:
+            self.last_event = {
+                **self.last_event,
+                "state": "IDLE",
+                "detail": detail,
+                "user_text": None,
+                "assistant_text": None,
+            }
+        await self.broadcast_json(
+            {"type": "rich_message", "message": entry, "event": self.last_event}
+        )
+        return entry

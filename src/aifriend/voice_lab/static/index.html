@@ -487,49 +487,246 @@
     .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.85rem; color: var(--text); cursor: pointer; }
     .check-row input { width: auto; accent-color: var(--accent); cursor: pointer; }
 
-    /* ================= LIVE HUD CHAT & VOICE BAR ================= */
-    .hud-toolbar {
+    /* ================= CHATGPT / LM-STUDIO STYLE ASSISTANT WORKSPACE ================= */
+    .chat-shell {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      height: calc(100vh - 158px);
+      min-height: 520px;
       display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      resize: both;
+    }
+    .chat-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
       flex-wrap: wrap;
+      padding: 10px 16px;
+      background: rgba(13, 19, 32, 0.72);
+      border-bottom: 1px solid var(--border);
+    }
+    .chat-topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .chat-topbar-right {
+      display: flex;
       align-items: center;
       gap: 6px;
-      padding: 8px 10px;
-      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .chat-ctx-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      font-size: 0.75rem;
+      color: var(--muted);
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .chat-ctx-pill:hover { border-color: rgba(59, 130, 246, 0.55); color: var(--text); }
+    .chat-ctx-mini-track {
+      width: 44px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      overflow: hidden;
+    }
+    .chat-stream {
+      flex: 1 1 0;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: var(--surface-0);
+    }
+    .hud-msg {
+      padding: 12px 16px;
+      border-radius: 14px;
+      max-width: 82%;
+      font-size: 0.93rem;
+      line-height: 1.56;
+      word-break: break-word;
+    }
+    .hud-msg.user {
+      align-self: flex-end;
+      background: rgba(59, 130, 246, 0.22);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      border-bottom-right-radius: 4px;
+    }
+    .hud-msg.assistant {
+      align-self: flex-start;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .hud-msg code {
+      background: rgba(8, 12, 20, 0.7);
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 0.84rem;
+      color: #93c5fd;
+    }
+    .hud-msg pre {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #070b13;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      font-size: 0.82rem;
+      color: #e2e8f0;
+    }
+    .chat-attach-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .chat-audio-card {
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(124, 58, 237, 0.12);
+      border: 1px solid rgba(124, 58, 237, 0.35);
+    }
+    .chat-audio-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.84rem;
+      margin-bottom: 4px;
+    }
+    .chat-rich-card {
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border-strong);
+    }
+    .chat-rich-card-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+    .chat-rich-card-body {
+      white-space: pre-wrap;
+      font-size: 0.86rem;
+      line-height: 1.5;
+    }
+    .hud-shot-thumb {
+      max-width: 420px;
+      max-height: 250px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      margin-top: 6px;
+      display: block;
+      cursor: pointer;
+      transition: transform 0.15s;
+    }
+    .hud-shot-thumb:hover { transform: scale(1.01); }
+    .chat-composer-wrap {
+      padding: 12px 16px 14px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+    }
+    .chat-composer-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--surface-0);
+      border: 1px solid var(--border-strong);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .chat-composer-box:focus-within {
+      border-color: rgba(59, 130, 246, 0.7);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+    }
+    .chat-composer-box textarea {
+      border: none;
+      background: transparent;
+      padding: 2px 4px;
+      min-height: 28px;
+      max-height: 160px;
+      resize: none;
+      font-size: 0.94rem;
+      line-height: 1.48;
+      box-shadow: none !important;
+    }
+    .chat-composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .chat-composer-tools {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chat-composer-tools button {
+      padding: 5px 9px;
+      font-size: 0.78rem;
+      border-radius: 8px;
+    }
+    .settings-hub-card {
+      width: 100%;
+      text-align: left;
+      padding: 12px 14px;
+      margin-bottom: 8px;
       border-radius: 12px;
       background: var(--surface-0);
       border: 1px solid var(--border);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
     }
+    .settings-hub-card:hover {
+      border-color: rgba(59, 130, 246, 0.6);
+      background: var(--panel-2);
+      filter: none;
+    }
+    .settings-hub-card strong { font-size: 0.9rem; }
+    .settings-hub-card span { font-size: 0.78rem; color: var(--muted); font-weight: 400; }
     .mic-meter-wrap {
-      height: 5px; border-radius: 999px; background: var(--surface-0);
-      overflow: hidden; margin-bottom: 10px;
+      height: 3px;
+      background: transparent;
+      overflow: hidden;
     }
     .mic-meter-bar {
       height: 100%; width: 0%;
       background: linear-gradient(90deg, #22c55e, #3b82f6, #7c3aed);
       transition: width 0.12s linear;
     }
-    .hud-feed {
-      flex: 1 1 360px;
-      min-height: 300px;
-      max-height: 520px;
-      overflow-y: auto;
-      padding: 14px;
-      background: var(--surface-0);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .hud-msg { padding: 10px 13px; border-radius: 12px; max-width: 86%; font-size: 0.9rem; line-height: 1.48; }
-    .hud-msg.user { align-self: flex-end; background: rgba(59, 130, 246, 0.22); border: 1px solid rgba(59, 130, 246, 0.35); }
-    .hud-msg.assistant { align-self: flex-start; background: var(--panel-2); border: 1px solid var(--border); }
-    .hud-shot-thumb {
-      max-width: 280px; max-height: 160px; border-radius: 8px;
-      border: 1px solid var(--border-strong); margin-top: 6px; display: block; cursor: pointer;
-    }
     .pending-box {
-      margin-top: 10px; padding: 12px; border-radius: 12px;
+      margin: 0 16px 8px; padding: 12px; border-radius: 12px;
       background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.45);
       display: none; flex-direction: column; gap: 8px;
     }
@@ -965,6 +1162,7 @@
 
     <nav class="tabs" aria-label="Разделы студии">
       <button id="tabBtn-hud" class="tab-btn" onclick="switchTab('hud')">🟢 Ассистент</button>
+      <button id="tabBtn-pc" class="tab-btn" onclick="switchTab('pc')">🖥️ ПК и Зрение</button>
       <button id="tabBtn-voice" class="tab-btn active" onclick="switchTab('voice')">🎙️ Голос</button>
       <button id="tabBtn-music" class="tab-btn" onclick="switchTab('music')">🎵 Музыка</button>
       <button id="tabBtn-stt" class="tab-btn" onclick="switchTab('stt')">🎧 Речь (STT)</button>
@@ -1416,77 +1614,89 @@
     </div>
   </section>
 
-  <!-- ==================== TAB 4: LIVE ASSISTANT & HUD ==================== -->
+  <!-- ==================== TAB 4: LIVE ASSISTANT CHAT (CHATGPT / LM STUDIO STYLE) ==================== -->
   <section id="tab-hud" class="tab-panel">
-    <div class="block-grid" data-tab="hud">
-      <article class="block-card" data-block-id="hud-chat" data-block-title="Живой диалог (Чат + Голос)">
-        <div class="card-head">
-          <h2>🟢 Живой ассистент</h2>
-          <div class="card-tools">
-            <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
-            <button class="secondary" onclick="openDrawer('drawerMicSettings')" title="Открыть настройки микрофона, устройств и речи">⚙️ Микрофон</button>
-            <button class="secondary" onclick="openDrawer('drawerPersonaSettings')" title="Открыть выбор роли, голоса и модели ИИ">🎭 Роль</button>
-            <button class="secondary" onclick="openLLMEngineDrawer()" title="Слои GPU, контекстное окно, температура, thinking и keep_alive (как в LM Studio)">🎛️ Движок</button>
-            <button class="secondary" onclick="openMemoryDrawer()" title="Инспектор контекста, сжатие диалога и долгосрочная память фактов">🧠 Память</button>
-            <button class="secondary" onclick="openDrawer('drawerTemplates')" title="Настроить заготовки ответов и мини-промпты ассистента">🧩 Шаблоны</button>
-          </div>
-        </div>
-        <div class="card-body">
-          <!-- Compact Voice & Vision Action Bar -->
-          <div class="hud-toolbar">
-            <button id="hudStartVoiceBtn" class="success" style="padding:7px 12px;" onclick="startLiveVoice()">🎙️ Слушать</button>
-            <button id="hudStopVoiceBtn" class="danger" style="padding:7px 12px;" onclick="stopLiveVoice()" disabled>⏹ Стоп</button>
-            <button class="ghost" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋ Прервать</button>
-            <button id="hudVisionBtn" class="secondary" style="padding:7px 12px;" onclick="lookAtScreen()" title="Сделать скриншот и спросить ассистента">👁️ Экран</button>
-            <button class="ghost" style="margin-left:auto;" onclick="clearHudChat()" title="Очистить историю диалога">🧹 Очистить</button>
-          </div>
-
-          <div class="mic-meter-wrap" title="Уровень микрофона в реальном времени">
-            <div id="hudMicMeter" class="mic-meter-bar"></div>
-          </div>
-
-          <div id="liveContextBar" class="ctx-meter-bar" onclick="openMemoryDrawer()"
-               title="Нажми, чтобы открыть Инспектор контекста и Менеджер памяти">
-            <div class="ctx-meter-top">
-              <span id="liveContextText">🧠 Контекст: загрузка...</span>
-              <span id="liveContextMeta">🎮 GPU · 📌 Память</span>
-            </div>
-            <div class="ctx-meter-track">
+    <div class="chat-shell" id="assistantChatShell">
+      <div class="chat-topbar">
+        <div class="chat-topbar-left">
+          <strong style="font-size:0.96rem;">🟢 AIFriend Ассистент</strong>
+          <span id="hudStatePill" class="pill ok">IDLE — Готов</span>
+          <div id="liveContextBar" class="chat-ctx-pill" onclick="openMemoryDrawer()"
+               title="Нажми, чтобы открыть Инспектор контекста и Долгосрочную память">
+            <span id="liveContextText">🧠 Контекст: ...</span>
+            <div class="chat-ctx-mini-track">
               <div id="liveContextFill" class="ctx-meter-fill" style="width:0%"></div>
             </div>
-          </div>
-
-          <div id="hudFeed" class="hud-feed">
-            <div class="hud-msg assistant">Привет! Напиши вопрос, нажми «🎙️ Слушать» для живого диалога или «👁️ Экран», чтобы я посмотрел на твой экран.</div>
-          </div>
-
-          <div id="hudPendingBox" class="pending-box"></div>
-          <audio id="hudReplyAudio" controls style="display:none;"></audio>
-        </div>
-        <div class="card-footer">
-          <div class="row">
-            <input id="hudChatInput" placeholder="Напиши вопрос или команду ПК (Enter — отправить)..."
-                   onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendHudChat(); }" />
-            <button id="hudSendBtn" style="flex:0 0 auto;" onclick="sendHudChat()">➤ Отправить</button>
-            <button id="hudOneShotMicBtn" class="purple" style="flex:0 0 auto;" onclick="toggleHudOneShotMic()">🎙️ Фраза</button>
-          </div>
-          <div class="row" style="margin-top:6px;justify-content:space-between;">
-            <div id="hudChatStatus" class="small">Готов к диалогу</div>
-            <div id="hudVoiceMsg" class="small"></div>
+            <span id="liveContextMeta" class="small"></span>
           </div>
         </div>
-      </article>
+        <div class="chat-topbar-right">
+          <button class="secondary" style="padding:6px 11px;font-size:0.8rem;" onclick="openDrawer('drawerAssistantHub')" title="Настройки микрофона, роли, голоса, движка LLM, памяти и шаблонов">⚙️ Настройки</button>
+          <button class="ghost" style="padding:6px 10px;font-size:0.8rem;" onclick="clearHudChat()" title="Начать новый диалог (очистить историю)">🧹 Новый чат</button>
+        </div>
+      </div>
 
+      <div class="mic-meter-wrap" title="Уровень микрофона в реальном времени">
+        <div id="hudMicMeter" class="mic-meter-bar"></div>
+      </div>
+
+      <div id="hudFeed" class="chat-stream">
+        <div class="hud-msg assistant">
+          <div>Привет! Я управляю всей студией <strong>AIFriend v2</strong> прямо из этого чата — умею сочинять и генерировать музыку, делать разовые выжимки или создавать правила для чатов, распознавать речь и текст с экрана, искать в интернете со ссылками и управлять ПК.</div>
+          <div class="chips" style="margin-top:10px;">
+            <button type="button" class="chip" onclick="sendHudChat('Сделай однократную выжимку из Defold Chat за сегодня')">📰 Выжимка из Defold Chat</button>
+            <button type="button" class="chip" onclick="sendHudChat('Выполни все правила чатов')">▶ Выполнить все правила</button>
+            <button type="button" class="chip" onclick="sendHudChat('Создай музыку в стиле синтвейв на 45 секунд')">🎵 Создать синтвейв</button>
+            <button type="button" class="chip" onclick="lookAtScreen('Опиши кратко, что сейчас на моём экране.')">👁️ Что на экране?</button>
+            <button type="button" class="chip" onclick="captureScreenRegion('ocr')">✂️ Текст с экрана (OCR)</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="hudPendingBox" class="pending-box"></div>
+
+      <div class="chat-composer-wrap">
+        <audio id="hudReplyAudio" controls style="display:none;margin-bottom:8px;"></audio>
+        <div class="chat-composer-box">
+          <textarea id="hudChatInput" rows="1"
+                    placeholder="Напиши запрос, команду ПК, задачу по чатам или идею песни (Enter — отправить, Shift+Enter — новая строка)..."
+                    oninput="this.style.height='auto'; this.style.height=Math.min(160, this.scrollHeight)+'px';"
+                    onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendHudChat(); }"></textarea>
+          <div class="chat-composer-bar">
+            <div class="chat-composer-tools">
+              <button id="hudStartVoiceBtn" class="success" onclick="startLiveVoice()" title="Включить постоянное прослушивание микрофона (живой диалог)">🎙️ Слушать</button>
+              <button id="hudStopVoiceBtn" class="danger" onclick="stopLiveVoice()" disabled title="Остановить микрофон">⏹</button>
+              <button id="hudOneShotMicBtn" class="purple" onclick="toggleHudOneShotMic()" title="Записать и отправить одну голосовую фразу">🎤 Фраза</button>
+              <button class="ghost" onclick="interruptLiveVoice()" title="Прервать речь ассистента">✋</button>
+              <button id="hudVisionBtn" class="secondary" onclick="lookAtScreen()" title="Сделать скриншот всего экрана и спросить ассистента">👁️ Экран</button>
+              <button class="secondary" onclick="captureScreenRegion('ocr')" title="Выделить область экрана мышкой и распознать текст (OCR)">✂️ OCR</button>
+              <button class="secondary" onclick="captureScreenRegion('translate')" title="Выделить область экрана мышкой и перевести на русский">🌍 Перевод</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="hudChatStatus" class="small">Готов</span>
+              <span id="hudVoiceMsg" class="small"></span>
+              <button id="hudSendBtn" onclick="sendHudChat()">➤ Отправить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 4B: VISION & PC CONTROL (DEDICATED SECTION) ==================== -->
+  <section id="tab-pc" class="tab-panel">
+    <div class="block-grid" data-tab="pc">
       <article class="block-card" data-block-id="hud-pc" data-block-title="Зрение и управление ПК (MCP)">
         <div class="card-head">
           <h2>🖥️ Зрение и управление ПК</h2>
           <div class="card-tools">
             <span id="hudVisionPill" class="badge">Проверка Vision...</span>
+            <button class="ghost" onclick="refreshVisionAndPcStatus()" title="Обновить статус Vision и MCP">↻</button>
           </div>
         </div>
         <div class="card-body">
           <div class="small" style="margin-bottom:10px;">
-            Скажи «Посмотри на экран» или попроси запустить программу, открыть сайт, изменить громкость или проверить ресурсы ПК. Подтвердить действие можно кнопкой или голосом («Да, разрешить» / «Отмена»).
+            Ассистент умеет смотреть на экран, распознавать/переводить выделенные области, запускать программы, проверять ресурсы ПК и работать через MCP. Все результаты и скриншоты автоматически дублируются в чат ассистента!
           </div>
 
           <div class="preset-bar">
@@ -1508,13 +1718,11 @@
             <button class="chip" onclick="captureScreenRegion('translate')">🌍 Перевести область</button>
             <button class="chip" onclick="quickPcTool('pc_system_info', {})">📊 Состояние ПК</button>
             <button class="chip" onclick="quickPcTool('pc_list_windows', {})">🪟 Открытые окна</button>
-            <button class="chip" onclick="sendHudChat('Что ты сейчас делаешь?')">⏳ Статус задач</button>
-            <button class="chip" onclick="sendHudChat('Создай музыку в стиле синтвейв на 40 секунд')">🎵 Тест: музыка</button>
-            <button class="chip" onclick="sendHudChat('Освободи видеопамять')">🧹 Освободить VRAM</button>
             <button class="chip" onclick="quickPcTool('pc_launch_app', {app_name:'калькулятор'})">🧮 Тест (Калькулятор)</button>
+            <button class="chip" onclick="switchTab('hud')">💬 Перейти в чат ассистента</button>
           </div>
 
-          <div id="hudPcQuickOut" class="metrics block-fill" style="display:none;"></div>
+          <div id="hudPcQuickOut" class="metrics block-fill" style="display:none;margin-top:10px;"></div>
         </div>
         <div class="card-footer">
           <div id="hudMcpSummary" class="small">MCP-серверы: загрузка...</div>
@@ -1792,6 +2000,45 @@
       </article>
     </div>
   </section>
+</div>
+
+<!-- ==================== UNIFIED ASSISTANT SETTINGS HUB DRAWER ==================== -->
+<div id="drawerAssistantHub" class="drawer-backdrop" onclick="if (event.target === this) closeAllDrawers();">
+  <aside class="drawer-panel" role="dialog" aria-label="Настройки ассистента">
+    <div class="drawer-head">
+      <h2>⚙️ Настройки ассистента</h2>
+      <button class="ghost" onclick="closeAllDrawers()" title="Закрыть">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="small" style="margin-bottom:12px;">
+        Выбери нужную категорию настроек — все изменения применяются мгновенно и сохраняются автоматически.
+      </div>
+      <button type="button" class="settings-hub-card" onclick="openDrawer('drawerPersonaSettings')">
+        <strong>🎭 Роль, голос и характер</strong>
+        <span>Персона ассистента, движок и тембр голоса (TTS), скорость речи, модель Ollama и длина ответов.</span>
+      </button>
+      <button type="button" class="settings-hub-card" onclick="openDrawer('drawerMicSettings')">
+        <strong>🎙️ Микрофон, звук и веб-поиск</strong>
+        <span>Выбор микрофона и колонок, куда озвучивать ответы, ключевые слова (Wake Words), конвейер речи и DuckDuckGo.</span>
+      </button>
+      <button type="button" class="settings-hub-card" onclick="openLLMEngineDrawer()">
+        <strong>🎛️ Движок LLM (как в LM Studio)</strong>
+        <span>Слои GPU (num_gpu), размер контекстного окна (num_ctx), температура, Top-P/Top-K, Thinking и время в VRAM.</span>
+      </button>
+      <button type="button" class="settings-hub-card" onclick="openMemoryDrawer()">
+        <strong>🧠 Память и инспектор контекста</strong>
+        <span>Сколько токенов занято прямо сейчас, сжатие диалога и редактируемая долгосрочная память фактов.</span>
+      </button>
+      <button type="button" class="settings-hub-card" onclick="openDrawer('drawerTemplates')">
+        <strong>🧩 Реакции и мини-промпты студии</strong>
+        <span>Настройка заготовок ответов ассистента и системного промпта управления инструментами.</span>
+      </button>
+      <button type="button" class="settings-hub-card" onclick="closeAllDrawers(); switchTab('pc');">
+        <strong>🖥️ Раздел «ПК и Зрение»</strong>
+        <span>Разрешения управления компьютером, безопасный режим подтверждений, быстрые действия и статус MCP.</span>
+      </button>
+    </div>
+  </aside>
 </div>
 
 <!-- ==================== SLIDE-OVER DRAWER 1: MICROPHONE & SPEECH SETTINGS ==================== -->
@@ -2774,6 +3021,7 @@
     renderLayoutBlockToggles();
     if (name === "music") refreshMusic();
     if (name === "hud") refreshLiveContextSummary();
+    if (name === "pc") refreshVisionAndPcStatus();
     if (name === "chats") refreshChats();
     if (name === "setup") refreshSetup();
     if (persist) scheduleSaveState();
@@ -6746,7 +6994,10 @@
         speak: speakTarget !== "none",
       });
       if (!decision) return;
-      if (overrideText === null) input.value = "";
+      if (overrideText === null) {
+        input.value = "";
+        input.style.height = "auto";
+      }
 
       status.textContent = decision.mode === "sequential"
         ? "🔄 Пошаговый режим: сначала отвечает LLM..."
@@ -7152,7 +7403,21 @@
         .replace(/"/g, "&quot;");
       const raw = String(txt ?? "");
       const placeholders = [];
-      let html = esc(raw).replace(
+      let html = esc(raw);
+      // Fenced code blocks ```...```
+      html = html.replace(/```(?:\w+)?\n?([\s\S]*?)```/g, (_, code) => {
+        const idx = placeholders.length;
+        placeholders.push(`<pre><code>${code.trim()}</code></pre>`);
+        return `__AIF_BLK_${idx}__`;
+      });
+      // Inline code `...`
+      html = html.replace(/`([^`\n]+)`/g, (_, code) => {
+        const idx = placeholders.length;
+        placeholders.push(`<code>${code}</code>`);
+        return `__AIF_BLK_${idx}__`;
+      });
+      // Markdown links [label](url)
+      html = html.replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         (_, label, url) => {
           const idx = placeholders.length;
@@ -7160,9 +7425,10 @@
             `<a href="${url}" target="_blank" rel="noopener noreferrer" ` +
             `style="color:#7dd3fc;text-decoration:underline;word-break:break-word;">${label}</a>`
           );
-          return `__AIF_LINK_${idx}__`;
+          return `__AIF_BLK_${idx}__`;
         }
       );
+      // Bare URLs
       html = html.replace(
         /(https?:\/\/[^\s<]+)/g,
         (url) => {
@@ -7174,22 +7440,102 @@
           );
         }
       );
+      // Bold **...**
+      html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
       placeholders.forEach((tag, idx) => {
-        html = html.replace(`__AIF_LINK_${idx}__`, tag);
+        html = html.replace(`__AIF_BLK_${idx}__`, tag);
       });
       el.style.whiteSpace = "pre-wrap";
       el.innerHTML = html;
     };
 
-    const add = (role, txt) => {
-      if (!txt) return null;
+    const appendAttachments = (bubbleEl, attachments) => {
+      if (!Array.isArray(attachments) || !attachments.length) return;
+      const listEl = document.createElement("div");
+      listEl.className = "chat-attach-list";
+      attachments.forEach(att => {
+        if (!att || !att.kind) return;
+        if (att.kind === "image" && att.url) {
+          const wrap = document.createElement("div");
+          if (att.title) {
+            const cap = document.createElement("div");
+            cap.className = "small";
+            cap.textContent = att.title;
+            wrap.appendChild(cap);
+          }
+          const img = document.createElement("img");
+          img.className = "hud-shot-thumb";
+          img.src = att.url;
+          img.title = "Нажми, чтобы открыть в полном размере";
+          img.onclick = () => window.open(att.url, "_blank");
+          wrap.appendChild(img);
+          listEl.appendChild(wrap);
+        } else if (att.kind === "audio" && att.url) {
+          const card = document.createElement("div");
+          card.className = "chat-audio-card";
+          const head = document.createElement("div");
+          head.className = "chat-audio-head";
+          const left = document.createElement("div");
+          left.innerHTML = `<strong>${(att.title || "🎵 Аудио").replace(/</g, "&lt;")}</strong>` +
+            (att.meta ? ` <span class="small">· ${String(att.meta).replace(/</g, "&lt;")}</span>` : "");
+          const dl = document.createElement("a");
+          dl.className = "chip";
+          dl.href = att.url;
+          dl.download = "";
+          dl.textContent = "⬇ Скачать";
+          dl.style.textDecoration = "none";
+          head.appendChild(left);
+          head.appendChild(dl);
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.src = att.url;
+          audio.style.marginTop = "4px";
+          card.appendChild(head);
+          card.appendChild(audio);
+          listEl.appendChild(card);
+        } else if (att.kind === "card") {
+          const card = document.createElement("div");
+          card.className = "chat-rich-card";
+          const head = document.createElement("div");
+          head.className = "chat-rich-card-head";
+          if (att.badge) {
+            const b = document.createElement("span");
+            b.className = "badge";
+            b.textContent = att.badge;
+            head.appendChild(b);
+          }
+          if (att.title) {
+            const t = document.createElement("span");
+            t.textContent = att.title;
+            head.appendChild(t);
+          }
+          const body = document.createElement("div");
+          body.className = "chat-rich-card-body";
+          setBubbleContent(body, att.body || "");
+          card.appendChild(head);
+          card.appendChild(body);
+          listEl.appendChild(card);
+        }
+      });
+      if (listEl.children.length) bubbleEl.appendChild(listEl);
+    };
+
+    const add = (role, txt, attachments = null) => {
+      const hasAtt = Array.isArray(attachments) && attachments.length > 0;
+      if (!txt && !hasAtt) return null;
       const d = document.createElement("div");
       d.className = `hud-msg ${role}`;
-      if (role === "assistant") {
-        setBubbleContent(d, txt);
-      } else {
-        d.textContent = txt;
+      if (txt) {
+        const textWrap = document.createElement("div");
+        if (role === "assistant") {
+          setBubbleContent(textWrap, txt);
+        } else {
+          textWrap.style.whiteSpace = "pre-wrap";
+          textWrap.textContent = txt;
+        }
+        d.appendChild(textWrap);
       }
+      if (hasAtt) appendAttachments(d, attachments);
       feed.appendChild(d);
       feed.scrollTop = feed.scrollHeight;
       return d;
@@ -7206,24 +7552,19 @@
       if (data.type === "snapshot") {
         if ((data.history || []).length) feed.innerHTML = "";
         activeAssistantBubble = null;
-        (data.history || []).forEach(h => add(h.role, h.text));
+        (data.history || []).forEach(h => add(h.role, h.text, h.attachments));
         renderPendingActions(data.pending_actions || []);
+      } else if (data.type === "rich_message" && data.message) {
+        activeAssistantBubble = null;
+        add(data.message.role || "assistant", data.message.text || "", data.message.attachments);
       } else if (data.type === "pending_action") {
         renderPendingActions(data.pending_actions || []);
       } else if (data.type === "screenshot" && data.screenshot && data.screenshot.data_url) {
-        const d = document.createElement("div");
-        d.className = "hud-msg user";
-        const label = document.createElement("div");
-        label.textContent = `👁️ Скриншот (${data.screenshot.width}×${data.screenshot.height})`;
-        const img = document.createElement("img");
-        img.className = "hud-shot-thumb";
-        img.src = data.screenshot.data_url;
-        img.title = "Нажми, чтобы открыть в полном размере";
-        img.onclick = () => window.open(data.screenshot.data_url, "_blank");
-        d.appendChild(label);
-        d.appendChild(img);
-        feed.appendChild(d);
-        feed.scrollTop = feed.scrollHeight;
+        add("user", "", [{
+          kind: "image",
+          url: data.screenshot.data_url,
+          title: `👁️ Скриншот (${data.screenshot.width}×${data.screenshot.height})`,
+        }]);
       } else {
         if (ev.user_text) {
           activeAssistantBubble = null;
@@ -7234,12 +7575,14 @@
             if (!activeAssistantBubble) {
               activeAssistantBubble = add("assistant", ev.assistant_text);
             } else {
-              setBubbleContent(activeAssistantBubble, ev.assistant_text);
+              const targetEl = activeAssistantBubble.firstElementChild || activeAssistantBubble;
+              setBubbleContent(targetEl, ev.assistant_text);
               feed.scrollTop = feed.scrollHeight;
             }
           } else {
             if (activeAssistantBubble) {
-              setBubbleContent(activeAssistantBubble, ev.assistant_text);
+              const targetEl = activeAssistantBubble.firstElementChild || activeAssistantBubble;
+              setBubbleContent(targetEl, ev.assistant_text);
               feed.scrollTop = feed.scrollHeight;
               activeAssistantBubble = null;
             } else {
