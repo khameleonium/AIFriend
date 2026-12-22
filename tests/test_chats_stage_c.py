@@ -394,9 +394,10 @@ def test_multichat_digest_separates_each_chat_sequentially(tmp_path: Path, monke
 
     sort_calls: list[str] = []
 
-    async def _fake_ai_sort(_rule, section_title: str, text: str):
+    async def _fake_ai_sort(_rule, section_title: str, text: str, *, meta=None):
         sort_calls.append(section_title)
         assert f"[{today_str}]" in text
+        assert meta is not None and meta["period_label"]
         return f"Сводка по {section_title} ({today_str} 14:30)", ""
 
     monkeypatch.setattr(eng.chats_service, "discover_dialog_participants", _fake_discover)
@@ -628,3 +629,47 @@ def test_strict_date_filter_blocks_old_days_from_max_and_generic_chats(
     assert ai_called is False
     assert "0 токенов" in out["message"]
     assert "20.09.2026" in out["message"]
+
+
+def test_narrative_briefing_preset_and_script_computed_metadata() -> None:
+    import datetime
+
+    from aifriend.chats.date_filter import extract_chat_metadata, render_prompt_with_metadata
+    from aifriend.chats.presets import CHAT_RULE_PRESETS, NARRATIVE_BRIEFING_PROMPT
+
+    preset = next(
+        (p for p in CHAT_RULE_PRESETS if p["preset_id"] == "digest_narrative_briefing"),
+        None,
+    )
+    assert preset is not None
+    assert preset["category"] == "digest"
+    assert preset["rule"]["sort_prompt"] == NARRATIVE_BRIEFING_PROMPT
+    assert "{period_label}" in NARRATIVE_BRIEFING_PROMPT
+
+    sample = (
+        "[12.12.2026]\n"
+        "Анна\nЗадавали ли домашнее задание?\n11:30\n"
+        "Денис\nЗаданий нет.\n11:35\n"
+        "Алёна\nЗачем спрашивать так поздно?\n11:48\n"
+    )
+    meta = extract_chat_metadata(
+        sample,
+        chat_name="MAX (web.max.ru) — 5Б Родительский чат",
+        time_window="date_range",
+        date_from="2026-12-12",
+        date_to="2026-12-12",
+        collected_count=3,
+        participants=["Анна", "Денис", "Алёна"],
+        today=datetime.date(2026, 12, 22),
+    )
+    assert meta["period_label"] == "12.12.2026"
+    assert meta["date_span"] == "12.12.2026"
+    assert meta["time_span"] == "11:30 — 11:48"
+    assert meta["message_count"] == 3
+    assert "Анна, Денис, Алёна" in meta["tech_header_for_llm"]
+    assert "📊 Скрипт:" in meta["tech_banner_for_user"]
+    assert "11:30 — 11:48" in meta["tech_banner_for_user"]
+
+    rendered = render_prompt_with_metadata(NARRATIVE_BRIEFING_PROMPT, meta)
+    assert "За период 12.12.2026 в чате произошла" in rendered
+    assert "{period_label}" not in rendered

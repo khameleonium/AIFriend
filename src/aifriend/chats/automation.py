@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
-from aifriend.chats.date_filter import filter_chat_text_by_date
+from aifriend.chats.date_filter import (
+    extract_chat_metadata,
+    filter_chat_text_by_date,
+    format_period_label,
+    render_prompt_with_metadata,
+)
 from aifriend.chats.presets import (
     CHAT_RULE_PRESETS,
     REGEX_HELPER_SNIPPETS,
@@ -476,16 +481,42 @@ class ChatAutomationEngine:
             pass
         return desired or "gemma4-local"
 
-    async def _run_ai_sort(self, rule: ChatRule, chat_name: str, text: str) -> tuple[str, str]:
+    async def _run_ai_sort(
+        self,
+        rule: ChatRule,
+        chat_name: str,
+        text: str,
+        *,
+        meta: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
         """Return ``(summary_text, error_text)`` from Ollama chat sorting/digest."""
-        base_prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
-        date_rule = (
-            "\n\nОБЯЗАТЕЛЬНОЕ ТРЕБОВАНИЕ ФОРМАТА: возле каждого сообщения/пункта "
-            "указывай автора, дату (ДД.ММ.ГГГГ) и время (ЧЧ:ММ) из исходного текста "
-            "(даты указаны в квадратных скобках [ДД.ММ.ГГГГ])."
+        script_meta = meta or extract_chat_metadata(
+            text,
+            chat_name=chat_name,
+            time_window=rule.time_window,
+            date_from=rule.date_from,
+            date_to=rule.date_to,
+            since_ts=rule.last_checked_at,
         )
-        prompt = base_prompt + ("" if "ДД.ММ.ГГГГ" in base_prompt else date_rule)
+        raw_prompt = rule.sort_prompt.strip() or DEFAULT_SORT_PROMPT
+        base_prompt = render_prompt_with_metadata(raw_prompt, script_meta)
+        date_rule = (
+            "\n\nОБЯЗАТЕЛЬНОЕ ТРЕБОВАНИЕ ФОРМАТА: все даты, период, время и количества "
+            "уже вычислены скриптом и указаны в блоке «ТЕХНИЧЕСКИЕ ДАННЫЕ ОТ СКРИПТА» "
+            "и в квадратных скобках [ДД.ММ.ГГГГ] — копируй их точно, никогда не выдумывай "
+            "дату, год или время самостоятельно. Возле каждого упоминаемого сообщения "
+            "указывай автора, дату (ДД.ММ.ГГГГ) и время (ЧЧ:ММ), если они есть."
+        )
+        prompt = base_prompt + (
+            "" if "ТЕХНИЧЕСКИЕ ДАННЫЕ ОТ СКРИПТА" in base_prompt else date_rule
+        )
         base_url = self.settings.ollama.base_url.rstrip("/")
+        tech_hdr = str(script_meta.get("tech_header_for_llm") or "")
+        user_payload = (
+            f"{tech_hdr}\n"
+            f"Правило: {rule.name}\n\n"
+            f"ТЕКСТ ПЕРЕПИСКИ (отфильтрован скриптом):\n{text[:9500]}"
+        )
         try:
             async with httpx.AsyncClient(timeout=180.0) as client:
                 model_name = await self._resolve_ollama_model(client, base_url)
@@ -495,20 +526,14 @@ class ChatAutomationEngine:
                         "model": model_name,
                         "messages": [
                             {"role": "system", "content": prompt},
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"Чат «{chat_name}» (правило: {rule.name}, "
-                                    f"период: {rule.time_window}):\n{text[:9500]}"
-                                ),
-                            },
+                            {"role": "user", "content": user_payload},
                         ],
                         "think": False,
                         "stream": False,
                         "options": {
                             "num_ctx": 8192,
                             "temperature": 0.35,
-                            "num_predict": 800,
+                            "num_predict": 1100,
                         },
                     },
                 )
@@ -560,20 +585,25 @@ class ChatAutomationEngine:
         )
         is_dry_test = sample_text is not None
 
-        collected_chunks: list[tuple[str, str]] = []
+        collected_chunks: list[tuple[str, str, dict[str, Any]]] = []
         empty_period_notes: list[str] = []
-        period_desc = (
-            f"{rule.date_from or '...'} — {rule.date_to or '...'}"
-            if rule.time_window == "date_range"
-            else (
-                f"За сегодня ({datetime.date.today().strftime('%d.%m.%Y')})"
-                if rule.time_window == "today"
-                else rule.time_window
-            )
+        period_desc = format_period_label(
+            rule.time_window,
+            date_from=rule.date_from,
+            date_to=rule.date_to,
+            since_ts=rule.last_checked_at,
         )
         if is_dry_test:
             raw_text = str(sample_text or "")
-            collected_chunks.append((chat_name, raw_text))
+            dry_meta = extract_chat_metadata(
+                raw_text,
+                chat_name=chat_name,
+                time_window=rule.time_window,
+                date_from=rule.date_from,
+                date_to=rule.date_to,
+                since_ts=rule.last_checked_at,
+            )
+            collected_chunks.append((chat_name, raw_text, dry_meta))
         else:
             if not resolved_chats:
                 raise ValueError(f"Связанные веб-чаты ({', '.join(target_cids)}) не найдены.")
@@ -641,8 +671,18 @@ class ChatAutomationEngine:
                                     f"{ch_entry.name} — {d_title} ({period_desc}{cnt_tag})"
                                 )
                                 section_body = f"=== {section_title} ===\n{excerpt}"
+                                sec_meta = extract_chat_metadata(
+                                    excerpt,
+                                    chat_name=f"{ch_entry.name} — {d_title}",
+                                    time_window=rule.time_window,
+                                    date_from=rule.date_from,
+                                    date_to=rule.date_to,
+                                    since_ts=rule.last_checked_at,
+                                    collected_count=cnt,
+                                    participants=list(p_res.get("participants") or []),
+                                )
                                 parts.append(section_body)
-                                collected_chunks.append((section_title, section_body))
+                                collected_chunks.append((section_title, section_body, sec_meta))
                             elif (
                                 (total_seen > 0 or bool(p_res.get("status") == "ok"))
                                 and cnt == 0
@@ -689,8 +729,16 @@ class ChatAutomationEngine:
                         if chunk:
                             section_title = ch_entry.name
                             section_body = f"=== {section_title} ===\n{chunk}"
+                            sec_meta = extract_chat_metadata(
+                                chunk,
+                                chat_name=ch_entry.name,
+                                time_window=rule.time_window,
+                                date_from=rule.date_from,
+                                date_to=rule.date_to,
+                                since_ts=rule.last_checked_at,
+                            )
                             parts.append(section_body)
-                            collected_chunks.append((section_title, section_body))
+                            collected_chunks.append((section_title, section_body, sec_meta))
                     except Exception as exc:
                         diag_notes.append(f"{ch_entry.name}: {exc}")
             raw_text = "\n\n".join(parts)
@@ -752,21 +800,38 @@ class ChatAutomationEngine:
 
         if rule.action_ai_digest:
             # Summarize ONE chat at a time so every chat has a clear header & full context!
-            chunks_to_sort = collected_chunks or [(chat_name, raw_text)]
+            chunks_to_sort = collected_chunks or [
+                (
+                    chat_name,
+                    raw_text,
+                    extract_chat_metadata(
+                        raw_text,
+                        chat_name=chat_name,
+                        time_window=rule.time_window,
+                        date_from=rule.date_from,
+                        date_to=rule.date_to,
+                        since_ts=rule.last_checked_at,
+                    ),
+                )
+            ]
             empty_tail = ("\n\n" + "\n".join(empty_period_notes)) if empty_period_notes else ""
             if len(chunks_to_sort) > 1:
                 section_outputs: list[str] = []
                 section_errors: list[str] = []
                 total_ch = len(chunks_to_sort)
-                for idx, (sec_title, sec_body) in enumerate(chunks_to_sort, start=1):
+                for idx, (sec_title, sec_body, sec_meta) in enumerate(chunks_to_sort, start=1):
                     sec_matched, _ = evaluate_text_against_rule(rule, sec_body)
                     if not sec_matched:
                         continue
-                    sorted_one, err_one = await self._run_ai_sort(rule, sec_title, sec_body)
+                    sorted_one, err_one = await self._run_ai_sort(
+                        rule, sec_title, sec_body, meta=sec_meta
+                    )
+                    banner = str(sec_meta.get("tech_banner_for_user") or "")
                     header = (
                         f"════════════════════════════\n"
                         f"💬 Чат {idx}/{total_ch}: {sec_title}\n"
-                        f"════════════════════════════"
+                        + (f"{banner}\n" if banner else "")
+                        + "════════════════════════════"
                     )
                     if sorted_one:
                         section_outputs.append(f"{header}\n{sorted_one}")
@@ -781,10 +846,18 @@ class ChatAutomationEngine:
                 if section_errors and len(section_errors) == len(section_outputs):
                     ai_error = " | ".join(section_errors)
             else:
-                sec_title, sec_body = chunks_to_sort[0]
-                sorted_text, ai_error = await self._run_ai_sort(rule, sec_title, sec_body)
+                sec_title, sec_body, sec_meta = chunks_to_sort[0]
+                sorted_text, ai_error = await self._run_ai_sort(
+                    rule, sec_title, sec_body, meta=sec_meta
+                )
                 if sorted_text:
-                    prefix_hdr = f"💬 Чат: {sec_title}\n\n" if not is_dry_test else ""
+                    banner = str(sec_meta.get("tech_banner_for_user") or "")
+                    if not is_dry_test:
+                        prefix_hdr = f"💬 Чат: {sec_title}\n" + (
+                            f"{banner}\n\n" if banner else "\n"
+                        )
+                    else:
+                        prefix_hdr = f"{banner}\n\n" if banner else ""
                     summary = prefix_hdr + sorted_text + empty_tail + no_dialog_tip
                     actions_taken.append("🧠 ИИ-сортировка / выжимка")
                 elif ai_error:

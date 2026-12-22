@@ -701,6 +701,14 @@ class StudioOrchestrator:
                                 "type": "string",
                                 "description": "Конечная дата YYYY-MM-DD (для date_range).",
                             },
+                            "style": {
+                                "type": "string",
+                                "enum": ["blocks", "narrative"],
+                                "description": (
+                                    "Формат выжимки: 'blocks' (по блокам) или 'narrative' "
+                                    "(сплошной связный пересказ-хроника, брифинг + рассказ)."
+                                ),
+                            },
                             "custom_prompt": {
                                 "type": "string",
                                 "description": "Особая задача сортировки/поиска в выжимке.",
@@ -749,6 +757,14 @@ class StudioOrchestrator:
                             "daily_time": {
                                 "type": "string",
                                 "description": "Время ежедневного запуска (напр. '21:00')",
+                            },
+                            "style": {
+                                "type": "string",
+                                "enum": ["blocks", "narrative"],
+                                "description": (
+                                    "Стиль выжимки для режима digest: 'blocks' (по блокам) или "
+                                    "'narrative' (сплошной пересказ-хроника / брифинг + рассказ)."
+                                ),
                             },
                             "sort_prompt": {
                                 "type": "string",
@@ -1228,8 +1244,14 @@ class StudioOrchestrator:
         date_from = str(args.get("date_from") or "").strip()
         date_to = str(args.get("date_to") or "").strip()
         custom_prompt = str(args.get("custom_prompt") or "").strip()
+        style = str(args.get("style") or "").strip().lower()
 
         from aifriend.chats.automation import DEFAULT_SORT_PROMPT, ChatRule
+        from aifriend.chats.presets import NARRATIVE_BRIEFING_PROMPT
+
+        chosen_prompt = custom_prompt or (
+            NARRATIVE_BRIEFING_PROMPT if style == "narrative" else DEFAULT_SORT_PROMPT
+        )
 
         temp_id = f"_oneshot_{int(asyncio.get_running_loop().time() * 1000)}"
         temp_rule = ChatRule(
@@ -1245,7 +1267,7 @@ class StudioOrchestrator:
             date_to=date_to,
             action_notify_hud=False,
             action_ai_digest=True,
-            sort_prompt=custom_prompt or DEFAULT_SORT_PROMPT,
+            sort_prompt=chosen_prompt,
         )
         self.chat_automations._rules.append(temp_rule)
         try:
@@ -1269,6 +1291,12 @@ class StudioOrchestrator:
         if mode not in ("digest", "watch_person", "trigger"):
             mode = "digest"
         name = str(args.get("name") or "Новое правило чата").strip()
+        raw_sort_prompt = str(args.get("sort_prompt") or "").strip()
+        style = str(args.get("style") or "").strip().lower()
+        if not raw_sort_prompt and style == "narrative":
+            from aifriend.chats.presets import NARRATIVE_BRIEFING_PROMPT
+
+            raw_sort_prompt = NARRATIVE_BRIEFING_PROMPT
         payload = {
             "name": name,
             "chat_id": cid,
@@ -1285,7 +1313,7 @@ class StudioOrchestrator:
             "interval_minutes": int(args.get("interval_minutes") or 0),
             "action_notify_hud": True,
             "action_ai_digest": mode == "digest",
-            "sort_prompt": str(args.get("sort_prompt") or "").strip(),
+            "sort_prompt": raw_sort_prompt,
         }
         created = self.chat_automations.upsert_rule(payload)
         details = [f"режим: {created.mode}", f"период: {created.time_window}"]

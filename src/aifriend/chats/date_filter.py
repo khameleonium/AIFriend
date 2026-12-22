@@ -424,3 +424,186 @@ def filter_chat_text_by_date(
         "latest_date": latest,
         "filtered_out_all": len(kept_sections) == 0,
     }
+
+
+_TIME_HHMM_RE = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
+_BRACKET_DATES_ALL_RE = re.compile(r"\[(\d{2})\.(\d{2})\.(\d{4})\]")
+
+
+def format_period_label(
+    time_window: str,
+    *,
+    date_from: str = "",
+    date_to: str = "",
+    since_ts: float = 0.0,
+    actual_date_span: str = "",
+    today: datetime.date | None = None,
+) -> str:
+    """Build an exact, human-readable Russian period string computed by the script."""
+    ref = today or datetime.date.today()
+    tw = (time_window or "today").strip().lower()
+    if tw == "today":
+        return f"{_fmt_date(ref)} (за сегодня)"
+    if tw == "date_range":
+        s_d, e_d, _ = resolve_date_bounds(
+            tw, date_from=date_from, date_to=date_to, since_ts=since_ts, today=ref
+        )
+        if s_d and e_d:
+            if s_d == e_d:
+                return _fmt_date(s_d)
+            return f"{_fmt_date(s_d)} — {_fmt_date(e_d)}"
+        return f"{date_from or '...'} — {date_to or '...'}"
+    if tw == "24h":
+        return f"{_fmt_date(ref - datetime.timedelta(days=1))} — {_fmt_date(ref)} (последние 24 ч)"
+    if tw == "3d":
+        return f"{_fmt_date(ref - datetime.timedelta(days=2))} — {_fmt_date(ref)} (последние 3 дня)"
+    if tw == "7d":
+        start_7d = _fmt_date(ref - datetime.timedelta(days=6))
+        return f"{start_7d} — {_fmt_date(ref)} (последние 7 дней)"
+    if tw == "since_last":
+        if since_ts > 0:
+            s_d = datetime.date.fromtimestamp(since_ts)
+            if s_d == ref:
+                return f"{_fmt_date(ref)} (с прошлой проверки)"
+            return f"{_fmt_date(s_d)} — {_fmt_date(ref)} (с прошлой проверки)"
+        return f"{_fmt_date(ref)} (с прошлой проверки)"
+    if actual_date_span:
+        return f"{actual_date_span} (за доступную историю)"
+    return "за всё доступное время"
+
+
+def extract_chat_metadata(
+    text: str,
+    *,
+    chat_name: str = "",
+    time_window: str = "today",
+    date_from: str = "",
+    date_to: str = "",
+    since_ts: float = 0.0,
+    collected_count: int = 0,
+    participants: list[str] | None = None,
+    today: datetime.date | None = None,
+) -> dict[str, Any]:
+    """
+    Deterministically compute all technical metadata (period, actual dates, time span,
+    message count, participants) in Python so the LLM never guesses or invents dates/stats.
+    """
+    ref = today or datetime.date.today()
+    raw = (text or "").strip()
+
+    # 1. Extract all dates present in the filtered text (from [DD.MM.YYYY] tags & headers)
+    found_dates: set[datetime.date] = set()
+    for m in _BRACKET_DATES_ALL_RE.finditer(raw):
+        d = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        if d is not None:
+            found_dates.add(d)
+    for ln in raw.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        hd = parse_date_header(s, today=ref)
+        if hd is not None:
+            found_dates.add(hd)
+            continue
+        ind = _parse_inline_date_prefix(s, ref)
+        if ind is not None:
+            found_dates.add(ind)
+
+    sorted_dates = sorted(found_dates)
+    dates_formatted = [_fmt_date(d) for d in sorted_dates]
+    if not sorted_dates:
+        date_span = ""
+    elif len(sorted_dates) == 1:
+        date_span = dates_formatted[0]
+    else:
+        date_span = f"{dates_formatted[0]} — {dates_formatted[-1]}"
+
+    # 2. Extract first & last HH:MM timestamps in chronological order of appearance
+    times_found = [f"{int(m.group(1)):02d}:{m.group(2)}" for m in _TIME_HHMM_RE.finditer(raw)]
+    if not times_found:
+        time_span = ""
+    elif len(times_found) == 1 or times_found[0] == times_found[-1]:
+        time_span = times_found[0]
+    else:
+        time_span = f"{times_found[0]} — {times_found[-1]}"
+
+    # 3. Deterministic message count
+    msg_count = int(collected_count or 0)
+    if msg_count <= 0 and raw:
+        blocks = [b.strip() for b in raw.split("\n---\n") if b.strip()]
+        msg_count = len(blocks) if len(blocks) > 1 else max(1, len(times_found))
+
+    # 4. Clean deduplicated participants list
+    clean_parts: list[str] = []
+    seen_p: set[str] = set()
+    for p in participants or []:
+        cp = str(p).strip()
+        if cp and cp.lower() not in seen_p:
+            seen_p.add(cp.lower())
+            clean_parts.append(cp)
+        if len(clean_parts) >= 15:
+            break
+
+    period_label = format_period_label(
+        time_window,
+        date_from=date_from,
+        date_to=date_to,
+        since_ts=since_ts,
+        actual_date_span=date_span,
+        today=ref,
+    )
+
+    header_lines = [
+        "=== ТЕХНИЧЕСКИЕ ДАННЫЕ ОТ СКРИПТА (точные факты, не меняй и не выдумывай) ===",
+    ]
+    if chat_name:
+        header_lines.append(f"Чат: {chat_name}")
+    header_lines.append(f"Период: {period_label}")
+    if date_span:
+        header_lines.append(f"Фактические даты сообщений: {date_span}")
+    if time_span:
+        header_lines.append(f"Время сообщений: {time_span}")
+    if msg_count > 0:
+        header_lines.append(f"Количество сообщений/блоков: {msg_count}")
+    if clean_parts:
+        header_lines.append(f"Участники в выборке: {', '.join(clean_parts)}")
+    header_lines.append("=============================================================================")
+
+    banner_bits = [f"период {period_label}"]
+    if date_span and date_span not in period_label:
+        banner_bits.append(f"даты {date_span}")
+    if time_span:
+        banner_bits.append(f"время {time_span}")
+    if msg_count > 0:
+        banner_bits.append(f"сообщ.: {msg_count}")
+    tech_banner = "📊 Скрипт: " + " · ".join(banner_bits)
+
+    return {
+        "chat_name": chat_name,
+        "period_label": period_label,
+        "dates_found": dates_formatted,
+        "date_span": date_span or period_label,
+        "time_span": time_span or "время не указано",
+        "message_count": msg_count,
+        "participants": clean_parts,
+        "participants_str": ", ".join(clean_parts) if clean_parts else "не определены",
+        "tech_header_for_llm": "\n".join(header_lines),
+        "tech_banner_for_user": tech_banner,
+    }
+
+
+def render_prompt_with_metadata(prompt_template: str, meta: dict[str, Any]) -> str:
+    """Safely substitute known script-computed placeholders in a user/preset sort_prompt."""
+    out = prompt_template or ""
+    replacements = {
+        "{period_label}": str(meta.get("period_label") or ""),
+        "{date_span}": str(meta.get("date_span") or ""),
+        "{time_span}": str(meta.get("time_span") or ""),
+        "{message_count}": str(meta.get("message_count") or ""),
+        "{chat_name}": str(meta.get("chat_name") or ""),
+        "{participants}": str(meta.get("participants_str") or ""),
+    }
+    for token, val in replacements.items():
+        if token in out:
+            out = out.replace(token, val)
+    return out
