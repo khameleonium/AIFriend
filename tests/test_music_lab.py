@@ -205,7 +205,16 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     assert styles_all.status_code == 200
     body = styles_all.json()
     assert len(body["categories"]) >= 6
-    assert len(body["styles"]) == 32
+    assert len(body["styles"]) == 38
+    style_ids = {s["id"] for s in body["styles"]}
+    assert {
+        "black_metal_growl",
+        "symphonic_black_metal",
+        "melodic_death_groove",
+        "gothic_metal_dark",
+        "love_metal_him",
+        "dark_bass_gothic_doom",
+    } <= style_ids
     assert all(
         30 <= s["bpm"] <= 300
         and s["inference_steps"] >= 8
@@ -218,13 +227,19 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     # Variety: both chorus-based songs and chorus-free continuous poetry/ballads
     with_chorus = [s for s in body["styles"] if "[chorus]" in s["sample_lyrics"]]
     no_chorus = [s for s in body["styles"] if "[chorus]" not in s["sample_lyrics"]]
-    assert len(with_chorus) >= 20 and len(no_chorus) >= 5
+    assert len(with_chorus) >= 25 and len(no_chorus) >= 6
 
     synth_only = client.get("/api/music/styles?category=synth").json()["styles"]
     assert synth_only and all(s["category"] == "synth" for s in synth_only)
 
     sax_search = client.get("/api/music/styles?q=саксофон").json()["styles"]
     assert any(s["id"] == "jazzhop_sax" for s in sax_search)
+
+    him_search = client.get("/api/music/styles?q=him").json()["styles"]
+    assert any(s["id"] == "love_metal_him" for s in him_search)
+
+    growl_search = client.get("/api/music/styles?q=гроул").json()["styles"]
+    assert len(growl_search) >= 3
 
 
 def test_lyrics_language_resolution_and_model_catalog(tmp_path: Path, monkeypatch) -> None:

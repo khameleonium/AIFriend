@@ -193,6 +193,120 @@ MUSIC_STYLE_LIBRARY: tuple[MusicStylePreset, ...] = (
         sample_idea="Последняя битва на вершине ледяной цитадели перед рассветом",
     ),
     MusicStylePreset(
+        id="black_metal_growl",
+        name="🖤 Black Metal (жёсткий гроул и шрайк)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Яростный драйвовый блэк-метал: скоростные тремоло-риффы, бластбиты, ледяная атмосфера и жёсткий гроул / скрим.",
+        prompt=(
+            "aggressive melodic black metal, fierce harsh guttural growl and raspy shriek male vocals, "
+            "blistering tremolo picked distorted guitars, relentless fast blast beats and double kick drums, "
+            "raw cold atmospheric dark reverb, relentless furious dark drive"
+        ),
+        recommended_language="auto",
+        bpm=172,
+        duration_sec=220,
+        inference_steps=10,
+        thinking=True,
+        tags=("блэк метал", "black metal", "гроул", "скрим", "агрессивный", "драйв", "бластбит", "метал"),
+        sample_idea="Ледяная буря, чёрное пламя и неукротимая воля среди северных скал",
+    ),
+    MusicStylePreset(
+        id="symphonic_black_metal",
+        name="🔥 Симфо-Блэк Метал (гроул + мрачный хор)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Агрессивный симфо-блэк: утробный гортанный гроул на фоне драматичных струнных, органа, яростных гитар и ураганных ударных.",
+        prompt=(
+            "driving symphonic black metal, brutal low guttural growl male vocals with dark ominous choir, "
+            "razor sharp distorted tremolo guitars, thunderous double bass blast beats, "
+            "dramatic minor orchestral strings and pipe organ, ferocious epic dark atmosphere"
+        ),
+        recommended_language="auto",
+        bpm=160,
+        duration_sec=230,
+        inference_steps=10,
+        thinking=True,
+        tags=("симфо блэк", "блэк метал", "гроул", "хор", "орган", "агрессивный", "black metal", "метал"),
+        sample_idea="Затмение над древней обсидиановой крепостью под грохот грозы",
+    ),
+    MusicStylePreset(
+        id="melodic_death_groove",
+        name="⚡ Melodic Death / Groove Metal (драйвовый гроул)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Тяжёлый качающий мелодик-дэт с цепляющими гитарными гармониями, плотным риффовым грувом и мощным рычащим гроулом.",
+        prompt=(
+            "driving melodic death metal, powerful deep aggressive growl male vocals, "
+            "soaring dual harmony distorted electric guitar riffs, crushing rhythmic palm-muted breakdowns, "
+            "tight thunderous double kick drums, high adrenaline headbanging energy"
+        ),
+        recommended_language="auto",
+        bpm=146,
+        duration_sec=215,
+        inference_steps=10,
+        thinking=True,
+        tags=("мелодик дэт", "гроул", "метал", "драйв", "риффы", "агрессивный", "melodeath", "groove metal"),
+        sample_idea="Прорыв сквозь бурю, адреналин и стальной ритм неудержимой силы",
+    ),
+    MusicStylePreset(
+        id="gothic_metal_dark",
+        name="🦇 Готический Метал (мрачный драматичный)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Тяжёлый атмосферный готик-метал: низкие риффы, кафедральный орган, глубокий тёмный баритон и величественная готическая меланхолия.",
+        prompt=(
+            "heavy atmospheric gothic metal, deep resonant dark baritone male vocals with haunting ethereal backing choir, "
+            "downtuned chugging distorted guitars, cathedral pipe organ and dark cinematic synths, "
+            "pounding heavy mid-tempo drums, tragic romantic nocturnal atmosphere"
+        ),
+        recommended_language="auto",
+        bpm=118,
+        duration_sec=225,
+        inference_steps=10,
+        thinking=True,
+        tags=("готик метал", "готика", "метал", "орган", "баритон", "мрачный", "gothic metal"),
+        sample_idea="Полночный собор под чёрным дождём, тени витражей и клятва в темноте",
+    ),
+    MusicStylePreset(
+        id="love_metal_him",
+        name="🥀 Love Metal / Готик-Рок в духе HIM",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Мелодичный тёмно-романтичный готик-метал в духе HIM: глубокий бархатный басово-баритоновый вокал, цепляющий припев, драйвовые гитары и клавишные.",
+        prompt=(
+            "melodic gothic love metal rock, deeply resonant velvety low baritone-bass male vocals with emotional crooning vibrato, "
+            "catchy anthemic melancholic chorus, heavy driving distorted electric guitars, "
+            "dark shimmering gothic keyboards and piano, punchy energetic rock drums, dark romantic passion"
+        ),
+        recommended_language="auto",
+        bpm=126,
+        duration_sec=220,
+        inference_steps=10,
+        thinking=True,
+        tags=("him", "love metal", "готик рок", "готик метал", "бас вокал", "баритон", "мелодичный", "драйв", "романтика"),
+        sample_idea="Тёмная страсть, чёрная роза в огне и клятва любви на краю ночи",
+    ),
+    MusicStylePreset(
+        id="dark_bass_gothic_doom",
+        name="🕯️ Deep Bass Gothic / Dark Metal (глубокий бас)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Гипнотичный мелодичный дарк-метал с очень низким бархатным басовым вокалом, тягучими гитарами, органом и тёмным ночным грувом.",
+        prompt=(
+            "melodic dark gothic doom metal rock, ultra-deep cavernous resonant bass male vocals, "
+            "lush melancholic clean and heavy fuzzy distorted guitars, dark atmospheric organ pads, "
+            "hypnotic driving heavy bass guitar, steady crashing drums, brooding velvet midnight mood"
+        ),
+        recommended_language="auto",
+        bpm=104,
+        duration_sec=225,
+        inference_steps=10,
+        thinking=True,
+        tags=("глубокий бас", "басовый вокал", "готик метал", "дум", "дарк рок", "мелодичный", "type o negative", "gothic"),
+        sample_idea="Осенняя полночь, шорох увядших листьев и голос из глубины теней",
+    ),
+    MusicStylePreset(
         id="grunge_90s",
         name="🔥 Гранж / Альтернатива 90-х",
         category="rock",
