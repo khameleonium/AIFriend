@@ -401,6 +401,29 @@
       cursor: pointer;
     }
     .compact-param-pill:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel-2); filter: none; }
+    .stream-count-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto !important;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-soft);
+    }
+    .stream-count-pill input {
+      width: 52px;
+      min-width: 0;
+      padding: 4px 5px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 0.84rem;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
 
     /* ================= SLIM ACTIVITY STATUS STRIP (AUTO-HIDES WHEN IDLE) ================= */
     .activity-banner {
@@ -2128,8 +2151,22 @@
           <div id="musicPlayerActions" class="chips" style="display:none;margin-top:6px;"></div>
         </div>
         <div class="card-footer">
-          <div class="row">
+          <div class="row" style="align-items:center;">
             <button id="genMusicBtn" class="purple" onclick="generateMusic()">🎵 Сгенерировать трек</button>
+            <div class="stream-count-pill" title="Потоковая генерация: сколько треков создать подряд с разными seed (удобно ставить на ночь)">
+              <span>🔁</span>
+              <input id="musicStreamCount" type="number" min="1" max="100" value="1" list="streamCountPresets" oninput="updateMusicGenBtnLabel()" />
+              <span class="small">шт.</span>
+              <button type="button" class="help-q" data-help-key="musicStreamCount" aria-label="Справка: Потоковая генерация">?</button>
+            </div>
+            <datalist id="streamCountPresets">
+              <option value="1"></option>
+              <option value="3"></option>
+              <option value="5"></option>
+              <option value="10"></option>
+              <option value="20"></option>
+              <option value="50"></option>
+            </datalist>
             <button id="stopMusicBtn" type="button" class="danger" style="display:none;flex:0 0 auto;" onclick="stopActivityByKind('music')">⏹ Стоп</button>
             <button class="secondary" style="flex:0 0 auto;" onclick="openDrawer('drawerMusicAdvanced')">🎛️ Seed и параметры</button>
           </div>
@@ -4282,6 +4319,29 @@
       }
 
       const runningMusic = active.find(a => a.kind === "music");
+      if (runningMusic && runningMusic.result_ref && runningMusic.result_ref !== lastSucceededMusicRef) {
+        lastSucceededMusicRef = runningMusic.result_ref;
+        await refreshMusic();
+        const player = document.getElementById("musicPlayer");
+        const audioUrl = `/api/music/tracks/${runningMusic.result_ref}/audio`;
+        const finT = cachedTracks.find(x => x.id === runningMusic.result_ref);
+        player.src = audioUrl;
+        const waveWrap = document.getElementById("musicPlayerWaveWrap");
+        if (waveWrap) {
+          waveWrap.style.display = "block";
+          mountWavePlayer(waveWrap, { audioEl: player, src: audioUrl, durationHint: finT?.duration_sec || 0 });
+        }
+        const actRow = document.getElementById("musicPlayerActions");
+        if (actRow) {
+          const dlName = (finT && finT.audio_filename) ? finT.audio_filename : `${runningMusic.result_ref}.mp3`;
+          actRow.style.display = "flex";
+          actRow.innerHTML = `
+            <button type="button" class="chip" onclick="revealTrackFile('${runningMusic.result_ref}')">📂 Показать в папке</button>
+            <button type="button" class="chip" onclick="copyTrackPath('${runningMusic.result_ref}')">📎 Скопировать путь</button>
+            <a class="chip" style="text-decoration:none;" href="${audioUrl}" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
+          `;
+        }
+      }
       const genMusicBtnEl = document.getElementById("genMusicBtn");
       if (genMusicBtnEl && !window._musicSubmitting) {
         genMusicBtnEl.disabled = Boolean(runningMusic);
@@ -4716,6 +4776,29 @@
     hint.style.display = (activeMusicMode === "create" && dur > 150 && !thinking) ? "block" : "none";
   }
 
+  function getMusicStreamCount() {
+    const raw = parseInt(document.getElementById("musicStreamCount")?.value || "1", 10);
+    if (!Number.isFinite(raw) || raw < 1) return 1;
+    return Math.min(100, raw);
+  }
+
+  function updateMusicGenBtnLabel() {
+    const genBtn = document.getElementById("genMusicBtn");
+    if (!genBtn) return;
+    const n = getMusicStreamCount();
+    if (n > 1) {
+      genBtn.textContent = `🔁 Запустить поток (${n} шт.)`;
+      return;
+    }
+    const titles = {
+      create: "🎵 Сгенерировать трек",
+      extend: "⏩ Продолжить трек",
+      repaint: "🎨 Перерисовать выбранный участок",
+      cover: "🎭 Создать кавер / ремикс",
+    };
+    genBtn.textContent = titles[activeMusicMode] || titles.create;
+  }
+
   function setMusicMode(mode, shouldSave = true) {
     if (!["create", "extend", "repaint", "cover"].includes(mode)) mode = "create";
     activeMusicMode = mode;
@@ -4728,14 +4811,7 @@
     document.getElementById("repaintPanel").style.display = (mode === "extend" || mode === "repaint") ? "block" : "none";
     document.getElementById("coverPanel").style.display = mode === "cover" ? "block" : "none";
 
-    const genBtn = document.getElementById("genMusicBtn");
-    const titles = {
-      create: "🎵 Сгенерировать трек",
-      extend: "⏩ Продолжить трек",
-      repaint: "🎨 Перерисовать выбранный участок",
-      cover: "🎭 Создать кавер / ремикс",
-    };
-    genBtn.textContent = titles[mode];
+    updateMusicGenBtnLabel();
     const panelTitle = document.getElementById("srcPanelTitle");
     if (mode === "extend") panelTitle.textContent = "⏩ Исходный трек для продолжения (Outpaint / Extend)";
     else if (mode === "repaint") panelTitle.textContent = "🎨 Исходный трек для перерисовки участка (Inpaint)";
@@ -5548,6 +5624,7 @@
       if (activeMusicMode === "extend" || activeMusicMode === "repaint") taskType = "repaint";
       else if (activeMusicMode === "cover") taskType = document.getElementById("musicCoverType").value || "cover";
 
+      const streamCount = getMusicStreamCount();
       const payloadObj = {
         title: document.getElementById("musicTitle").value,
         prompt: document.getElementById("musicPrompt").value,
@@ -5564,6 +5641,7 @@
         lm_temperature: Number.isFinite(lmTempRaw) ? lmTempRaw : 0.85,
         lm_cfg_scale: Number.isFinite(lmCfgRaw) ? lmCfgRaw : 2.0,
         batch_size: parseInt(document.getElementById("musicBatchSize").value, 10) || 1,
+        stream_count: streamCount,
         thinking: document.getElementById("musicThinking").checked,
         use_cot_caption: document.getElementById("musicUseCotCaption").checked,
         inference_steps: parseInt(document.getElementById("musicSteps").value, 10) || 8,
@@ -5604,7 +5682,9 @@
         return;
       }
       keepLockedForBackground = true;
-      status.innerHTML = `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
+      status.innerHTML = streamCount > 1
+        ? `<div class="ok-msg">🔁 Поток запущен: <strong>${streamCount} трек(ов)</strong> подряд с разными seed! Каждый готовый трек сразу сохраняется в галерее.</div>`
+        : `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
       await pollActivity();
     } catch (e) {
       status.innerHTML = `<div class="err">${formatFetchException(e, "генерация музыки")}</div>`;
@@ -9155,6 +9235,11 @@
       title: "Вариантов за раз (Batch Size)",
       desc: "Сколько разных версий песни создать за один запуск (с последовательными Seed).",
       ex: "1 — быстрее и меньше VRAM; 2 — сразу сравнить два варианта и выбрать лучший.",
+    },
+    musicStreamCount: {
+      title: "Потоковая генерация (шт. подряд)",
+      desc: "Сколько треков создать автоматически один за другим с разными seed (от 1 до 100). Удобно поставить 10–20 штук и уйти спать — каждый готовый трек сразу сохраняется в галерее, а ошибка на одном не прерывает очередь.",
+      ex: "Если Seed пустой — каждый трек получит новый случайный seed. Если указан seed (напр. 100) — пойдут 100, 101, 102... Остановить можно кнопкой «⏹ Стоп».",
     },
     musicGuidance: {
       title: "Guidance Scale (CFG)",

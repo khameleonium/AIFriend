@@ -409,3 +409,107 @@ def test_storage_folders_list_and_clean_temp_api(tmp_path: Path, monkeypatch) ->
     cleaned = client.post("/api/storage/clean-temp")
     assert cleaned.status_code == 200
     assert cleaned.json()["ok"] is True
+
+
+def test_music_stream_sequential_generation(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import time
+
+    from aifriend.speech import server as speech_server
+
+    monkeypatch.delenv("OPENJARVIS_HOME", raising=False)
+    settings = Settings()
+    settings.app.data_dir = str(tmp_path / "data")
+    settings.app.models_dir = str(tmp_path / "models")
+    settings.speech_server.tts.voices_dir = str(tmp_path / "voices")
+    settings.mcp.browser_chats.persistent_profile_dir = str(tmp_path / "data" / "browser_profile")
+
+    app = create_speech_app(settings)
+    mc = app.state.music_client
+    gallery = app.state.music_gallery
+
+    orig_sleep = asyncio.sleep
+
+    async def _fast_sleep(_delay: float) -> None:
+        await orig_sleep(0.01)
+
+    monkeypatch.setattr(speech_server.asyncio, "sleep", _fast_sleep)
+
+    async def _fake_running() -> bool:
+        return True
+
+    mc.is_running = _fake_running  # type: ignore[method-assign]
+
+    for fixed_seed, expected_seeds in [(100, [100, 101, 102]), (None, [None, None, None])]:
+        calls: list[tuple[str, int | None]] = []
+        created_by_tid: dict[str, dict[str, object]] = {}
+
+        async def _fake_submit(
+            *,
+            title: str = "",
+            seed: int | None = None,
+            _calls: list[tuple[str, int | None]] = calls,
+            _created: dict[str, dict[str, object]] = created_by_tid,
+            **kwargs,
+        ) -> dict[str, object]:
+            idx = len(_calls) + 1
+            _calls.append((title, seed))
+            tid = f"ace_tid_{idx}"
+            actual_seed = seed if seed is not None else 5000 + idx
+            saved = gallery.save_track(
+                audio_bytes=b"ID3stream-test",
+                ext="mp3",
+                title=title,
+                prompt=str(kwargs.get("prompt") or "test"),
+                lyrics=str(kwargs.get("lyrics") or ""),
+                language="ru",
+                duration_sec=30.0,
+                seed=actual_seed,
+            )
+            _created[tid] = saved.to_dict()
+            return {"task_id": tid, "status": "queued", "seed": actual_seed}
+
+        async def _fake_poll(
+            ace_tid: str,
+            _gallery,
+            _created: dict[str, dict[str, object]] = created_by_tid,
+        ) -> dict[str, object]:
+            tr = _created[ace_tid]
+            return {"task_id": ace_tid, "status": "succeeded", "track": tr, "tracks": [tr]}
+
+        mc.submit_task = _fake_submit  # type: ignore[method-assign]
+        mc.poll_task = _fake_poll  # type: ignore[method-assign]
+
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/music/generate",
+                json={
+                    "title": "Ночь",
+                    "prompt": "synthwave rock",
+                    "lyrics": "[verse]\nТест",
+                    "language": "ru",
+                    "duration_sec": 30,
+                    "seed": fixed_seed,
+                    "stream_count": 3,
+                    "auto_unload_vram": False,
+                },
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["stream_count"] == 3
+            stream_id = data["task_id"]
+
+            item = None
+            for _ in range(100):
+                act_data = client.get("/api/activity").json()
+                all_items = (act_data.get("active") or []) + (act_data.get("recent") or [])
+                item = next((x for x in all_items if x["id"] == stream_id), None)
+                if item and item["status"] in {"succeeded", "failed", "cancelled"}:
+                    break
+                time.sleep(0.02)
+
+            assert item is not None
+            assert item["status"] == "succeeded", item
+            assert "3 из 3" in item["detail"]
+            assert [c[0] for c in calls] == ["Ночь #1", "Ночь #2", "Ночь #3"]
+            assert [c[1] for c in calls] == expected_seeds

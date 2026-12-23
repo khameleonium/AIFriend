@@ -93,16 +93,22 @@ class ActivityTracker:
         self,
         item_id: str,
         *,
+        title: str | None = None,
         detail: str | None = None,
-        progress_pct: int | None = None,
+        progress_pct: int | float | None = None,
+        result_ref: str | None = None,
     ) -> None:
         item = self._items.get(item_id)
         if not item or item.status != "running":
             return
+        if title is not None:
+            item.title = title
         if detail is not None:
             item.detail = detail
         if progress_pct is not None:
-            item.progress_pct = progress_pct
+            item.progress_pct = int(round(max(0.0, min(100.0, float(progress_pct)))))
+        if result_ref is not None:
+            item.result_ref = result_ref
         item.updated_at = time.time()
 
     def succeed(

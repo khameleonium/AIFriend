@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import tempfile
+import uuid
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -132,6 +133,7 @@ class MusicGeneratePayload(BaseModel):
     inference_steps: int = Field(default=8, ge=4, le=64)
     guidance_scale: float = Field(default=7.0, ge=1.0, le=15.0)
     batch_size: int = Field(default=1, ge=1, le=2)
+    stream_count: int = Field(default=1, ge=1, le=100)
     lm_temperature: float = Field(default=0.85, ge=0.1, le=2.0)
     lm_cfg_scale: float = Field(default=2.0, ge=1.0, le=5.0)
     audio_format: Literal["mp3", "wav", "flac"] = "mp3"
@@ -1799,6 +1801,186 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 return
         except Exception as exc:
             activity.fail(task_id, error=str(exc))
+
+    async def _run_music_stream(
+        stream_id: str,
+        payload: MusicGeneratePayload,
+        *,
+        src_audio_bytes: bytes | None,
+        src_audio_filename: str,
+        ref_audio_bytes: bytes | None,
+        ref_audio_filename: str,
+        label: str,
+        mode_tag: str,
+    ) -> None:
+        total = max(1, int(payload.stream_count))
+        base_title = payload.title.strip() or label
+        saved_count = 0
+        failed_count = 0
+        last_error = ""
+        last_tid = ""
+        try:
+            for idx in range(1, total + 1):
+                if activity.is_cancelled(stream_id):
+                    return
+                track_seed: int | None = (
+                    (int(payload.seed) + (idx - 1)) % 2_147_483_647
+                    if payload.seed is not None
+                    else None
+                )
+                track_title = f"{base_title} #{idx}"
+                base_pct = ((idx - 1) / total) * 100.0
+                try:
+                    if idx > 1 and not await music_client.is_running():
+                        activity.update(
+                            stream_id,
+                            title=f"🔁 Поток ({idx}/{total}): перезапуск ACE-Step...",
+                            detail=f"Подготовка трека {idx} из {total}...",
+                            progress_pct=round(base_pct, 1),
+                        )
+                        if not await music_client.ensure_running(timeout_sec=60.0):
+                            raise RuntimeError("ACE-Step 1.5 не ответил при перезапуске.")
+                    submitted = await music_client.submit_task(
+                        title=track_title,
+                        prompt=payload.prompt,
+                        lyrics=payload.lyrics,
+                        language=payload.language,
+                        duration_sec=payload.duration_sec,
+                        bpm=payload.bpm,
+                        seed=track_seed,
+                        key_scale=payload.key_scale,
+                        time_signature=payload.time_signature,
+                        shift=payload.shift,
+                        infer_method=payload.infer_method,
+                        thinking=payload.thinking,
+                        use_cot_caption=payload.use_cot_caption,
+                        inference_steps=payload.inference_steps,
+                        guidance_scale=payload.guidance_scale,
+                        batch_size=payload.batch_size,
+                        lm_temperature=payload.lm_temperature,
+                        lm_cfg_scale=payload.lm_cfg_scale,
+                        audio_format=payload.audio_format,
+                        task_type=payload.task_type,
+                        repainting_start=payload.repainting_start,
+                        repainting_end=payload.repainting_end,
+                        repaint_mode=payload.repaint_mode,
+                        repaint_strength=payload.repaint_strength,
+                        repaint_wav_crossfade_sec=payload.repaint_wav_crossfade_sec,
+                        repaint_latent_crossfade_frames=payload.repaint_latent_crossfade_frames,
+                        audio_cover_strength=payload.audio_cover_strength,
+                        cover_noise_strength=payload.cover_noise_strength,
+                        src_audio_bytes=src_audio_bytes,
+                        src_audio_filename=src_audio_filename,
+                        ref_audio_bytes=ref_audio_bytes,
+                        ref_audio_filename=ref_audio_filename,
+                    )
+                    ace_tid = str(submitted["task_id"])
+                    used_seed = submitted.get("seed")
+                    activity.update(
+                        stream_id,
+                        title=f"🔁 Поток ({idx}/{total}): «{label}» (seed={used_seed})",
+                        detail=(
+                            f"Трек {idx} из {total} · отправлен на GPU "
+                            f"(готово: {saved_count})..."
+                        ),
+                        progress_pct=round(base_pct, 1),
+                    )
+                    while True:
+                        await asyncio.sleep(2.0)
+                        if activity.is_cancelled(stream_id):
+                            return
+                        res = await music_client.poll_task(ace_tid, music_gallery)
+                        st = res.get("status")
+                        if st == "running":
+                            prog = res.get("progress_pct")
+                            sub_frac = (
+                                max(0.0, min(1.0, float(prog) / 100.0))
+                                if isinstance(prog, (int, float))
+                                else 0.35
+                            )
+                            overall_pct = round((((idx - 1) + sub_frac) / total) * 100.0, 1)
+                            nice_stage = humanize_acestep_progress(
+                                stage=str(res.get("stage") or ""),
+                                progress_text=str(res.get("progress_text") or ""),
+                                progress_pct=prog if isinstance(prog, (int, float)) else None,
+                            )
+                            activity.update(
+                                stream_id,
+                                detail=f"Трек {idx}/{total} (seed={used_seed}) · {nice_stage}",
+                                progress_pct=overall_pct,
+                            )
+                            continue
+                        if st == "succeeded":
+                            tracks = res.get("tracks") or []
+                            track = res.get("track") or (tracks[0] if tracks else {})
+                            saved_count += 1
+                            last_tid = str(track.get("id") or "")
+                            t_title = str(track.get("title") or track_title)
+                            t_seed = track.get("seed", used_seed)
+                            activity.update(
+                                stream_id,
+                                detail=(
+                                    f"✅ Готово {saved_count} из {total}: "
+                                    f"«{t_title}» (seed={t_seed})"
+                                ),
+                                progress_pct=round((idx / total) * 100.0, 1),
+                                result_ref=last_tid,
+                            )
+                            break
+                        err_msg = str(res.get("error") or "Ошибка генерации музыки")
+                        failed_count += 1
+                        last_error = err_msg
+                        activity.update(
+                            stream_id,
+                            detail=f"⚠️ Трек {idx}/{total} не удался — перехожу к следующему...",
+                            progress_pct=round((idx / total) * 100.0, 1),
+                        )
+                        break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    failed_count += 1
+                    last_error = str(exc)
+                    activity.update(
+                        stream_id,
+                        detail=f"⚠️ Ошибка на треке {idx}/{total} — продолжаю поток...",
+                        progress_pct=round((idx / total) * 100.0, 1),
+                    )
+                    if idx < total:
+                        await asyncio.sleep(2.0)
+
+            if activity.is_cancelled(stream_id):
+                return
+            if saved_count > 0:
+                err_suffix = f" (ошибок: {failed_count})" if failed_count else ""
+                summary = (
+                    f"{mode_tag}: поток завершён — готово {saved_count} из {total}{err_suffix}"
+                )
+                activity.succeed(stream_id, detail=summary, result_ref=last_tid)
+                await hud_hub.publish_rich_message(
+                    role="assistant",
+                    text=f"🔁 {summary} (все треки сохранены в галерее).",
+                    detail=summary,
+                    attachments=(
+                        [
+                            {
+                                "kind": "audio",
+                                "url": f"/api/music/tracks/{last_tid}/audio",
+                                "title": f"🎵 Последний трек потока «{label}»",
+                                "meta": f"готово {saved_count} из {total}",
+                            }
+                        ]
+                        if last_tid
+                        else []
+                    ),
+                )
+            else:
+                activity.fail(stream_id, error=last_error or "Поток завершился с ошибкой.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            activity.fail(stream_id, error=str(exc))
+
     @app.get("/api/music/styles")
     async def music_styles(
         category: str | None = None,
@@ -1954,6 +2136,49 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         if payload.auto_unload_vram:
             tts_mgr.unload_all()
             await vram_mgr.switch_profile("voice_lab")
+
+        mode_labels = {
+            "text2music": "Музыка",
+            "repaint": "Продолжение/Перерисовка",
+            "cover": "Кавер/Ремикс",
+            "cover-nofsq": "Точный Кавер",
+        }
+        mode_tag = mode_labels.get(payload.task_type, "Музыка")
+        label = payload.title.strip() or payload.prompt[:40].strip()
+
+        if payload.stream_count > 1:
+            stream_id = f"stream_{uuid.uuid4().hex[:10]}"
+            activity.start(
+                kind="music",
+                title=f"🔁 Поток (1/{payload.stream_count}): «{label}»",
+                detail=f"Запуск потоковой генерации ({payload.stream_count} треков подряд)...",
+                task_id=stream_id,
+                attach_current_task=False,
+            )
+            watcher = asyncio.create_task(
+                _run_music_stream(
+                    stream_id,
+                    payload,
+                    src_audio_bytes=src_audio_bytes,
+                    src_audio_filename=src_audio_filename,
+                    ref_audio_bytes=ref_audio_bytes,
+                    ref_audio_filename=ref_audio_filename,
+                    label=label,
+                    mode_tag=mode_tag,
+                )
+            )
+            activity.register_task(stream_id, watcher)
+            activity.register_cancel_hook(stream_id, lambda: music_client.unload_vram())
+            bg_tasks.add(watcher)
+            watcher.add_done_callback(bg_tasks.discard)
+            return {
+                "task_id": stream_id,
+                "status": "running",
+                "seed": payload.seed,
+                "stream_count": payload.stream_count,
+                "task_type": payload.task_type,
+            }
+
         try:
             submitted = await music_client.submit_task(
                 title=payload.title,
@@ -1994,14 +2219,6 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
 
         task_id = submitted["task_id"]
         used_seed = submitted.get("seed")
-        mode_labels = {
-            "text2music": "Музыка",
-            "repaint": "Продолжение/Перерисовка",
-            "cover": "Кавер/Ремикс",
-            "cover-nofsq": "Точный Кавер",
-        }
-        mode_tag = mode_labels.get(payload.task_type, "Музыка")
-        label = payload.title.strip() or payload.prompt[:40].strip()
         activity.start(
             kind="music",
             title=(
