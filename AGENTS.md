@@ -18,6 +18,14 @@ The directory `OldPrototype/` contains an archived, obsolete v1 prototype.
 Primary testing is performed on **Windows** first, while **all code must remain cleanly cross-platform for Linux**.
 > **Commit Note Rule:** Until full Linux testing and refinements are completed, always note in commit messages that changes were tested on **Windows only** so far.
 
+## 🎵 STRICT RULE: Sync Music Generator Changes Between AIFriend v2 and Mysotrot
+
+Any feature, fix, UI improvement, style/builder update, or player enhancement related to the **music generator** MUST ALWAYS be applied symmetrically to **both** projects automatically without waiting for the user to ask:
+1. **AIFriend v2** (`D:\Project\AIFriend`)
+2. **Mysotrot** (`D:\Project\Mysotrot`)
+
+Always run verification (`ruff`, `pytest`, JS syntax check) on both projects when changing music-generator functionality, unless the user explicitly specifies one project only.
+
 ---
 
 ## Hardware & Precision Constraints (Target Machine)
