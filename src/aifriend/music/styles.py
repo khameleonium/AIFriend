@@ -45,6 +45,7 @@ STYLE_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("all", "Все стили"),
     ("synth", "🌃 Synthwave и Кибер"),
     ("rock", "🎸 Рок, Пост-панк и Метал"),
+    ("chanson", "🪗 Шансон и Дворовая"),
     ("duets", "🎭 Дуэты, Хоры и Экзотика"),
     ("urban", "🎤 Поп, Рэп и R&B"),
     ("electronic", "🎧 Электроника и Клуб"),
@@ -175,6 +176,130 @@ MUSIC_STYLE_LIBRARY: tuple[MusicStylePreset, ...] = (
         guidance_scale=8.0,
         tags=("пост-панк", "русский рок", "думер", "хорус", "гитара", "post-punk", "чистый вокал"),
         sample_idea="Панельные дома в осеннем тумане и свет одинокого окна",
+    ),
+    MusicStylePreset(
+        id="leningrad_post_punk_80s",
+        name="⭐ Ленинградский Пост-панк (героический романтизм 80-х)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Культовый советский пост-панк конца 80-х: сдержанный низкий ровный баритон с чёткой дикцией, звонкая чистая соло-гитара с хорусом и дилеем, сухая драм-машина 80-х и упругий бас.",
+        prompt=(
+            "iconic late-1980s Soviet Leningrad new-wave post-punk rock anthem, strictly clean low calm stoic resolute deadpan baritone male vocals throughout with crisp clear Russian diction, steady rhythmic phrasing and zero screaming or pop vibrato, "
+            "bright crystalline chorus-and-delay clean electric lead guitar playing memorable sparse melodic single-note hooks over rhythmic strummed guitar, "
+            "tight dry punchy late-1980s vintage drum machine snare with steady driving four-on-the-floor kick, driving melodic plucked electric bass guitar, "
+            "subtle cold analog string-pad synth chords, authentic 1988 analog tape rock studio mix, stoic nocturnal urban romanticism and quiet defiant heroism"
+        ),
+        recommended_language="ru",
+        bpm=134,
+        duration_sec=210,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.2,
+        tags=("ленинградский рок", "русский рок 80-х", "пост-панк", "героический", "хорус", "драм-машина", "баритон", "чистый вокал"),
+        sample_idea="Ночные крыши, холодный ветер, пачка сигарет и дорога к звёздам",
+    ),
+    MusicStylePreset(
+        id="leningrad_acoustic_rock_80s",
+        name="🎸 Квартирник 80-х (акустический ленинградский рок)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Честный камерный рок под жёсткий акустический бой: ровный низкий спокойный мужской баритон, стальные струны с глушением, простой бас и уютная плёночная атмосфера.",
+        prompt=(
+            "intimate late-1980s Soviet apartment-concert acoustic post-punk folk rock, strictly clean low calm resonant baritone male vocals throughout with unadorned honest conversational delivery and crystal-clear Russian articulation, "
+            "prominent steel-string acoustic guitar played with energetic driving rhythmic chord strumming and crisp muted percussive downstrokes, "
+            "simple steady clean electric bass guitar and understated dry rimshot snare with light tambourine pulse, "
+            "warm raw analog reel-to-reel tape room ambiance, soulful late-night kitchen poetic solitude"
+        ),
+        recommended_language="ru",
+        bpm=116,
+        duration_sec=200,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.0,
+        tags=("квартирник", "акустика", "ленинградский рок", "русский рок 80-х", "бой", "баритон", "гитара", "чистый вокал"),
+        sample_idea="Тёплая кухня, старый чайник, дождь за окном и честный разговор до утра",
+    ),
+    MusicStylePreset(
+        id="leningrad_heroic_ballad_80s",
+        name="🌙 Ленинградская Рок-Баллада (холодный звёздный свет)",
+        category="rock",
+        category_label="🎸 Рок, Пост-панк и Метал",
+        description="Торжественная меланхоличная рок-баллада конца 80-х: глубокий спокойный баритон, певучая гитара с хорусом и ревербом, холодные аналоговые струнные и гулкий бит.",
+        prompt=(
+            "sweeping melancholic late-1980s Soviet post-punk rock ballad, strictly clean deep resonant stoic male baritone vocals throughout with solemn restrained emotional weight and crystal-clear Russian phrasing, "
+            "slow hypnotic reverb-soaked clean chorus arpeggiated electric guitar and expressive singing melodic lead guitar solo, "
+            "warm solemn vintage analog synth strings, deep steady pulsing melodic bassline, echoing late-80s drum machine snare with big hall reverb, "
+            "nostalgic cassette-era wide atmospheric mix, bittersweet nocturnal rooftop stargazing mood"
+        ),
+        recommended_language="ru",
+        bpm=96,
+        duration_sec=220,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.2,
+        tags=("рок-баллада", "ленинградский рок", "пост-панк", "звёзды", "ночь", "русский рок 80-х", "баритон", "чистый вокал"),
+        sample_idea="Тихая ночь над спящим городом и далёкая звезда, зовущая в путь",
+    ),
+    # ==================== 2B. RUSSIAN CHANSON & YARD SONGS ====================
+    MusicStylePreset(
+        id="russian_chanson_urban_romance",
+        name="🪗 Классический Русский Шансон (городской романс)",
+        category="chanson",
+        category_label="🪗 Шансон и Дворовая",
+        description="Душевный городской романс 90-х: тёплый проникновенный баритон с лёгкой хрипотцой, выразительный баян, перебор нейлоновой гитары, мягкая скрипка и тёплый ресторанный саунд.",
+        prompt=(
+            "authentic 1990s Russian lyrical chanson and heartfelt urban tavern romance, strictly clean warm soulful rich baritone male vocals with subtle husky emotional warmth, expressive storytelling phrasing and crystal-clear Russian diction throughout, "
+            "expressive melancholic Russian bayan accordion weaving lyrical counter-melodies and emotional solo, warm nylon-string classical acoustic guitar fingerpicking and steady rhythmic strumming, "
+            "gentle weeping solo violin fills, round warm electric bass, soft brushed acoustic snare drums, cozy late-night warm analog studio stereo production, tender nostalgic Russian soul"
+        ),
+        recommended_language="ru",
+        bpm=104,
+        duration_sec=215,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.2,
+        tags=("шансон", "городской романс", "баян", "аккордеон", "гитара", "душевный", "90-е", "баритон", "чистый вокал"),
+        sample_idea="Осенний бульвар, старый вокзал, тёплая память о первой любви и родном городе",
+    ),
+    MusicStylePreset(
+        id="russian_blatnyak_raspy",
+        name="⛓️ Тюремный Шансон / Блатняк (хриплый надрыв)",
+        category="chanson",
+        category_label="🪗 Шансон и Дворовая",
+        description="Энергичный уличный шансон конца 90-х – 2000-х: характерный хриплый надрывный мужской вокал, качающий ритм, певучая электрогитара с бендами, баян и клавишные акценты.",
+        prompt=(
+            "driving late-1990s and early-2000s Russian gritty street chanson blatnyak, raw raspy gravelly rough-edged hoarse male baritone vocals throughout with passionate streetwise emotional grit and crystal-clear Russian pronunciation, zero metal screaming, "
+            "driving bouncy rhythmic disco-chanson drum beat and punchy melodic synth-pop bassline, prominent melancholic singing clean-crunch electric guitar solo with expressive bends, "
+            "energetic Russian accordion bayan chords and vintage 90s keyboard brass and string stabs, punchy nostalgic late-90s Russian studio production, bittersweet road-and-freedom mood"
+        ),
+        recommended_language="ru",
+        bpm=124,
+        duration_sec=215,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.5,
+        tags=("шансон", "блатняк", "хриплый вокал", "тюремный шансон", "гитара", "баян", "90-е", "дорога", "свобода"),
+        sample_idea="Дальняя дорога домой сквозь северный ветер, верность друзьям и весна на свободе",
+    ),
+    MusicStylePreset(
+        id="russian_yard_chanson_ballad",
+        name="🍂 Душевный Дворовый Шансон (гитара и аккордеон)",
+        category="chanson",
+        category_label="🪗 Шансон и Дворовая",
+        description="Искренняя неспешная дворовая песня: тёплый чуть хрипловатый доверительный баритон, классический гитарный перебор, протяжный баян, тихое пианино и осенняя лирика.",
+        prompt=(
+            "soulful slow Russian backyard chanson ballad, heartfelt slightly husky warm sincere male baritone vocals throughout with intimate conversational storytelling delivery and crystal-clear Russian articulation, "
+            "prominent nylon-string and steel-string acoustic guitars playing classic Russian yard-song arpeggios and rhythmic strumming, soulful Russian bayan accordion long expressive chords and melancholic solo, "
+            "warm clean bass guitar, gentle understated acoustic drum kit with soft ride cymbal, subtle warm piano accents, nostalgic autumn evening courtyard sincerity"
+        ),
+        recommended_language="ru",
+        bpm=92,
+        duration_sec=215,
+        inference_steps=10,
+        thinking=True,
+        guidance_scale=8.0,
+        tags=("шансон", "дворовая", "гитара", "перебор", "баян", "аккордеон", "баллада", "лирика", "осень"),
+        sample_idea="Старый двор с клёнами, скамейка под фонарём и песня про ушедшую юность",
     ),
     MusicStylePreset(
         id="modern_indie_rock",

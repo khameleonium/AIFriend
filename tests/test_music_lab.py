@@ -205,9 +205,21 @@ def test_activity_tracker_persistent_state_and_presets(tmp_path: Path, monkeypat
     styles_all = client.get("/api/music/styles")
     assert styles_all.status_code == 200
     body = styles_all.json()
-    assert len(body["categories"]) >= 7
-    assert len(body["styles"]) == 49
+    assert len(body["categories"]) >= 8
+    assert len(body["styles"]) == 55
     style_ids = {s["id"] for s in body["styles"]}
+    assert {
+        "leningrad_post_punk_80s",
+        "leningrad_acoustic_rock_80s",
+        "leningrad_heroic_ballad_80s",
+        "russian_chanson_urban_romance",
+        "russian_blatnyak_raspy",
+        "russian_yard_chanson_ballad",
+    } <= style_ids
+    for s in body["styles"]:
+        p_low = s["prompt"].lower()
+        for forbidden in ("бутырк", "круг", "цой", "кино", "butyrka", "krug", "tsoi", "kino"):
+            assert forbidden not in p_low, f"Forbidden name {forbidden!r} in prompt of {s['id']}"
     assert {
         "black_metal_growl",
         "symphonic_black_metal",
