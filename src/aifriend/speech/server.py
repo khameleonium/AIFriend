@@ -43,6 +43,7 @@ from aifriend.music import (
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
     get_style_builder_catalog,
+    humanize_acestep_progress,
     list_music_styles,
     list_style_categories,
 )
@@ -1733,21 +1734,19 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                     stage = str(res.get("stage") or "").strip()
                     progress_text = str(res.get("progress_text") or "").strip()
                     progress_pct = res.get("progress_pct")
-                    detail_parts = [f"ACE-Step 1.5: «{title}»"]
-                    if stage and stage not in {"running", "queued"}:
-                        detail_parts.append(stage)
-                    elif progress_text:
-                        detail_parts.append(progress_text[:100])
-                    else:
-                        detail_parts.append("рендеринг аудио на GPU...")
                     pct_val = (
                         float(progress_pct)
                         if isinstance(progress_pct, (int, float))
                         else None
                     )
+                    nice_stage = humanize_acestep_progress(
+                        stage=stage,
+                        progress_text=progress_text,
+                        progress_pct=pct_val,
+                    )
                     activity.update(
                         task_id,
-                        detail=" · ".join(detail_parts),
+                        detail=f"«{title}» · {nice_stage}",
                         progress_pct=pct_val,
                     )
                     continue

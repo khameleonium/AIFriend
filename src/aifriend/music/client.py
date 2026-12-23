@@ -1072,3 +1072,99 @@ async def generate_song_lyrics_with_ollama(
             "lyrics": content,
             "resolved_language": resolved_lang,
         }
+
+
+def humanize_acestep_progress(
+    *,
+    stage: str = "",
+    progress_text: str = "",
+    progress_pct: float | None = None,
+) -> str:
+    """Convert raw ACE-Step 1.5 logs/prompts into calm, human-friendly Russian status text."""
+    raw = f"{stage} {progress_text}".strip()
+    low = raw.lower()
+
+    step_str = ""
+    m_step = re.search(r"(?:step|шаг|iter|it)?\s*(\d{1,3})\s*/\s*(\d{1,3})\b", low)
+    if m_step:
+        cur_s, tot_s = int(m_step.group(1)), int(m_step.group(2))
+        if 1 <= tot_s <= 200 and 0 <= cur_s <= tot_s:
+            step_str = f" (шаг {cur_s} из {tot_s})"
+
+    pct_val: int | None = None
+    if isinstance(progress_pct, (int, float)) and 0 < progress_pct <= 100:
+        pct_val = int(round(progress_pct))
+    else:
+        m_pct = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", low)
+        if m_pct:
+            v = int(round(float(m_pct.group(1))))
+            if 0 < v <= 100:
+                pct_val = v
+    pct_str = f" ({pct_val}%)" if (pct_val is not None and not step_str) else ""
+    suffix = step_str or pct_str
+
+    if any(k in low for k in ("queued", "pending", "waiting", "очеред")):
+        return "⏳ Задача в очереди на генерацию..."
+    if any(
+        k in low
+        for k in (
+            "phase=codes",
+            "semantic token",
+            "audio code",
+            "cfg unconditional",
+            "cfg conditional",
+            "negative_prompt",
+            "no user input",
+            "<|im_start|>",
+            "lm_generate",
+        )
+    ):
+        return f"🎼 Сочинение мелодии и вокальной партии (5Hz LM){suffix}..."
+    if any(
+        k in low
+        for k in (
+            "phase=cot",
+            "chain-of-thought",
+            "thinking",
+            "metadata",
+            "caption",
+            "plan",
+        )
+    ):
+        return f"🧠 Планирование структуры и гармонии песни{suffix}..."
+    if any(
+        k in low
+        for k in (
+            "dit",
+            "diffusion",
+            "denois",
+            "sampling",
+            "infer",
+            "ode",
+            "sde",
+            "repaint",
+            "cover",
+        )
+    ):
+        return f"🎛️ Прорисовка аранжировки и вокала на GPU{suffix}..."
+    if any(k in low for k in ("vae", "decode", "vocoder", "waveform", "detoken")):
+        return f"🔊 Декодирование трека в стерео-аудио (VAE){suffix}..."
+    if any(
+        k in low for k in ("saving", "encode", "ffmpeg", "export", "postprocess", "mp3", "flac")
+    ):
+        return "💾 Сохранение и кодирование аудиофайла..."
+    if any(k in low for k in ("loading", "checkpoint", "init", "warming", "model")):
+        return "⚙️ Загрузка весов нейросети в видеопамять..."
+
+    tech_re = (
+        r"\|\s*(?:info|debug|warning|error)\s*\||<\|.*?\|>|"
+        r"\b(?:prompt|tensor|cuda|batch|torch|kwargs|traceback|running)\b|\d{2}:\d{2}:\d{2}"
+    )
+    looks_technical = bool(re.search(tech_re, low))
+    clean_txt = progress_text.strip()
+    if clean_txt and not looks_technical and len(clean_txt) <= 80 and re.search(r"[а-яё]", low):
+        return clean_txt
+
+    if suffix:
+        return f"🎵 Генерация трека на GPU{suffix}..."
+    return "🎵 Генерация трека на GPU..."

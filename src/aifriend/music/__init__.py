@@ -11,6 +11,7 @@ from aifriend.music.client import (
     MusicTrack,
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
+    humanize_acestep_progress,
 )
 from aifriend.music.styles import (
     MUSIC_STYLE_LIBRARY,
@@ -32,6 +33,7 @@ __all__ = [
     "build_custom_style_prompt",
     "generate_song_lyrics_with_ollama",
     "get_style_builder_catalog",
+    "humanize_acestep_progress",
     "list_music_styles",
     "list_style_categories",
 ]
