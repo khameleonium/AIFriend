@@ -1666,6 +1666,88 @@
       font-size: 0.74rem !important;
       min-width: 24px;
     }
+
+    /* ================= INTERACTIVE WAVEFORM AUDIO PLAYER ================= */
+    .wave-player {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s;
+    }
+    .wave-player.playing { border-color: rgba(125, 110, 201, 0.55); }
+    .wp-main { display: flex; align-items: center; gap: 11px; }
+    .wp-play {
+      width: 38px;
+      height: 38px;
+      min-width: 38px;
+      padding: 0;
+      border-radius: 50%;
+      background: var(--purple);
+      color: #fff;
+      font-size: 0.92rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .wp-play:hover { filter: brightness(1.1); }
+    .wp-wave-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      min-width: 120px;
+      height: 52px;
+      cursor: pointer;
+      user-select: none;
+      touch-action: none;
+    }
+    .wp-canvas { width: 100%; height: 52px; display: block; border-radius: 6px; }
+    .wp-hover-tip {
+      position: absolute;
+      top: -22px;
+      transform: translateX(-50%);
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 0.7rem;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      pointer-events: none;
+      display: none;
+      white-space: nowrap;
+      z-index: 5;
+    }
+    .wp-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .wp-time {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      color: var(--text-soft);
+      font-size: 0.75rem;
+    }
+    .wp-right { display: inline-flex; align-items: center; gap: 6px; }
+    .wp-mini-btn {
+      padding: 2px 7px;
+      font-size: 0.72rem;
+      border-radius: 6px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .wp-mini-btn:hover { color: var(--text); border-color: var(--border-strong); filter: none; }
+    .wp-vol { width: 60px; padding: 0; margin: 0; accent-color: var(--purple); cursor: pointer; }
   </style>
 </head>
 <body>
@@ -1865,7 +1947,8 @@
                 <input id="musicSrcFile" type="file" accept=".mp3,.wav,.flac,.ogg,.aac,.m4a,.opus,.wma,.webm,audio/*" onchange="onSrcFileChanged()" />
               </div>
             </div>
-            <audio id="srcAudioPreview" controls style="display:none;margin-top:8px;"></audio>
+            <audio id="srcAudioPreview" preload="metadata" style="display:none;"></audio>
+            <div id="srcAudioWaveWrap" style="display:none;margin-top:8px;"></div>
 
             <div id="repaintPanel" style="display:none;margin-top:8px;">
               <div class="small" id="repaintModeHint" style="margin-bottom:6px;">
@@ -2040,7 +2123,8 @@
             ⚠️ Для песен длиннее 2:30 включи <strong>5Hz LM (Thinking)</strong> в «🎛️ Параметры» или используй режим <strong>Продолжить</strong>.
           </div>
           <div id="musicGenStatus"></div>
-          <audio id="musicPlayer" controls style="display:none;"></audio>
+          <audio id="musicPlayer" preload="metadata" style="display:none;"></audio>
+          <div id="musicPlayerWaveWrap" style="display:none;margin-top:8px;"></div>
           <div id="musicPlayerActions" class="chips" style="display:none;margin-top:6px;"></div>
         </div>
         <div class="card-footer">
@@ -3714,6 +3798,7 @@
     if (target) target.classList.add("active");
     if (btn) btn.classList.add("active");
     scheduleUniformHeightSync();
+    setTimeout(() => { if (window.redrawAllWavePlayers) window.redrawAllWavePlayers(); }, 40);
     renderLayoutBlockToggles();
     if (name === "music") refreshMusic();
     if (name === "hud") refreshLiveContextSummary();
@@ -4173,17 +4258,22 @@
         lastSucceededMusicRef = finishedMusic.result_ref;
         await refreshMusic();
         const player = document.getElementById("musicPlayer");
-        player.src = `/api/music/tracks/${finishedMusic.result_ref}/audio`;
-        player.style.display = "block";
+        const audioUrl = `/api/music/tracks/${finishedMusic.result_ref}/audio`;
+        const finT = cachedTracks.find(x => x.id === finishedMusic.result_ref);
+        player.src = audioUrl;
+        const waveWrap = document.getElementById("musicPlayerWaveWrap");
+        if (waveWrap) {
+          waveWrap.style.display = "block";
+          mountWavePlayer(waveWrap, { audioEl: player, src: audioUrl, durationHint: finT?.duration_sec || 0 });
+        }
         const actRow = document.getElementById("musicPlayerActions");
         if (actRow) {
-          const finT = cachedTracks.find(x => x.id === finishedMusic.result_ref);
           const dlName = (finT && finT.audio_filename) ? finT.audio_filename : `${finishedMusic.result_ref}.mp3`;
           actRow.style.display = "flex";
           actRow.innerHTML = `
             <button type="button" class="chip" onclick="revealTrackFile('${finishedMusic.result_ref}')">📂 Показать в папке</button>
             <button type="button" class="chip" onclick="copyTrackPath('${finishedMusic.result_ref}')">📎 Скопировать путь</button>
-            <a class="chip" style="text-decoration:none;" href="/api/music/tracks/${finishedMusic.result_ref}/audio" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
+            <a class="chip" style="text-decoration:none;" href="${audioUrl}" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
           `;
         }
         document.getElementById("genMusicBtn").disabled = false;
@@ -4658,20 +4748,31 @@
   function onSrcTrackChanged() {
     const tid = document.getElementById("musicSrcTrack").value;
     const preview = document.getElementById("srcAudioPreview");
+    const waveWrap = document.getElementById("srcAudioWaveWrap");
     if (tid) {
-      preview.src = `/api/music/tracks/${encodeURIComponent(tid)}/audio`;
-      preview.style.display = "block";
+      const url = `/api/music/tracks/${encodeURIComponent(tid)}/audio`;
+      const tr = cachedTracks.find(x => x.id === tid);
+      preview.src = url;
+      if (waveWrap) {
+        waveWrap.style.display = "block";
+        mountWavePlayer(waveWrap, { audioEl: preview, src: url, durationHint: tr?.duration_sec || 0 });
+      }
     } else if (!document.getElementById("musicSrcFile").files.length) {
-      preview.style.display = "none";
+      if (waveWrap) waveWrap.style.display = "none";
     }
   }
 
   function onSrcFileChanged() {
     const f = document.getElementById("musicSrcFile").files[0];
     const preview = document.getElementById("srcAudioPreview");
+    const waveWrap = document.getElementById("srcAudioWaveWrap");
     if (f) {
-      preview.src = URL.createObjectURL(f);
-      preview.style.display = "block";
+      const url = URL.createObjectURL(f);
+      preview.src = url;
+      if (waveWrap) {
+        waveWrap.style.display = "block";
+        mountWavePlayer(waveWrap, { audioEl: preview, src: url, durationHint: 0 });
+      }
       document.getElementById("musicSrcTrack").value = "";
     }
   }
@@ -5246,7 +5347,7 @@
               </details>
             </div>
           </div>
-          <audio controls src="/api/music/tracks/${t.id}/audio"></audio>
+          <div class="wave-player-slot" data-audio-src="/api/music/tracks/${t.id}/audio" data-duration="${Number(t.duration_sec) || 0}"></div>
           <details class="recipe-details">
             <summary>📄 Промпт, текст и JSON-рецепт</summary>
             <pre>Стиль: ${esc(t.prompt)}\n\nТекст:\n${esc(t.lyrics || "(инструментал)")}\n\nJSON-рецепт:\n${recipeJson}</pre>
@@ -5254,6 +5355,7 @@
         </div>`;
       }).join("")
       : "Пока нет сгенерированных треков.";
+    upgradeWavePlayers(document.getElementById("tracksList"));
   }
 
   function randomizeMusicSeed() {
@@ -8585,13 +8687,11 @@
           dl.style.textDecoration = "none";
           head.appendChild(left);
           head.appendChild(dl);
-          const audio = document.createElement("audio");
-          audio.controls = true;
-          audio.src = att.url;
-          audio.style.marginTop = "4px";
+          const waveSlot = document.createElement("div");
           card.appendChild(head);
-          card.appendChild(audio);
+          card.appendChild(waveSlot);
           listEl.appendChild(card);
+          mountWavePlayer(waveSlot, { src: att.url, durationHint: 0 });
         } else if (att.kind === "card") {
           const card = document.createElement("div");
           card.className = "chat-rich-card";
@@ -9963,6 +10063,7 @@
       layoutPrefs.activeSubViews[tabName] = blockId;
       persistLayoutPrefs();
     }
+    setTimeout(() => { if (window.redrawAllWavePlayers) window.redrawAllWavePlayers(); }, 35);
   }
 
   function closeAllDrawers() {
@@ -10175,6 +10276,7 @@
       });
 
       syncSubViewActiveStates();
+      setTimeout(() => { if (window.redrawAllWavePlayers) window.redrawAllWavePlayers(); }, 40);
 
       // Stretch single visible block full-width on horizontal desktop!
       document.querySelectorAll(".block-grid").forEach(grid => {
@@ -10190,6 +10292,450 @@
     scheduleUniformHeightSync();
     if (save) persistLayoutPrefs();
   }
+
+  // ==================== STUDIO WAVEFORM AUDIO PLAYER ====================
+  const _wavePeaksCache = new Map();
+  const _waveInstances = new Set();
+  const _waveDecodeQueue = [];
+  let _waveDecodingActive = 0;
+  let _waveAudioCtx = null;
+
+  function _getWaveAudioCtx() {
+    if (!_waveAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) _waveAudioCtx = new AC();
+    }
+    return _waveAudioCtx;
+  }
+
+  function _enqueueWaveDecode(src, onReady) {
+    if (_wavePeaksCache.has(src)) {
+      onReady(_wavePeaksCache.get(src));
+      return;
+    }
+    _waveDecodeQueue.push({ src, onReady });
+    _pumpWaveDecodeQueue();
+  }
+
+  async function _pumpWaveDecodeQueue() {
+    if (_waveDecodingActive >= 2 || !_waveDecodeQueue.length) return;
+    const job = _waveDecodeQueue.shift();
+    if (!job) return;
+    if (_wavePeaksCache.has(job.src)) {
+      job.onReady(_wavePeaksCache.get(job.src));
+      _pumpWaveDecodeQueue();
+      return;
+    }
+    _waveDecodingActive++;
+    try {
+      const ctx = _getWaveAudioCtx();
+      if (!ctx) return;
+      const resp = await fetch(job.src);
+      if (!resp.ok) return;
+      const buf = await resp.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(buf.slice(0));
+      const ch0 = audioBuf.getChannelData(0);
+      const ch1 = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : null;
+      const bars = 150;
+      const blockSize = Math.max(1, Math.floor(ch0.length / bars));
+      const peaks = new Float32Array(bars);
+      let maxPeak = 0.001;
+      for (let i = 0; i < bars; i++) {
+        const start = i * blockSize;
+        const end = Math.min(ch0.length, start + blockSize);
+        const step = Math.max(1, Math.floor((end - start) / 64));
+        let sumSq = 0;
+        let cnt = 0;
+        let peak = 0;
+        for (let j = start; j < end; j += step) {
+          let v = Math.abs(ch0[j]);
+          if (ch1) v = Math.max(v, Math.abs(ch1[j]));
+          if (v > peak) peak = v;
+          sumSq += v * v;
+          cnt++;
+        }
+        const rms = cnt ? Math.sqrt(sumSq / cnt) : 0;
+        const val = peak * 0.65 + rms * 0.35;
+        peaks[i] = val;
+        if (val > maxPeak) maxPeak = val;
+      }
+      for (let i = 0; i < bars; i++) {
+        peaks[i] = Math.max(0.06, Math.min(1, peaks[i] / maxPeak));
+      }
+      const entry = { peaks, duration: audioBuf.duration };
+      _wavePeaksCache.set(job.src, entry);
+      job.onReady(entry);
+    } catch (e) {
+    } finally {
+      _waveDecodingActive--;
+      _pumpWaveDecodeQueue();
+    }
+  }
+
+  function _pauseOtherWavePlayers(exceptAudio) {
+    _waveInstances.forEach(inst => {
+      if (inst.audio && inst.audio !== exceptAudio && !inst.audio.paused) {
+        inst.audio.pause();
+      }
+    });
+  }
+
+  const _waveIntersectionObs = ("IntersectionObserver" in window)
+    ? new IntersectionObserver((entries) => {
+        for (const ent of entries) {
+          if (ent.isIntersecting && ent.target._waveStartDecode) {
+            ent.target._waveStartDecode();
+            _waveIntersectionObs.unobserve(ent.target);
+          }
+        }
+      }, { rootMargin: "220px" })
+    : null;
+
+  function mountWavePlayer(container, { audioEl = null, src = "", durationHint = 0 } = {}) {
+    if (!container || !src) return;
+    if (container._waveInst) {
+      container._waveInst.destroy();
+      container._waveInst = null;
+    }
+
+    const audio = audioEl || document.createElement("audio");
+    audio.preload = "metadata";
+    if (audio.getAttribute("src") !== src) audio.src = src;
+
+    const root = document.createElement("div");
+    root.className = "wave-player";
+    root.innerHTML = `
+      <div class="wp-main">
+        <button type="button" class="wp-play" title="Воспроизвести / Пауза">▶</button>
+        <div class="wp-wave-wrap" title="Кликни или потяни в любое место волны — воспроизведение сразу пойдёт оттуда">
+          <canvas class="wp-canvas"></canvas>
+          <div class="wp-hover-tip">0:00</div>
+        </div>
+      </div>
+      <div class="wp-controls">
+        <span class="wp-time">0:00 / ${durationHint > 0 ? formatMinSec(durationHint) : "--:--"}</span>
+        <div class="wp-right">
+          <button type="button" class="wp-mini-btn wp-rate" title="Скорость воспроизведения">1×</button>
+          <button type="button" class="wp-mini-btn wp-mute" title="Звук вкл/выкл">🔊</button>
+          <input type="range" class="wp-vol" min="0" max="1" step="0.05" value="${audio.volume ?? 1}" title="Громкость" />
+        </div>
+      </div>`;
+
+    container.innerHTML = "";
+    container.appendChild(root);
+    if (!audioEl) {
+      audio.style.display = "none";
+      root.appendChild(audio);
+    }
+
+    const playBtn = root.querySelector(".wp-play");
+    const waveWrap = root.querySelector(".wp-wave-wrap");
+    const canvas = root.querySelector(".wp-canvas");
+    const hoverTip = root.querySelector(".wp-hover-tip");
+    const timeEl = root.querySelector(".wp-time");
+    const rateBtn = root.querySelector(".wp-rate");
+    const muteBtn = root.querySelector(".wp-mute");
+    const volInp = root.querySelector(".wp-vol");
+
+    let peaks = null;
+    let decodedDur = Number(durationHint) || 0;
+    let hoverRatio = null;
+    let isDragging = false;
+    let dragRatio = null;
+    let pendingSeekRatio = null;
+    let rafId = null;
+    let destroyed = false;
+    const rates = [1, 1.25, 1.5, 0.75];
+    let rateIdx = 0;
+
+    const placeholderPeaks = new Float32Array(120);
+    for (let i = 0; i < 120; i++) {
+      placeholderPeaks[i] = 0.22 + 0.35 * Math.abs(Math.sin(i * 0.23) * Math.cos(i * 0.09));
+    }
+
+    const getDuration = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+      return decodedDur > 0 ? decodedDur : 0;
+    };
+
+    const getProgress = () => {
+      if (isDragging && dragRatio !== null) return dragRatio;
+      const d = getDuration();
+      if (!d) return 0;
+      return Math.max(0, Math.min(1, (audio.currentTime || 0) / d));
+    };
+
+    const updateTimeLabel = () => {
+      const d = getDuration();
+      const cur = (isDragging && dragRatio !== null && d) ? dragRatio * d : (audio.currentTime || 0);
+      timeEl.textContent = `${formatMinSec(cur)} / ${d > 0 ? formatMinSec(d) : "--:--"}`;
+    };
+
+    const draw = () => {
+      if (destroyed) return;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(10, Math.floor(rect.width));
+      const h = Math.max(10, Math.floor(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const isLight = document.body.classList.contains("theme-light");
+      const arr = peaks || placeholderPeaks;
+      const n = arr.length;
+      const prog = getProgress();
+      const gap = 1.5;
+      const barW = Math.max(1.5, (w - gap * (n - 1)) / n);
+      const midY = h * 0.5;
+      const maxBarH = h * 0.88;
+
+      const playedGrad = ctx.createLinearGradient(0, 0, w, 0);
+      playedGrad.addColorStop(0, isLight ? "#6b5cb8" : "#8b7ae0");
+      playedGrad.addColorStop(1, isLight ? "#5566c9" : "#6c7ee1");
+      const unplayedColor = peaks
+        ? (isLight ? "rgba(58, 64, 77, 0.22)" : "rgba(148, 163, 184, 0.27)")
+        : (isLight ? "rgba(58, 64, 77, 0.12)" : "rgba(148, 163, 184, 0.14)");
+      const hoverColor = isLight ? "rgba(107, 92, 184, 0.42)" : "rgba(139, 122, 224, 0.48)";
+
+      for (let i = 0; i < n; i++) {
+        const x = i * (barW + gap);
+        const ratio = (i + 0.5) / n;
+        const bh = Math.max(3, arr[i] * maxBarH);
+        const y = midY - bh / 2;
+        if (ratio <= prog) {
+          ctx.fillStyle = playedGrad;
+        } else if (hoverRatio !== null && ratio <= hoverRatio) {
+          ctx.fillStyle = hoverColor;
+        } else {
+          ctx.fillStyle = unplayedColor;
+        }
+        const r = Math.min(barW * 0.5, 2);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, y, barW, bh, r);
+        else ctx.rect(x, y, barW, bh);
+        ctx.fill();
+      }
+
+      if (prog > 0 || !audio.paused) {
+        const px = Math.max(1, Math.min(w - 1, prog * w));
+        ctx.fillStyle = isLight ? "#1f232b" : "#eceef2";
+        ctx.fillRect(px - 1, 2, 2, h - 4);
+      }
+
+      if (hoverRatio !== null && !isDragging) {
+        const hx = Math.max(0, Math.min(w, hoverRatio * w));
+        ctx.fillStyle = isLight ? "rgba(31, 35, 43, 0.35)" : "rgba(236, 238, 242, 0.42)";
+        ctx.fillRect(hx - 0.5, 0, 1, h);
+      }
+      ctx.restore();
+    };
+
+    const tick = () => {
+      if (destroyed) return;
+      updateTimeLabel();
+      draw();
+      if (!audio.paused && !audio.ended) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        rafId = null;
+      }
+    };
+
+    const seekAndPlay = (ratio, shouldPlay = true) => {
+      const clamped = Math.max(0, Math.min(0.998, ratio));
+      if (shouldPlay) _pauseOtherWavePlayers(audio);
+      if (audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = clamped * audio.duration;
+        pendingSeekRatio = null;
+        if (shouldPlay) audio.play().catch(() => {});
+        updateTimeLabel();
+        draw();
+      } else {
+        pendingSeekRatio = clamped;
+        audio.load();
+        if (shouldPlay) audio.play().catch(() => {});
+      }
+    };
+
+    const ratioFromEvent = (e) => {
+      const rect = waveWrap.getBoundingClientRect();
+      if (!rect.width) return 0;
+      return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    };
+
+    playBtn.onclick = () => {
+      if (audio.paused) {
+        _pauseOtherWavePlayers(audio);
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+    };
+
+    waveWrap.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { waveWrap.setPointerCapture(e.pointerId); } catch (err) {}
+      isDragging = true;
+      dragRatio = ratioFromEvent(e);
+      hoverRatio = dragRatio;
+      seekAndPlay(dragRatio, true);
+    });
+
+    waveWrap.addEventListener("pointermove", (e) => {
+      const r = ratioFromEvent(e);
+      hoverRatio = r;
+      const d = getDuration();
+      if (d > 0) {
+        hoverTip.textContent = formatMinSec(r * d);
+        hoverTip.style.left = `${Math.max(18, Math.min(waveWrap.clientWidth - 18, r * waveWrap.clientWidth))}px`;
+        hoverTip.style.display = "block";
+      }
+      if (isDragging) {
+        dragRatio = r;
+        if (audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0) {
+          audio.currentTime = Math.max(0, Math.min(audio.duration - 0.1, r * audio.duration));
+        }
+        updateTimeLabel();
+      }
+      draw();
+    });
+
+    const endDrag = (e) => {
+      if (!isDragging) return;
+      const r = ratioFromEvent(e);
+      isDragging = false;
+      dragRatio = null;
+      seekAndPlay(r, true);
+    };
+    waveWrap.addEventListener("pointerup", endDrag);
+    waveWrap.addEventListener("pointercancel", () => { isDragging = false; dragRatio = null; draw(); });
+    waveWrap.addEventListener("pointerleave", () => {
+      if (!isDragging) {
+        hoverRatio = null;
+        hoverTip.style.display = "none";
+        draw();
+      }
+    });
+
+    rateBtn.onclick = () => {
+      rateIdx = (rateIdx + 1) % rates.length;
+      audio.playbackRate = rates[rateIdx];
+      rateBtn.textContent = `${rates[rateIdx]}×`;
+    };
+
+    muteBtn.onclick = () => {
+      audio.muted = !audio.muted;
+      muteBtn.textContent = (audio.muted || audio.volume === 0) ? "🔇" : "🔊";
+    };
+
+    volInp.oninput = () => {
+      audio.volume = Number(volInp.value);
+      audio.muted = audio.volume === 0;
+      muteBtn.textContent = (audio.muted || audio.volume === 0) ? "🔇" : "🔊";
+    };
+
+    const onPlay = () => {
+      playBtn.textContent = "⏸";
+      root.classList.add("playing");
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    };
+    const onPause = () => {
+      playBtn.textContent = "▶";
+      root.classList.remove("playing");
+      updateTimeLabel();
+      draw();
+    };
+    const onLoadedMeta = () => {
+      if (pendingSeekRatio !== null && Number.isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = pendingSeekRatio * audio.duration;
+        pendingSeekRatio = null;
+      }
+      updateTimeLabel();
+      draw();
+    };
+    const onTimeUpdate = () => {
+      if (!rafId && !isDragging) {
+        updateTimeLabel();
+        draw();
+      }
+    };
+
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
+    audio.addEventListener("ended", onPause);
+    audio.addEventListener("loadedmetadata", onLoadedMeta);
+    audio.addEventListener("canplay", onLoadedMeta);
+    audio.addEventListener("timeupdate", onTimeUpdate);
+
+    let decodeStarted = false;
+    const startDecode = () => {
+      if (decodeStarted) return;
+      decodeStarted = true;
+      _enqueueWaveDecode(src, (entry) => {
+        if (destroyed) return;
+        peaks = entry.peaks;
+        if (entry.duration > 0) decodedDur = entry.duration;
+        updateTimeLabel();
+        draw();
+      });
+    };
+    root._waveStartDecode = startDecode;
+    if (_wavePeaksCache.has(src)) {
+      startDecode();
+    } else if (_waveIntersectionObs) {
+      _waveIntersectionObs.observe(root);
+    } else {
+      startDecode();
+    }
+
+    const inst = {
+      audio,
+      draw() {
+        draw();
+        if (!decodeStarted && canvas.getBoundingClientRect().width > 20) startDecode();
+      },
+      destroy() {
+        destroyed = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (_waveIntersectionObs) _waveIntersectionObs.unobserve(root);
+        audio.removeEventListener("play", onPlay);
+        audio.removeEventListener("pause", onPause);
+        audio.removeEventListener("ended", onPause);
+        audio.removeEventListener("loadedmetadata", onLoadedMeta);
+        audio.removeEventListener("canplay", onLoadedMeta);
+        audio.removeEventListener("timeupdate", onTimeUpdate);
+        _waveInstances.delete(inst);
+      },
+    };
+    _waveInstances.add(inst);
+    container._waveInst = inst;
+    requestAnimationFrame(draw);
+    return inst;
+  }
+
+  function upgradeWavePlayers(rootEl = document) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll(".wave-player-slot[data-audio-src]").forEach(slot => {
+      const src = slot.getAttribute("data-audio-src");
+      const dur = parseFloat(slot.getAttribute("data-duration") || "0") || 0;
+      if (src) mountWavePlayer(slot, { src, durationHint: dur });
+    });
+  }
+
+  window.redrawAllWavePlayers = () => {
+    _waveInstances.forEach(inst => inst.draw());
+  };
+  window.addEventListener("resize", () => {
+    if (window.redrawAllWavePlayers) window.redrawAllWavePlayers();
+  });
 
   window.addEventListener("resize", scheduleUniformHeightSync);
   document.addEventListener("keydown", (e) => {

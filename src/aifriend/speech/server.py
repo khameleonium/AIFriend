@@ -22,7 +22,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from aifriend import __version__
@@ -2069,13 +2069,18 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=f"Не удалось открыть папку: {exc}") from exc
 
     @app.get("/api/music/tracks/{track_id}/audio")
-    async def music_get_track_audio(track_id: str) -> Response:
+    async def music_get_track_audio(track_id: str) -> FileResponse:
         audio_path = music_gallery.get_audio_path(track_id)
         if not audio_path:
             raise HTTPException(status_code=404, detail="Трек не найден.")
-        ext = audio_path.suffix.lower()
-        media = "audio/mpeg" if ext == ".mp3" else ("audio/flac" if ext == ".flac" else "audio/wav")
-        return Response(content=audio_path.read_bytes(), media_type=media)
+        mime_map = {
+            ".mp3": "audio/mpeg",
+            ".flac": "audio/flac",
+            ".ogg": "audio/ogg",
+            ".m4a": "audio/mp4",
+        }
+        media = mime_map.get(audio_path.suffix.lower(), "audio/wav")
+        return FileResponse(audio_path, media_type=media, filename=audio_path.name)
 
     @app.delete("/api/music/tracks/{track_id}")
     async def music_delete_track(track_id: str) -> dict[str, str]:
