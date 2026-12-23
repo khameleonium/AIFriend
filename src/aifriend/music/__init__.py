@@ -17,6 +17,7 @@ from aifriend.music.styles import (
     MUSIC_STYLE_LIBRARY,
     STYLE_CATEGORIES,
     MusicStylePreset,
+    MusicStyleStore,
     list_music_styles,
     list_style_categories,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "AceStepClient",
     "MUSIC_STYLE_LIBRARY",
     "MusicStylePreset",
+    "MusicStyleStore",
     "MusicTrack",
     "MusicTrackGallery",
     "STYLE_BUILDER_CATALOG",

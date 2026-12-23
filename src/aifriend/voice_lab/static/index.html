@@ -1771,6 +1771,113 @@
     }
     .wp-mini-btn:hover { color: var(--text); border-color: var(--border-strong); filter: none; }
     .wp-vol { width: 60px; padding: 0; margin: 0; accent-color: var(--purple); cursor: pointer; }
+
+    /* ================= FAVORITES & SEND/EXPORT MODAL ================= */
+    .fav-btn {
+      padding: 4px 8px;
+      font-size: 0.85rem;
+      line-height: 1;
+      border-radius: 8px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      cursor: pointer;
+      transition: transform 0.12s, background 0.15s, border-color 0.15s;
+    }
+    .fav-btn:hover { transform: scale(1.06); border-color: rgba(244, 63, 94, 0.45); filter: none; }
+    .fav-btn.active {
+      background: rgba(244, 63, 94, 0.16);
+      border-color: rgba(244, 63, 94, 0.5);
+      color: #fb7185;
+    }
+    .send-modal-section {
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .send-modal-section-title { font-size: 0.8rem; font-weight: 700; color: var(--text-soft); }
+    .send-modal-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .send-modal-row input { flex: 1 1 220px; min-width: 0; }
+
+    /* ================= MULTI-SELECT & BULK TRACK TOOLBAR ================= */
+    .tracks-bulk-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 10px;
+      margin-bottom: 8px;
+      border-radius: 10px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+    }
+    .tracks-bulk-bar.has-selection {
+      border-color: rgba(139, 92, 246, 0.5);
+      background: rgba(139, 92, 246, 0.08);
+    }
+    .track-select-cb {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--purple);
+      cursor: pointer;
+      flex: 0 0 auto;
+      margin: 0;
+    }
+    .track-item.selected {
+      border-color: rgba(139, 92, 246, 0.65);
+      background: rgba(139, 92, 246, 0.08);
+    }
+    .btn-danger-soft {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .btn-danger-soft:hover {
+      background: rgba(239, 68, 68, 0.24);
+      border-color: rgba(239, 68, 68, 0.7);
+      filter: none;
+    }
+    body.theme-light .btn-danger-soft { color: #b91c1c; }
+
+    /* ================= STYLE TEMPLATE EDITOR & CUSTOM BADGE ================= */
+    .style-badge-custom {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    body.theme-light .style-badge-custom { color: #b45309; }
+    .se-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .se-field { margin-top: 8px; }
+    .se-grid .se-field { margin-top: 0; }
+    .se-field label {
+      display: block;
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .se-field input,
+    .se-field select,
+    .se-field textarea { width: 100%; }
   </style>
 </head>
 <body>
@@ -2188,6 +2295,8 @@
           <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('styleLibraryList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
             <span id="styleCountBadge" class="badge">...</span>
+            <button type="button" class="secondary" style="padding:5px 10px;font-size:0.78rem;" onclick="openStyleEditor(null, 'new')" title="Создать свой новый шаблон стиля и текста">➕ Новый шаблон</button>
+            <button type="button" id="customStylesFilterBtn" class="ghost" onclick="toggleCustomStylesFilter()" title="Показать только свои или изменённые шаблоны">⭐ Мои (0)</button>
             <button class="purple" style="padding:5px 11px;font-size:0.78rem;" onclick="openMusicStyleBuilder()" title="Собрать свой детальный стиль из жанров, вокала, дуэтов, хоров и инструментов">🧩 Конструктор стиля</button>
             <button class="ghost" onclick="mixRandomStyles()">🎲 Случайный микс</button>
           </div>
@@ -2204,12 +2313,29 @@
           <h2>📀 Галерея треков</h2>
           <button type="button" class="ghost card-expand-btn" onclick="toggleListExpand('tracksList', this)" title="Развернуть / свернуть высоту списка">⤢</button>
           <div class="card-tools">
+            <button type="button" id="favFilterBtn" class="ghost" onclick="toggleFavFilter()" title="Показать только понравившиеся треки">❤️ Избранные (0)</button>
+            <button type="button" class="ghost" onclick="openSendTrackModal(null)" title="Экспортировать все избранные треки в папку">📤 Экспорт ❤️</button>
             <button class="ghost" onclick="openStorageFolder('music')" title="Открыть папку с готовыми треками data/music/">📂 Папка</button>
             <button class="ghost" onclick="openStorageFolder('acestep_outputs')" title="Открыть папку остаточных файлов ACE-Step">🧹 Кэш</button>
             <button class="ghost" onclick="refreshMusic()" title="Обновить список треков">↻</button>
           </div>
         </div>
         <div class="card-body">
+          <div id="tracksBulkBar" class="tracks-bulk-bar">
+            <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:0.8rem;color:var(--text-soft);">
+              <input id="tracksSelectAllCb" type="checkbox" class="track-select-cb" onchange="toggleSelectAllTracks(this.checked)" />
+              <span>Выбрать все</span>
+              <span id="tracksSelectedBadge" class="badge">0 выбр.</span>
+            </label>
+            <div id="tracksBulkActions" style="display:none;gap:5px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="secondary" style="padding:4px 8px;font-size:0.74rem;" onclick="bulkFavoriteTracks(true)">❤️ В избранное</button>
+              <button type="button" class="secondary" style="padding:4px 8px;font-size:0.74rem;" onclick="bulkFavoriteTracks(false)">🤍 Убрать ❤️</button>
+              <button type="button" class="secondary" style="padding:4px 8px;font-size:0.74rem;" onclick="bulkExportTracks()">📁 В папку</button>
+              <button type="button" class="btn-danger-soft" style="padding:4px 8px;font-size:0.74rem;" onclick="bulkDeleteTracks()">🗑️ Удалить</button>
+              <button type="button" class="ghost" style="padding:4px 7px;font-size:0.74rem;" onclick="clearTrackSelection()" title="Снять выделение">✕</button>
+            </div>
+          </div>
+          <div id="tracksBulkStatus" style="margin-bottom:6px;"></div>
           <div id="tracksList" class="tracks-scroll small">Пока нет сгенерированных треков.</div>
         </div>
       </article>
@@ -4305,9 +4431,12 @@
         }
         const actRow = document.getElementById("musicPlayerActions");
         if (actRow) {
-          const dlName = (finT && finT.audio_filename) ? finT.audio_filename : `${finishedMusic.result_ref}.mp3`;
+          const dlName = (finT && (finT.download_filename || finT.audio_filename)) || `${finishedMusic.result_ref}.mp3`;
+          const isFav = Boolean(finT && finT.favorite);
           actRow.style.display = "flex";
           actRow.innerHTML = `
+            <button type="button" class="fav-btn ${isFav ? "active" : ""}" data-fav-id="${finishedMusic.result_ref}" onclick="toggleTrackFavorite('${finishedMusic.result_ref}')" title="${isFav ? "Убрать из избранного" : "Добавить в избранное"}">${isFav ? "❤️" : "🤍"}</button>
+            <button type="button" class="chip" onclick="openSendTrackModal('${finishedMusic.result_ref}')">📤 Отправить</button>
             <button type="button" class="chip" onclick="revealTrackFile('${finishedMusic.result_ref}')">📂 Показать в папке</button>
             <button type="button" class="chip" onclick="copyTrackPath('${finishedMusic.result_ref}')">📎 Скопировать путь</button>
             <a class="chip" style="text-decoration:none;" href="${audioUrl}" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
@@ -4333,9 +4462,12 @@
         }
         const actRow = document.getElementById("musicPlayerActions");
         if (actRow) {
-          const dlName = (finT && finT.audio_filename) ? finT.audio_filename : `${runningMusic.result_ref}.mp3`;
+          const dlName = (finT && (finT.download_filename || finT.audio_filename)) || `${runningMusic.result_ref}.mp3`;
+          const isFav = Boolean(finT && finT.favorite);
           actRow.style.display = "flex";
           actRow.innerHTML = `
+            <button type="button" class="fav-btn ${isFav ? "active" : ""}" data-fav-id="${runningMusic.result_ref}" onclick="toggleTrackFavorite('${runningMusic.result_ref}')" title="${isFav ? "Убрать из избранного" : "Добавить в избранное"}">${isFav ? "❤️" : "🤍"}</button>
+            <button type="button" class="chip" onclick="openSendTrackModal('${runningMusic.result_ref}')">📤 Отправить</button>
             <button type="button" class="chip" onclick="revealTrackFile('${runningMusic.result_ref}')">📂 Показать в папке</button>
             <button type="button" class="chip" onclick="copyTrackPath('${runningMusic.result_ref}')">📎 Скопировать путь</button>
             <a class="chip" style="text-decoration:none;" href="${audioUrl}" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
@@ -4737,9 +4869,203 @@
       cachedStyleCategories = resp.categories || [];
       cachedStyles = resp.styles || [];
       document.getElementById("styleCountBadge").textContent = `${cachedStyles.length} стилей`;
+      updateCustomStylesFilterBadge();
       renderStyleCategories();
       renderStyleLibrary();
     } catch (e) {}
+  }
+
+  let styleFilterCustomOnly = false;
+  let styleEditorMode = "new";
+  let styleEditorTargetId = null;
+
+  function _escStyle(v) {
+    return String(v ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function updateCustomStylesFilterBadge() {
+    const cnt = cachedStyles.filter(s => s.is_custom || s.is_modified).length;
+    const btn = document.getElementById("customStylesFilterBtn");
+    if (btn) {
+      btn.textContent = `⭐ Мои (${cnt})`;
+      btn.classList.toggle("active", styleFilterCustomOnly);
+    }
+  }
+
+  function toggleCustomStylesFilter() {
+    styleFilterCustomOnly = !styleFilterCustomOnly;
+    updateCustomStylesFilterBadge();
+    renderStyleLibrary();
+  }
+
+  function openStyleEditor(styleId, mode = "new") {
+    styleEditorMode = mode;
+    const modal = document.getElementById("styleEditorModal");
+    const titleEl = document.getElementById("styleEditorTitle");
+    const catSel = document.getElementById("seCategory");
+    const delBtn = document.getElementById("seDeleteResetBtn");
+    const statusEl = document.getElementById("styleEditorStatus");
+    if (statusEl) statusEl.innerHTML = "";
+
+    const cats = cachedStyleCategories.filter(c => c.id !== "all");
+    catSel.innerHTML = cats.map(c => `<option value="${_escStyle(c.id)}">${_escStyle(c.label)}</option>`).join("");
+
+    const s = styleId ? cachedStyles.find(x => x.id === styleId) : null;
+    if (s && (mode === "edit" || mode === "clone")) {
+      styleEditorTargetId = mode === "edit" ? s.id : null;
+      titleEl.textContent = mode === "edit"
+        ? `✏️ Редактирование шаблона: ${s.name}`
+        : `📋 Новый шаблон на основе: ${s.name}`;
+      document.getElementById("seName").value = mode === "clone" ? `Копия: ${s.name}` : (s.name || "");
+      catSel.value = cats.some(c => c.id === s.category) ? s.category : (cats[0]?.id || "fusion");
+      document.getElementById("seDesc").value = s.description || "";
+      document.getElementById("sePrompt").value = s.prompt || "";
+      document.getElementById("seLang").value = s.recommended_language || "auto";
+      document.getElementById("seBpm").value = s.bpm ?? 120;
+      document.getElementById("seDur").value = s.duration_sec ?? 205;
+      document.getElementById("seSteps").value = s.inference_steps ?? 10;
+      document.getElementById("seGuidance").value = s.guidance_scale ?? 8.0;
+      document.getElementById("seThinking").checked = Boolean(s.thinking);
+      document.getElementById("seTags").value = (s.tags || []).join(", ");
+      document.getElementById("seSampleIdea").value = s.sample_idea || "";
+      document.getElementById("seSampleTitle").value = s.sample_title || "";
+      document.getElementById("seSampleLyrics").value = s.sample_lyrics || "";
+
+      if (mode === "edit" && s.is_custom) {
+        delBtn.style.display = "inline-flex";
+        delBtn.textContent = "🗑️ Удалить шаблон";
+      } else if (mode === "edit" && s.is_modified) {
+        delBtn.style.display = "inline-flex";
+        delBtn.textContent = "↺ Сбросить к исходному";
+      } else {
+        delBtn.style.display = "none";
+      }
+    } else {
+      styleEditorTargetId = null;
+      styleEditorMode = "new";
+      titleEl.textContent = "➕ Новый шаблон стиля";
+      document.getElementById("seName").value = "";
+      catSel.value = cats[0]?.id || "fusion";
+      document.getElementById("seDesc").value = "";
+      document.getElementById("sePrompt").value = "";
+      document.getElementById("seLang").value = "auto";
+      document.getElementById("seBpm").value = 120;
+      document.getElementById("seDur").value = 205;
+      document.getElementById("seSteps").value = 10;
+      document.getElementById("seGuidance").value = 8.0;
+      document.getElementById("seThinking").checked = true;
+      document.getElementById("seTags").value = "";
+      document.getElementById("seSampleIdea").value = "";
+      document.getElementById("seSampleTitle").value = "";
+      document.getElementById("seSampleLyrics").value = "";
+      delBtn.style.display = "none";
+    }
+    modal.classList.add("open");
+  }
+
+  function closeStyleEditor() {
+    document.getElementById("styleEditorModal")?.classList.remove("open");
+  }
+
+  function fillStyleEditorFromComposer() {
+    const t = (document.getElementById("musicTitle")?.value || "").trim();
+    const p = (document.getElementById("musicPrompt")?.value || "").trim();
+    if (!document.getElementById("seName").value.trim() && t) {
+      document.getElementById("seName").value = t;
+    }
+    if (p) document.getElementById("sePrompt").value = p;
+    document.getElementById("seSampleTitle").value = t;
+    document.getElementById("seSampleLyrics").value = document.getElementById("musicLyrics")?.value || "";
+    document.getElementById("seSampleIdea").value = document.getElementById("musicIdea")?.value || "";
+    document.getElementById("seBpm").value = document.getElementById("musicBpm")?.value || 120;
+    document.getElementById("seDur").value = document.getElementById("musicDur")?.value || 205;
+    document.getElementById("seSteps").value = document.getElementById("musicSteps")?.value || 10;
+    document.getElementById("seGuidance").value = document.getElementById("musicGuidance")?.value || 8.0;
+    document.getElementById("seLang").value = document.getElementById("musicLang")?.value || "auto";
+    document.getElementById("seThinking").checked = Boolean(document.getElementById("musicThinking")?.checked);
+    document.getElementById("styleEditorStatus").innerHTML =
+      '<div class="ok-msg">📥 Параметры, промпт и текст скопированы из Композитора.</div>';
+  }
+
+  async function saveStyleEditor(applyAfter = false) {
+    const st = document.getElementById("styleEditorStatus");
+    const name = document.getElementById("seName").value.trim();
+    const prompt = document.getElementById("sePrompt").value.trim();
+    if (!name) { st.innerHTML = '<div class="err">Укажи название шаблона.</div>'; return; }
+    if (!prompt) { st.innerHTML = '<div class="err">Заполни промпт стиля.</div>'; return; }
+
+    const payload = {
+      name,
+      category: document.getElementById("seCategory").value || "fusion",
+      description: document.getElementById("seDesc").value.trim(),
+      prompt,
+      recommended_language: document.getElementById("seLang").value || "auto",
+      bpm: parseInt(document.getElementById("seBpm").value, 10) || 120,
+      duration_sec: parseInt(document.getElementById("seDur").value, 10) || 205,
+      inference_steps: parseInt(document.getElementById("seSteps").value, 10) || 10,
+      guidance_scale: parseFloat(document.getElementById("seGuidance").value) || 8.0,
+      thinking: Boolean(document.getElementById("seThinking").checked),
+      tags: document.getElementById("seTags").value.split(",").map(x => x.trim()).filter(Boolean),
+      sample_idea: document.getElementById("seSampleIdea").value.trim(),
+      sample_title: document.getElementById("seSampleTitle").value.trim(),
+      sample_lyrics: document.getElementById("seSampleLyrics").value,
+    };
+
+    const isEdit = styleEditorMode === "edit" && Boolean(styleEditorTargetId);
+    const url = isEdit
+      ? `/api/music/styles/${encodeURIComponent(styleEditorTargetId)}`
+      : "/api/music/styles";
+    try {
+      const resp = await fetch(url, {
+        method: isEdit ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        st.innerHTML = `<div class="err">❌ ${_escStyle(data.detail || "Не удалось сохранить шаблон")}</div>`;
+        return;
+      }
+      await loadMusicStyles();
+      closeStyleEditor();
+      if (applyAfter && data.style?.id) {
+        applyMusicStyle(data.style.id, true);
+      } else {
+        document.getElementById("musicGenStatus").innerHTML =
+          `<div class="ok-msg">💾 Шаблон «${_escStyle(data.style?.name || name)}» сохранён!</div>`;
+      }
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ Ошибка: ${_escStyle(e.message)}</div>`;
+    }
+  }
+
+  async function deleteOrResetStyleEditor() {
+    if (!styleEditorTargetId) return;
+    const s = cachedStyles.find(x => x.id === styleEditorTargetId);
+    if (!s) return;
+    const confirmText = s.is_custom
+      ? `Удалить свой шаблон «${s.name}»?`
+      : `Сбросить изменения шаблона «${s.name}» к исходному виду?`;
+    if (!window.confirm(confirmText)) return;
+    const st = document.getElementById("styleEditorStatus");
+    try {
+      const resp = await fetch(`/api/music/styles/${encodeURIComponent(styleEditorTargetId)}`, {
+        method: "DELETE",
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        st.innerHTML = `<div class="err">❌ ${_escStyle(data.detail || "Не удалось выполнить действие")}</div>`;
+        return;
+      }
+      await loadMusicStyles();
+      closeStyleEditor();
+      document.getElementById("musicGenStatus").innerHTML = data.action === "reset"
+        ? `<div class="ok-msg">↺ Шаблон «${_escStyle(s.name)}» сброшен к исходному виду.</div>`
+        : `<div class="ok-msg">🗑️ Шаблон «${_escStyle(s.name)}» удалён.</div>`;
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ Ошибка: ${_escStyle(e.message)}</div>`;
+    }
   }
 
   function renderStyleCategories() {
@@ -4936,6 +5262,7 @@
   function renderStyleLibrary() {
     const q = (document.getElementById("styleSearch").value || "").trim().toLowerCase();
     const list = cachedStyles.filter(s => {
+      if (styleFilterCustomOnly && !s.is_custom && !s.is_modified) return false;
       if (activeStyleCategory !== "all" && s.category !== activeStyleCategory) return false;
       if (!q) return true;
       const hay = [s.name, s.sample_title || "", s.description, s.prompt, ...(s.tags || [])].join(" ").toLowerCase();
@@ -4943,28 +5270,35 @@
     });
     const el = document.getElementById("styleLibraryList");
     if (!list.length) {
-      el.innerHTML = '<div class="small" style="padding:10px;">Ничего не найдено — попробуй другой запрос.</div>';
+      el.innerHTML = styleFilterCustomOnly
+        ? '<div class="small" style="padding:10px;">Пока нет своих или изменённых шаблонов. Нажми «➕ Новый шаблон» или «✏️ Править» на любом стиле!</div>'
+        : '<div class="small" style="padding:10px;">Ничего не найдено — попробуй другой запрос.</div>';
       return;
     }
     el.innerHTML = list.map(s => {
       const langLabel = s.recommended_language === "instrumental" ? "Инструментал" : `Язык: ${s.recommended_language}`;
+      const badge = s.is_custom
+        ? '<span class="style-badge-custom">⭐ Мой</span>'
+        : (s.is_modified ? '<span class="style-badge-custom">✏️ Изменён</span>' : "");
       return `
         <div class="style-card ${s.id === selectedStyleId ? "selected" : ""}">
           <div class="style-card-top">
-            <div class="style-title">${s.name}</div>
+            <div class="style-title">${_escStyle(s.name)}${badge}</div>
           </div>
-          <div class="style-desc">${s.description}</div>
+          <div class="style-desc">${_escStyle(s.description)}</div>
           <div class="style-meta">
             <span class="style-tag">${s.bpm} BPM</span>
             <span class="style-tag">⏱ ${formatMinSec(s.duration_sec)}</span>
             <span class="style-tag">${s.inference_steps} шагов</span>
-            <span class="style-tag">${langLabel}</span>
+            <span class="style-tag">${_escStyle(langLabel)}</span>
             ${s.thinking ? '<span class="style-tag purple">🧠 Thinking</span>' : ""}
           </div>
           <div class="style-actions">
-            <button onclick="applyMusicStyle('${s.id}', true)">Применить (со стихами)</button>
-            <button class="secondary" onclick="applyStyleLyricsOnly('${s.id}')" title="Подставить только готовый текст песни этого стиля">📝 Текст</button>
-            <button class="secondary" onclick="mixMusicStyle('${s.id}')">➕ Смешать</button>
+            <button onclick="applyMusicStyle('${_escStyle(s.id)}', true)">Применить (со стихами)</button>
+            <button class="secondary" onclick="applyStyleLyricsOnly('${_escStyle(s.id)}')" title="Подставить только готовый текст песни этого стиля">📝 Текст</button>
+            <button class="secondary" onclick="mixMusicStyle('${_escStyle(s.id)}')">➕ Смешать</button>
+            <button type="button" class="ghost" onclick="openStyleEditor('${_escStyle(s.id)}', 'edit')" title="Редактировать этот шаблон стиля и его текст">✏️ Править</button>
+            <button type="button" class="ghost" onclick="openStyleEditor('${_escStyle(s.id)}', 'clone')" title="Создать новый шаблон на основе этого стиля">📋 На основе</button>
           </div>
         </div>`;
     }).join("");
@@ -5324,7 +5658,16 @@
     const badge = document.getElementById("musicEngineBadge");
     const msg = document.getElementById("musicServerMsg");
     const startBtn = document.getElementById("startMusicBtn");
-    if (ms.running) {
+    const needsRestart = Boolean(ms.backend_outdated)
+      || !Array.isArray(ms.features)
+      || !ms.features.includes("stream_generation");
+    if (needsRestart) {
+      badge.textContent = "Нужен перезапуск";
+      badge.className = "badge";
+      msg.innerHTML =
+        '<span style="color:#f59e0b;font-weight:600;">⚠️ Код сервера обновился — перезапусти программу (START.bat / START.sh), чтобы заработали поток, избранное и пакетные действия!</span>';
+      msg.title = "Закрой окно консоли и запусти заново через START.bat / START.sh";
+    } else if (ms.running) {
       if (_musicBootPollTimer) { clearTimeout(_musicBootPollTimer); _musicBootPollTimer = null; }
       badge.textContent = "ACE-Step 1.5 готов";
       badge.className = "badge ok";
@@ -5365,6 +5708,9 @@
 
     const tracks = tr.tracks || [];
     cachedTracks = tracks;
+    const validIds = new Set(tracks.map(t => t.id));
+    selectedTrackIds = new Set([...selectedTrackIds].filter(id => validIds.has(id)));
+    updateFavCounts();
     const prevSrc = document.getElementById("musicSrcTrack").value;
     const prevRef = document.getElementById("musicRefTrack").value;
     const trackOpts = '<option value="">— Не выбран —</option>' + tracks.map(t =>
@@ -5375,11 +5721,402 @@
     if (prevSrc && tracks.some(t => t.id === prevSrc)) document.getElementById("musicSrcTrack").value = prevSrc;
     if (prevRef && tracks.some(t => t.id === prevRef)) document.getElementById("musicRefTrack").value = prevRef;
 
+    renderTracksGallery();
+  }
+
+  let trackFilterFavOnly = false;
+  let sendModalTrackId = null;
+  let selectedTrackIds = new Set();
+  let lastSelectedTrackIdx = -1;
+
+  function getVisibleTracks() {
+    return trackFilterFavOnly ? cachedTracks.filter(t => t.favorite) : cachedTracks;
+  }
+
+  function updateTrackSelectionUI() {
+    const visible = getVisibleTracks();
+    const selCount = selectedTrackIds.size;
+    const bar = document.getElementById("tracksBulkBar");
+    const badge = document.getElementById("tracksSelectedBadge");
+    const actions = document.getElementById("tracksBulkActions");
+    const allCb = document.getElementById("tracksSelectAllCb");
+    if (bar) bar.classList.toggle("has-selection", selCount > 0);
+    if (badge) badge.textContent = `${selCount} выбр.`;
+    if (actions) actions.style.display = selCount > 0 ? "flex" : "none";
+    if (allCb) {
+      const visSel = visible.filter(t => selectedTrackIds.has(t.id)).length;
+      allCb.checked = visible.length > 0 && visSel === visible.length;
+      allCb.indeterminate = visSel > 0 && visSel < visible.length;
+    }
+  }
+
+  function syncTrackSelectionDom() {
+    document.querySelectorAll("#tracksList .track-item[data-track-id]").forEach(el => {
+      const tid = el.getAttribute("data-track-id");
+      const isSel = selectedTrackIds.has(tid);
+      el.classList.toggle("selected", isSel);
+      const cb = el.querySelector(".track-select-cb");
+      if (cb) cb.checked = isSel;
+    });
+    updateTrackSelectionUI();
+  }
+
+  function onTrackSelectClick(event, id, idx) {
+    const checked = Boolean(event.target && event.target.checked);
+    const visible = getVisibleTracks();
+    if (event.shiftKey && lastSelectedTrackIdx >= 0 && lastSelectedTrackIdx < visible.length) {
+      const start = Math.min(lastSelectedTrackIdx, idx);
+      const end = Math.max(lastSelectedTrackIdx, idx);
+      for (let i = start; i <= end; i++) {
+        const tid = visible[i].id;
+        if (checked) selectedTrackIds.add(tid);
+        else selectedTrackIds.delete(tid);
+      }
+    } else {
+      if (checked) selectedTrackIds.add(id);
+      else selectedTrackIds.delete(id);
+    }
+    lastSelectedTrackIdx = idx;
+    syncTrackSelectionDom();
+  }
+
+  function toggleSelectAllTracks(checked) {
+    const visible = getVisibleTracks();
+    if (checked) visible.forEach(t => selectedTrackIds.add(t.id));
+    else visible.forEach(t => selectedTrackIds.delete(t.id));
+    lastSelectedTrackIdx = -1;
+    syncTrackSelectionDom();
+  }
+
+  function clearTrackSelection() {
+    selectedTrackIds.clear();
+    lastSelectedTrackIdx = -1;
+    syncTrackSelectionDom();
+  }
+
+  async function bulkDeleteTracks() {
+    const ids = Array.from(selectedTrackIds);
+    if (!ids.length) return;
+    if (!window.confirm(`Удалить выбранные треки (${ids.length} шт.)? Это действие нельзя отменить.`)) return;
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const st = document.getElementById("tracksBulkStatus");
+    try {
+      const resp = await fetch("/api/music/tracks/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track_ids: ids }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (st) st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Не удалось удалить треки")}</div>`;
+        return;
+      }
+      clearTrackSelection();
+      await refreshMusic();
+      if (st) st.innerHTML = `<div class="ok-msg">🗑️ Удалено треков: <b>${data.count ?? ids.length}</b>.</div>`;
+    } catch (e) {
+      if (st) st.innerHTML = `<div class="err">❌ Ошибка: ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function bulkFavoriteTracks(flag) {
+    const ids = Array.from(selectedTrackIds);
+    if (!ids.length) return;
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const st = document.getElementById("tracksBulkStatus");
+    try {
+      const resp = await fetch("/api/music/tracks/bulk-favorite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track_ids: ids, favorite: Boolean(flag) }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (st) st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Не удалось обновить избранное")}</div>`;
+        return;
+      }
+      const idSet = new Set(data.updated || ids);
+      cachedTracks.forEach(t => { if (idSet.has(t.id)) t.favorite = Boolean(flag); });
+      updateFavCounts();
+      document.querySelectorAll(".fav-btn[data-fav-id]").forEach(btn => {
+        const bid = btn.getAttribute("data-fav-id");
+        if (!idSet.has(bid)) return;
+        btn.classList.toggle("active", Boolean(flag));
+        btn.textContent = flag ? "❤️" : "🤍";
+        btn.title = flag ? "Убрать из избранного" : "Добавить в избранное";
+      });
+      if (trackFilterFavOnly) renderTracksGallery();
+      else updateTrackSelectionUI();
+      if (st) st.innerHTML = `<div class="ok-msg">${flag ? "❤️ Добавлено в избранное" : "🤍 Убрано из избранного"}: <b>${data.count ?? ids.length}</b>.</div>`;
+    } catch (e) {
+      if (st) st.innerHTML = `<div class="err">❌ Ошибка: ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function bulkExportTracks() {
+    const ids = Array.from(selectedTrackIds);
+    if (!ids.length) return;
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const st = document.getElementById("tracksBulkStatus");
+    try {
+      const resp = await fetch("/api/music/tracks/bulk-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track_ids: ids }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (st) st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Ошибка экспорта")}</div>`;
+        return;
+      }
+      if (st) st.innerHTML = `<div class="ok-msg">📁 Скопировано <b>${data.count ?? 0}</b> треков в <code>${esc(data.export_dir || "")}</code></div>`;
+    } catch (e) {
+      if (st) st.innerHTML = `<div class="err">❌ Ошибка: ${esc(e.message)}</div>`;
+    }
+  }
+
+  function toggleFavFilter() {
+    trackFilterFavOnly = !trackFilterFavOnly;
+    updateFavCounts();
+    renderTracksGallery();
+  }
+
+  function updateFavCounts() {
+    const favCount = cachedTracks.filter(t => t.favorite).length;
+    const btn = document.getElementById("favFilterBtn");
+    if (btn) {
+      btn.textContent = `❤️ Избранные (${favCount})`;
+      btn.classList.toggle("active", trackFilterFavOnly);
+    }
+  }
+
+  async function toggleTrackFavorite(id) {
+    try {
+      const resp = await fetch(`/api/music/tracks/${encodeURIComponent(id)}/favorite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const box = document.getElementById("musicGenStatus");
+        if (box) box.innerHTML = `<div class="err">❌ ${data.detail || "Не удалось обновить избранное"}</div>`;
+        return;
+      }
+      const t = cachedTracks.find(x => x.id === id);
+      if (t) t.favorite = Boolean(data.favorite);
+      updateFavCounts();
+      document.querySelectorAll(`.fav-btn[data-fav-id="${id}"]`).forEach(btn => {
+        btn.classList.toggle("active", Boolean(data.favorite));
+        btn.textContent = data.favorite ? "❤️" : "🤍";
+        btn.title = data.favorite ? "Убрать из избранного" : "Добавить в избранное";
+      });
+      if (trackFilterFavOnly) renderTracksGallery();
+    } catch (e) {
+      const box = document.getElementById("musicGenStatus");
+      if (box) box.innerHTML = `<div class="err">❌ Ошибка: ${e.message}</div>`;
+    }
+  }
+
+  async function openSendTrackModal(trackId) {
+    sendModalTrackId = trackId || null;
+    const modal = document.getElementById("sendTrackModal");
+    const titleEl = document.getElementById("sendModalTitle");
+    const fileEl = document.getElementById("sendModalFilePreview");
+    const singleSec = document.getElementById("sendModalSingleSection");
+    const exportSingleBtn = document.getElementById("sendModalExportSingleBtn");
+    const dlLink = document.getElementById("sendModalDownloadLink");
+    const statusEl = document.getElementById("sendModalStatus");
+    if (statusEl) statusEl.innerHTML = "";
+    const t = sendModalTrackId ? cachedTracks.find(x => x.id === sendModalTrackId) : null;
+    if (t) {
+      const dlName = t.download_filename || t.audio_filename || `${t.id}.mp3`;
+      if (titleEl) titleEl.textContent = `📤 Отправить: ${t.title}`;
+      if (fileEl) fileEl.textContent = dlName;
+      if (singleSec) singleSec.style.display = "flex";
+      if (exportSingleBtn) exportSingleBtn.style.display = "inline-flex";
+      if (dlLink) {
+        dlLink.href = `/api/music/tracks/${encodeURIComponent(t.id)}/audio`;
+        dlLink.setAttribute("download", dlName);
+      }
+    } else {
+      const favCount = cachedTracks.filter(x => x.favorite).length;
+      if (titleEl) titleEl.textContent = `📤 Экспорт избранных (${favCount})`;
+      if (fileEl) fileEl.textContent = `Будут скопированы все треки с ❤️ (${favCount} шт.)`;
+      if (singleSec) singleSec.style.display = "none";
+      if (exportSingleBtn) exportSingleBtn.style.display = "none";
+    }
+    const shareBtn = document.getElementById("sendModalWebShareBtn");
+    if (shareBtn) {
+      shareBtn.style.display = (t && navigator.share) ? "inline-flex" : "none";
+    }
+    modal.classList.add("open");
+    try {
+      const cfg = await fetch("/api/music/export/config").then(r => r.json());
+      const inp = document.getElementById("exportDirInput");
+      if (inp && cfg.export_dir) inp.value = cfg.export_dir;
+    } catch (e) {}
+  }
+
+  function closeSendTrackModal() {
+    const modal = document.getElementById("sendTrackModal");
+    if (modal) modal.classList.remove("open");
+  }
+
+  async function copyTrackFileClipboard() {
+    if (!sendModalTrackId) return;
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const st = document.getElementById("sendModalStatus");
+    st.innerHTML = '<div class="small">⏳ Копирую файл в буфер обмена...</div>';
+    try {
+      const resp = await fetch(`/api/music/tracks/${encodeURIComponent(sendModalTrackId)}/copy-file`, { method: "POST" });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Не удалось скопировать файл")}</div>`;
+        return;
+      }
+      st.innerHTML = `<div class="ok-msg">✅ Файл <code>${esc(data.filename || "")}</code> скопирован! Нажми <b>Ctrl+V</b> в Telegram, MAX, WhatsApp, Discord или почте.</div>`;
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ Ошибка: ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function shareTrackNative() {
+    if (!sendModalTrackId) return;
+    const t = cachedTracks.find(x => x.id === sendModalTrackId);
+    if (!t) return;
+    const st = document.getElementById("sendModalStatus");
+    const dlName = t.download_filename || t.audio_filename || `${t.id}.mp3`;
+    try {
+      st.innerHTML = '<div class="small">⏳ Подготовка файла...</div>';
+      const resp = await fetch(`/api/music/tracks/${encodeURIComponent(t.id)}/audio`);
+      const blob = await resp.blob();
+      const file = new File([blob], dlName, { type: blob.type || "audio/mpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: t.title, files: [file] });
+        st.innerHTML = '<div class="ok-msg">✅ Меню «Поделиться» открыто.</div>';
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: t.title, text: dlName });
+        st.innerHTML = '<div class="ok-msg">✅ Поделились заголовком (браузер не поддерживает передачу файла напрямую).</div>';
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") { st.innerHTML = ""; return; }
+    }
+    await copyTrackFileClipboard();
+  }
+
+  async function saveExportDirConfig() {
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const inp = document.getElementById("exportDirInput");
+    const st = document.getElementById("sendModalStatus");
+    const val = (inp?.value || "").trim();
+    if (!val) { st.innerHTML = '<div class="err">Укажи путь к папке.</div>'; return null; }
+    const resp = await fetch("/api/music/export/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ export_dir: val }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Ошибка сохранения пути")}</div>`;
+      return null;
+    }
+    if (inp) inp.value = data.export_dir;
+    st.innerHTML = `<div class="ok-msg">💾 Папка сохранена: <code>${esc(data.export_dir)}</code></div>`;
+    return data.export_dir;
+  }
+
+  async function pickExportFolderUI() {
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const st = document.getElementById("sendModalStatus");
+    try {
+      const resp = await fetch("/api/music/export/pick-folder", { method: "POST" });
+      const data = await resp.json().catch(() => ({}));
+      if (data.export_dir) document.getElementById("exportDirInput").value = data.export_dir;
+      if (data.ok && !data.cancelled) {
+        st.innerHTML = `<div class="ok-msg">📂 Выбрана папка: <code>${esc(data.export_dir)}</code></div>`;
+      }
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function openExportFolderUI() {
+    const val = (document.getElementById("exportDirInput")?.value || "").trim();
+    await fetch("/api/music/export/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ export_dir: val || null }),
+    });
+  }
+
+  async function exportSingleTrackUI() {
+    if (!sendModalTrackId) return;
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const val = (document.getElementById("exportDirInput")?.value || "").trim();
+    const st = document.getElementById("sendModalStatus");
+    try {
+      const resp = await fetch(`/api/music/tracks/${encodeURIComponent(sendModalTrackId)}/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ export_dir: val || null }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Не удалось экспортировать трек")}</div>`;
+        return;
+      }
+      st.innerHTML = `<div class="ok-msg">✅ Скопировано: <code>${esc(data.path || data.filename)}</code></div>`;
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function exportAllFavoritesUI() {
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const val = (document.getElementById("exportDirInput")?.value || "").trim();
+    const st = document.getElementById("sendModalStatus");
+    try {
+      const resp = await fetch("/api/music/export/favorites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ export_dir: val || null }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        st.innerHTML = `<div class="err">❌ ${esc(data.detail || "Ошибка экспорта")}</div>`;
+        return;
+      }
+      if (!data.count) {
+        st.innerHTML = `<div class="small">ℹ️ ${esc(data.message || "Нет избранных треков.")}</div>`;
+        return;
+      }
+      st.innerHTML = `<div class="ok-msg">✅ Экспортировано ${data.count} избранн. треков в <code>${esc(data.export_dir)}</code></div>`;
+    } catch (e) {
+      st.innerHTML = `<div class="err">❌ ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function revealModalTrack() {
+    if (sendModalTrackId) await revealTrackFile(sendModalTrackId);
+  }
+
+  async function copyModalTrackPath() {
+    if (sendModalTrackId) await copyTrackPath(sendModalTrackId);
+  }
+
+  function renderTracksGallery() {
+    const tracks = getVisibleTracks();
     const esc = (v) => String(v ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     document.getElementById("tracksList").innerHTML = tracks.length
-      ? tracks.map(t => {
+      ? tracks.map((t, idx) => {
+        const isSel = selectedTrackIds.has(t.id);
         const recipeJson = esc(JSON.stringify(t.recipe || t, null, 2));
+        const dlName = t.download_filename || t.audio_filename || `${t.id}.mp3`;
         const tsLabel = t.time_signature ? (t.time_signature.includes("/") ? t.time_signature : `${t.time_signature}/4`) : "";
         const modeMap = { repaint: "⏩/🎨 Правка", cover: "🎭 Кавер", "cover-nofsq": "🎭 Точный кавер" };
         const tags = [
@@ -5398,17 +6135,23 @@
           `<span class="recipe-tag">${esc((t.audio_format || "mp3").toUpperCase())}</span>`,
         ].filter(Boolean).join("");
         return `
-        <div class="track-item">
+        <div class="track-item ${isSel ? "selected" : ""}" data-track-id="${esc(t.id)}">
           <div class="track-head">
-            <div style="min-width:0;">
-              <strong>${esc(t.title)}</strong>
-              <div class="recipe-tags">${tags}</div>
+            <div style="min-width:0;display:flex;align-items:flex-start;gap:8px;">
+              <input type="checkbox" class="track-select-cb" data-track-cb="${esc(t.id)}" ${isSel ? "checked" : ""} onclick="onTrackSelectClick(event, '${esc(t.id)}', ${idx})" style="margin-top:3px;" title="Выделить трек (Shift+клик — диапазон)" />
+              <div style="min-width:0;">
+                <strong>${esc(t.title)}</strong>
+                <div class="recipe-tags">${tags}</div>
+              </div>
             </div>
-            <div style="display:flex;gap:5px;flex-shrink:0;align-items:center;">
-              <a class="tab-btn" style="padding:4px 8px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${esc(t.audio_filename)}" title="Скачать аудио">⬇</a>
+            <div style="display:flex;gap:5px;flex-shrink:0;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+              <button type="button" class="fav-btn ${t.favorite ? "active" : ""}" data-fav-id="${esc(t.id)}" onclick="toggleTrackFavorite('${esc(t.id)}')" title="${t.favorite ? "Убрать из избранного" : "Добавить в избранное"}">${t.favorite ? "❤️" : "🤍"}</button>
+              <button type="button" class="tab-btn" style="padding:4px 8px;font-size:0.78rem;" onclick="openSendTrackModal('${esc(t.id)}')" title="Скопировать файл (Ctrl+V), поделиться или отправить в папку">📤 Отправить</button>
+              <a class="tab-btn" style="padding:4px 8px;font-size:0.78rem;" href="/api/music/tracks/${t.id}/audio" download="${esc(dlName)}" title="Скачать аудио">⬇</a>
               <details class="track-menu">
                 <summary title="Действия с треком">⋯</summary>
                 <div class="track-menu-pop">
+                  <button type="button" onclick="openSendTrackModal('${t.id}'); this.closest('details').open=false;">📤 Отправить / Экспорт</button>
                   <button type="button" onclick="openTrackInMode('${t.id}', 'extend'); this.closest('details').open=false;">⏩ Продолжить трек</button>
                   <button type="button" onclick="openTrackInMode('${t.id}', 'repaint'); this.closest('details').open=false;">🎨 Перерисовать участок</button>
                   <button type="button" onclick="openTrackInMode('${t.id}', 'cover'); this.closest('details').open=false;">🎭 Кавер / Ремикс</button>
@@ -5430,8 +6173,11 @@
           </details>
         </div>`;
       }).join("")
-      : "Пока нет сгенерированных треков.";
+      : (trackFilterFavOnly
+        ? "Пока нет избранных треков. Нажми 🤍 на понравившемся треке!"
+        : "Пока нет сгенерированных треков.");
     upgradeWavePlayers(document.getElementById("tracksList"));
+    updateTrackSelectionUI();
   }
 
   function randomizeMusicSeed() {
@@ -5682,9 +6428,14 @@
         return;
       }
       keepLockedForBackground = true;
-      status.innerHTML = streamCount > 1
-        ? `<div class="ok-msg">🔁 Поток запущен: <strong>${streamCount} трек(ов)</strong> подряд с разными seed! Каждый готовый трек сразу сохраняется в галерее.</div>`
-        : `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
+      const confirmedStream = Number(data.stream_count || 1);
+      if (streamCount > 1 && confirmedStream < streamCount) {
+        status.innerHTML = `<div class="err">⚠️ Сервер запущен со старой версией кода и не подтвердил поток (запущен 1 трек вместо ${streamCount}). Закрой консоль программы и запусти заново (START.bat / START.sh)!</div>`;
+      } else {
+        status.innerHTML = streamCount > 1
+          ? `<div class="ok-msg">🔁 Поток запущен: <strong>${streamCount} трек(ов)</strong> подряд с разными seed! Каждый готовый трек сразу сохраняется в галерее.</div>`
+          : `<div class="ok-msg">🎵 Задача принята сервером (🌱 seed=${data.seed})! Следи за прогрессом в верхней панели — параметры автоматически сохранятся в карточке трека.</div>`;
+      }
       await pollActivity();
     } catch (e) {
       status.innerHTML = `<div class="err">${formatFetchException(e, "генерация музыки")}</div>`;
@@ -10825,9 +11576,15 @@
   window.addEventListener("resize", scheduleUniformHeightSync);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      const styleModal = document.getElementById("styleEditorModal");
+      const sendModal = document.getElementById("sendTrackModal");
       const partPicker = document.getElementById("participantPickerModal");
       const chatPicker = document.getElementById("chatPickerModal");
-      if (partPicker && partPicker.classList.contains("open")) {
+      if (styleModal && styleModal.classList.contains("open")) {
+        closeStyleEditor();
+      } else if (sendModal && sendModal.classList.contains("open")) {
+        closeSendTrackModal();
+      } else if (partPicker && partPicker.classList.contains("open")) {
         closeParticipantPickerModal();
       } else if (chatPicker && chatPicker.classList.contains("open")) {
         closeChatPickerModal();
@@ -10855,5 +11612,148 @@
   connectInlineHUD();
   setInterval(pollActivity, 2000);
 </script>
+<div id="sendTrackModal" class="modal-backdrop" style="z-index:260;" onclick="if(event.target===this) closeSendTrackModal()">
+  <div class="modal-card" style="max-width:560px;border-color:var(--border-strong);">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+      <strong id="sendModalTitle" style="font-size:1rem;">📤 Отправить трек</strong>
+      <button type="button" class="ghost" style="padding:4px 9px;" onclick="closeSendTrackModal()">✕</button>
+    </div>
+    <div class="small" style="margin-top:6px;word-break:break-all;">Имя файла: <code id="sendModalFilePreview">—</code></div>
+
+    <div id="sendModalSingleSection" class="send-modal-section">
+      <div class="send-modal-section-title">1. В мессенджер или другое приложение</div>
+      <div class="send-modal-row">
+        <button type="button" class="purple" onclick="copyTrackFileClipboard()">📋 Скопировать файл для вставки (Ctrl+V)</button>
+        <button type="button" id="sendModalWebShareBtn" class="secondary" onclick="shareTrackNative()">🌐 Системное «Поделиться»</button>
+      </div>
+      <div class="small">После копирования нажми <b>Ctrl+V</b> в чате Telegram, MAX, WhatsApp, Discord или в письме.</div>
+      <div class="send-modal-row" style="margin-top:2px;">
+        <button type="button" class="ghost" onclick="revealModalTrack()">📂 Показать в папке</button>
+        <button type="button" class="ghost" onclick="copyModalTrackPath()">📎 Скопировать путь</button>
+        <a id="sendModalDownloadLink" class="chip" style="text-decoration:none;" href="#" download>⬇ Скачать</a>
+      </div>
+    </div>
+
+    <div class="send-modal-section">
+      <div class="send-modal-section-title">2. Экспорт в папку на ПК (телефон / плеер / облако)</div>
+      <div class="send-modal-row">
+        <input id="exportDirInput" type="text" placeholder="Путь к папке экспорта..." />
+        <button type="button" class="secondary" onclick="pickExportFolderUI()">📂 Выбрать</button>
+        <button type="button" class="ghost" onclick="openExportFolderUI()">Открыть</button>
+        <button type="button" class="ghost" onclick="saveExportDirConfig()">Сохранить</button>
+      </div>
+      <div class="send-modal-row">
+        <button type="button" id="sendModalExportSingleBtn" class="secondary" onclick="exportSingleTrackUI()">📁 Отправить этот трек</button>
+        <button type="button" class="secondary" onclick="exportAllFavoritesUI()">❤️ Экспортировать все избранные</button>
+      </div>
+    </div>
+
+    <div id="sendModalStatus" style="margin-top:8px;"></div>
+  </div>
+</div>
+<div id="styleEditorModal" class="modal-backdrop" style="z-index:265;" onclick="if(event.target===this) closeStyleEditor()">
+  <div class="modal-card" style="max-width:720px;border-color:var(--border-strong);">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong id="styleEditorTitle" style="font-size:1rem;">➕ Новый шаблон стиля</strong>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button type="button" class="secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="fillStyleEditorFromComposer()" title="Подтянуть текущий промпт, текст и параметры из Композитора">📥 Из Композитора</button>
+        <button type="button" class="ghost" style="padding:4px 9px;" onclick="closeStyleEditor()">✕</button>
+      </div>
+    </div>
+
+    <div class="se-grid">
+      <div class="se-field">
+        <label for="seName">Название шаблона</label>
+        <input id="seName" type="text" placeholder="Например: Ночной Пост-Панк (мой)" />
+      </div>
+      <div class="se-field">
+        <label for="seCategory">Категория</label>
+        <select id="seCategory"></select>
+      </div>
+    </div>
+
+    <div class="se-field">
+      <label for="seDesc">Краткое описание</label>
+      <input id="seDesc" type="text" placeholder="Чем хорош этот стиль и какой вокал..." />
+    </div>
+
+    <div class="se-field">
+      <label for="sePrompt">Промпт стиля (для модели)</label>
+      <textarea id="sePrompt" rows="3" placeholder="atmospheric post-punk, strictly clean deep baritone vocals..."></textarea>
+    </div>
+
+    <div class="se-grid">
+      <div class="se-field">
+        <label for="seLang">Язык вокала</label>
+        <select id="seLang">
+          <option value="auto">auto</option>
+          <option value="ru">ru</option>
+          <option value="en">en</option>
+          <option value="ja">ja</option>
+          <option value="de">de</option>
+          <option value="es">es</option>
+          <option value="fr">fr</option>
+          <option value="zh">zh</option>
+          <option value="ko">ko</option>
+          <option value="instrumental">instrumental</option>
+        </select>
+      </div>
+      <div class="se-field">
+        <label for="seBpm">BPM (30–300)</label>
+        <input id="seBpm" type="number" min="30" max="300" value="120" />
+      </div>
+      <div class="se-field">
+        <label for="seDur">Длительность (сек.)</label>
+        <input id="seDur" type="number" min="10" max="240" value="205" />
+      </div>
+      <div class="se-field">
+        <label for="seSteps">Шаги (4–50)</label>
+        <input id="seSteps" type="number" min="4" max="50" value="10" />
+      </div>
+      <div class="se-field">
+        <label for="seGuidance">Guidance (1–15)</label>
+        <input id="seGuidance" type="number" min="1" max="15" step="0.5" value="8.0" />
+      </div>
+      <div class="se-field" style="display:flex;align-items:flex-end;padding-bottom:6px;">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0;color:var(--text-soft);">
+          <input id="seThinking" type="checkbox" style="width:auto;" checked />
+          <span>🧠 Thinking</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="se-grid">
+      <div class="se-field">
+        <label for="seTags">Теги (через запятую)</label>
+        <input id="seTags" type="text" placeholder="рок, ночь, чистый вокал" />
+      </div>
+      <div class="se-field">
+        <label for="seSampleIdea">Идея песни (для ИИ-автора текста)</label>
+        <input id="seSampleIdea" type="text" placeholder="О чём песня..." />
+      </div>
+    </div>
+
+    <div class="se-field">
+      <label for="seSampleTitle">Название примера песни</label>
+      <input id="seSampleTitle" type="text" placeholder="Название трека-примера" />
+    </div>
+
+    <div class="se-field">
+      <label for="seSampleLyrics">Текст песни (пример шаблона)</label>
+      <textarea id="seSampleLyrics" rows="6" placeholder="[verse]&#10;...&#10;&#10;[chorus]&#10;..."></textarea>
+    </div>
+
+    <div id="styleEditorStatus" style="margin-top:8px;"></div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
+      <button type="button" id="seDeleteResetBtn" class="btn-danger-soft" style="display:none;padding:6px 12px;" onclick="deleteOrResetStyleEditor()">🗑️ Удалить шаблон</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto;">
+        <button type="button" class="ghost" onclick="closeStyleEditor()">Отмена</button>
+        <button type="button" class="secondary" onclick="saveStyleEditor(false)">💾 Сохранить</button>
+        <button type="button" class="purple" onclick="saveStyleEditor(true)">💾 Сохранить и применить</button>
+      </div>
+    </div>
+  </div>
+</div>
 </body>
 </html>

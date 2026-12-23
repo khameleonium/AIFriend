@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import tempfile
+import time
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -41,11 +42,11 @@ from aifriend.jarvis_bridge import WEB_SEARCH_ENGINES
 from aifriend.music import (
     SUPPORTED_MUSIC_LANGUAGES,
     AceStepClient,
+    MusicStyleStore,
     MusicTrackGallery,
     generate_song_lyrics_with_ollama,
     get_style_builder_catalog,
     humanize_acestep_progress,
-    list_music_styles,
     list_style_categories,
 )
 from aifriend.pc_control import (
@@ -155,6 +156,41 @@ class StudioPresetPayload(BaseModel):
     name: str = Field(..., min_length=1)
     kind: Literal["voice", "music"]
     config: dict[str, Any]
+
+
+class TrackFavoritePayload(BaseModel):
+    favorite: bool | None = None
+
+
+class ExportConfigPayload(BaseModel):
+    export_dir: str = Field(..., min_length=1)
+
+
+class ExportActionPayload(BaseModel):
+    export_dir: str | None = None
+
+
+class TrackBulkActionPayload(BaseModel):
+    track_ids: list[str] = Field(..., min_length=1)
+    favorite: bool | None = None
+    export_dir: str | None = None
+
+
+class MusicStyleUpsertPayload(BaseModel):
+    name: str = Field(..., min_length=1)
+    category: str = "fusion"
+    description: str = ""
+    prompt: str = Field(..., min_length=1)
+    recommended_language: str = "auto"
+    bpm: int = Field(default=120, ge=30, le=300)
+    duration_sec: int = Field(default=205, ge=10, le=240)
+    inference_steps: int = Field(default=10, ge=4, le=50)
+    guidance_scale: float = Field(default=8.0, ge=1.0, le=15.0)
+    thinking: bool = True
+    tags: list[str] = Field(default_factory=list)
+    sample_idea: str = ""
+    sample_title: str = ""
+    sample_lyrics: str = ""
 
 
 class SetupInstallPayload(BaseModel):
@@ -430,6 +466,12 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     from aifriend.audio.voice_loop import VoiceAssistantLoop, VoiceEvent
 
     cfg = settings or load_settings()
+    server_started_at = time.time()
+    _watched_music_code = [
+        Path(__file__).resolve(),
+        Path(__file__).resolve().parents[1] / "music" / "client.py",
+        Path(__file__).resolve().parents[1] / "music" / "styles.py",
+    ]
     paths = configure_portable_env(cfg)
 
     stt_mgr = STTManager(cfg)
@@ -440,6 +482,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     data_dir = cfg.resolve_path(cfg.app.data_dir)
     music_dir = data_dir / "music"
     music_gallery = MusicTrackGallery(music_dir)
+    style_store = MusicStyleStore(data_dir)
     music_client = AceStepClient(cfg)
     memory_guardian = MemoryGuardian(
         vram_mgr=vram_mgr,
@@ -548,6 +591,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     app.state.vram_mgr = vram_mgr
     app.state.hud_hub = hud_hub
     app.state.music_gallery = music_gallery
+    app.state.style_store = style_store
     app.state.music_client = music_client
     app.state.activity = activity
     app.state.studio_store = studio_store
@@ -1885,11 +1929,42 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         progress_pct=round(base_pct, 1),
                     )
+                    poll_errors = 0
+                    track_started = time.monotonic()
                     while True:
                         await asyncio.sleep(2.0)
                         if activity.is_cancelled(stream_id):
                             return
-                        res = await music_client.poll_task(ace_tid, music_gallery)
+                        if time.monotonic() - track_started > 1800.0:
+                            failed_count += 1
+                            last_error = "Таймаут ожидания трека (>30 мин)"
+                            activity.update(
+                                stream_id,
+                                detail=(
+                                    f"⚠️ Трек {idx}/{total}: таймаут (>30 мин) — "
+                                    "перехожу к следующему..."
+                                ),
+                                progress_pct=round((idx / total) * 100.0, 1),
+                            )
+                            break
+                        try:
+                            res = await music_client.poll_task(ace_tid, music_gallery)
+                            poll_errors = 0
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            poll_errors += 1
+                            if poll_errors <= 6:
+                                activity.update(
+                                    stream_id,
+                                    detail=(
+                                        f"⚠️ Трек {idx}/{total}: временный сбой опроса "
+                                        f"({poll_errors}/6), повторяю..."
+                                    ),
+                                )
+                                await asyncio.sleep(3.0)
+                                continue
+                            raise
                         st = res.get("status")
                         if st == "running":
                             prog = res.get("progress_pct")
@@ -1930,9 +2005,13 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                         err_msg = str(res.get("error") or "Ошибка генерации музыки")
                         failed_count += 1
                         last_error = err_msg
+                        short_err = err_msg.replace("\n", " ").strip()[:120]
                         activity.update(
                             stream_id,
-                            detail=f"⚠️ Трек {idx}/{total} не удался — перехожу к следующему...",
+                            detail=(
+                                f"⚠️ Трек {idx}/{total} не удался ({short_err}) — "
+                                "перехожу к следующему..."
+                            ),
                             progress_pct=round((idx / total) * 100.0, 1),
                         )
                         break
@@ -1941,9 +2020,13 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
                 except Exception as exc:
                     failed_count += 1
                     last_error = str(exc)
+                    short_err = str(exc).replace("\n", " ").strip()[:120]
                     activity.update(
                         stream_id,
-                        detail=f"⚠️ Ошибка на треке {idx}/{total} — продолжаю поток...",
+                        detail=(
+                            f"⚠️ Ошибка на треке {idx}/{total} ({short_err}) — "
+                            "продолжаю поток..."
+                        ),
                         progress_pct=round((idx / total) * 100.0, 1),
                     )
                     if idx < total:
@@ -1988,8 +2071,32 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return {
             "categories": list_style_categories(),
-            "styles": list_music_styles(category=category, query=q),
+            "styles": style_store.list_styles(category=category, query=q),
         }
+
+    @app.post("/api/music/styles")
+    async def music_create_style(payload: MusicStyleUpsertPayload) -> dict[str, Any]:
+        created = style_store.create_style(payload.model_dump())
+        return {"ok": True, "style": created}
+
+    @app.put("/api/music/styles/{style_id}")
+    async def music_update_style(
+        style_id: str, payload: MusicStyleUpsertPayload
+    ) -> dict[str, Any]:
+        updated = style_store.update_style(style_id, payload.model_dump())
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Шаблон стиля не найден.")
+        return {"ok": True, "style": updated}
+
+    @app.delete("/api/music/styles/{style_id}")
+    async def music_delete_style(style_id: str) -> dict[str, Any]:
+        res = style_store.delete_or_reset_style(style_id)
+        if res is None:
+            raise HTTPException(
+                status_code=404, detail="Нельзя удалить исходный неизменённый шаблон."
+            )
+        action, restored = res
+        return {"ok": True, "action": action, "id": style_id, "style": restored}
 
     @app.get("/api/music/builder-options")
     async def music_builder_options() -> dict[str, Any]:
@@ -2009,6 +2116,17 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             "install_dir": str(music_client.install_dir),
             "checkpoints_dir": str(music_client.checkpoints_dir),
             "languages": [{"id": k, "label": v} for k, v in SUPPORTED_MUSIC_LANGUAGES],
+            "features": [
+                "stream_generation",
+                "favorites",
+                "send_export",
+                "bulk_actions",
+                "style_editor",
+            ],
+            "backend_outdated": any(
+                p.is_file() and p.stat().st_mtime > server_started_at + 1.0
+                for p in _watched_music_code
+            ),
         }
 
     @app.post("/api/music/server/start")
@@ -2261,17 +2379,237 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Ошибка опроса ACE-Step: {exc}") from exc
 
+    def _get_music_export_dir() -> Path:
+        raw = str(studio_store.get_state().get("music_export_dir") or "").strip()
+        if raw:
+            p = Path(raw).expanduser()
+            return p.resolve() if p.is_absolute() else (cfg.project_root / p).resolve()
+        return (data_dir / "favorites_export").resolve()
+
+    def _resolve_music_export_dir(raw: str | None) -> Path:
+        clean = (raw or "").strip()
+        if clean:
+            p = Path(clean).expanduser()
+            return p.resolve() if p.is_absolute() else (cfg.project_root / p).resolve()
+        return _get_music_export_dir()
+
     @app.get("/api/music/tracks")
     async def music_list_tracks() -> dict[str, Any]:
         items = []
         for t in music_gallery.list_tracks():
             d = t.to_dict()
             d["recipe"] = t.recipe_dict()
+            d["download_filename"] = t.friendly_filename()
             audio_p = music_gallery.get_audio_path(t.id)
             fallback_p = music_gallery.music_dir / t.audio_filename
             d["audio_path"] = str((audio_p or fallback_p).resolve())
             items.append(d)
         return {"tracks": items}
+
+    @app.post("/api/music/tracks/bulk-delete")
+    async def music_bulk_delete_tracks(payload: TrackBulkActionPayload) -> dict[str, Any]:
+        deleted: list[str] = []
+        seen: set[str] = set()
+        for raw_id in payload.track_ids:
+            tid = str(raw_id).strip()
+            if not tid or tid in seen:
+                continue
+            seen.add(tid)
+            if music_gallery.delete_track(tid):
+                deleted.append(tid)
+        return {"ok": True, "deleted": deleted, "count": len(deleted)}
+
+    @app.post("/api/music/tracks/bulk-favorite")
+    async def music_bulk_favorite_tracks(payload: TrackBulkActionPayload) -> dict[str, Any]:
+        flag = True if payload.favorite is None else bool(payload.favorite)
+        updated: list[str] = []
+        seen: set[str] = set()
+        for raw_id in payload.track_ids:
+            tid = str(raw_id).strip()
+            if not tid or tid in seen:
+                continue
+            seen.add(tid)
+            if music_gallery.set_favorite(tid, flag) is not None:
+                updated.append(tid)
+        return {"ok": True, "updated": updated, "count": len(updated), "favorite": flag}
+
+    @app.post("/api/music/tracks/bulk-export")
+    async def music_bulk_export_tracks(payload: TrackBulkActionPayload) -> dict[str, Any]:
+        target = _resolve_music_export_dir(payload.export_dir)
+        exported: list[str] = []
+        seen: set[str] = set()
+        try:
+            for raw_id in payload.track_ids:
+                tid = str(raw_id).strip()
+                if not tid or tid in seen:
+                    continue
+                seen.add(tid)
+                dest = await asyncio.to_thread(
+                    music_gallery.export_track_to_dir, tid, target
+                )
+                if dest:
+                    exported.append(dest.name)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Ошибка пакетного экспорта: {exc}"
+            ) from exc
+        if payload.export_dir and payload.export_dir.strip():
+            studio_store.save_state({"music_export_dir": str(target)})
+        return {
+            "ok": True,
+            "files": exported,
+            "count": len(exported),
+            "export_dir": str(target),
+        }
+
+    @app.post("/api/music/tracks/{track_id}/favorite")
+    async def music_toggle_favorite(
+        track_id: str, payload: TrackFavoritePayload | None = None
+    ) -> dict[str, Any]:
+        desired = payload.favorite if payload is not None else None
+        updated = music_gallery.set_favorite(track_id, desired)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Трек не найден.")
+        return {
+            "ok": True,
+            "id": updated.id,
+            "favorite": updated.favorite,
+            "download_filename": updated.friendly_filename(),
+        }
+
+    @app.post("/api/music/tracks/{track_id}/copy-file")
+    async def music_copy_track_file(track_id: str) -> dict[str, Any]:
+        stage_dir = data_dir / "clipboard_share"
+        staged = await asyncio.to_thread(
+            music_gallery.stage_for_clipboard, track_id, stage_dir
+        )
+        if not staged:
+            raise HTTPException(status_code=404, detail="Аудиофайл трека не найден.")
+        try:
+            msg = await asyncio.to_thread(
+                pc_executor.platform.copy_file_to_clipboard, staged
+            )
+            return {
+                "ok": True,
+                "path": str(staged),
+                "filename": staged.name,
+                "message": msg,
+            }
+        except NotImplementedError as exc:
+            raise HTTPException(status_code=501, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Не удалось скопировать файл: {exc}"
+            ) from exc
+
+    @app.get("/api/music/export/config")
+    async def music_get_export_config() -> dict[str, Any]:
+        target = _get_music_export_dir()
+        return {
+            "export_dir": str(target),
+            "default_dir": str((data_dir / "favorites_export").resolve()),
+            "exists": target.exists(),
+        }
+
+    @app.put("/api/music/export/config")
+    async def music_set_export_config(payload: ExportConfigPayload) -> dict[str, Any]:
+        target = _resolve_music_export_dir(payload.export_dir)
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Не удалось создать папку экспорта: {exc}"
+            ) from exc
+        studio_store.save_state({"music_export_dir": str(target)})
+        return {"ok": True, "export_dir": str(target)}
+
+    @app.post("/api/music/export/pick-folder")
+    async def music_pick_export_folder() -> dict[str, Any]:
+        current = _get_music_export_dir()
+        chosen = await asyncio.to_thread(
+            pc_executor.platform.pick_folder_dialog,
+            current,
+            "Выберите папку для экспорта треков",
+        )
+        if not chosen:
+            return {"ok": False, "cancelled": True, "export_dir": str(current)}
+        target = Path(chosen).resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        studio_store.save_state({"music_export_dir": str(target)})
+        return {"ok": True, "cancelled": False, "export_dir": str(target)}
+
+    @app.post("/api/music/export/open")
+    async def music_open_export_folder(
+        payload: ExportActionPayload | None = None,
+    ) -> dict[str, Any]:
+        target = _resolve_music_export_dir(payload.export_dir if payload else None)
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            msg = await asyncio.to_thread(pc_executor.platform.open_folder, target)
+            return {"ok": True, "export_dir": str(target), "message": msg}
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Не удалось открыть папку: {exc}"
+            ) from exc
+
+    @app.post("/api/music/tracks/{track_id}/export")
+    async def music_export_single_track(
+        track_id: str, payload: ExportActionPayload | None = None
+    ) -> dict[str, Any]:
+        target = _resolve_music_export_dir(payload.export_dir if payload else None)
+        try:
+            dest = await asyncio.to_thread(
+                music_gallery.export_track_to_dir, track_id, target
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Не удалось скопировать трек: {exc}"
+            ) from exc
+        if not dest:
+            raise HTTPException(status_code=404, detail="Аудиофайл трека не найден.")
+        if payload and payload.export_dir and payload.export_dir.strip():
+            studio_store.save_state({"music_export_dir": str(target)})
+        return {
+            "ok": True,
+            "path": str(dest),
+            "filename": dest.name,
+            "export_dir": str(target),
+        }
+
+    @app.post("/api/music/export/favorites")
+    async def music_export_favorites(
+        payload: ExportActionPayload | None = None,
+    ) -> dict[str, Any]:
+        target = _resolve_music_export_dir(payload.export_dir if payload else None)
+        favs = [t for t in music_gallery.list_tracks() if t.favorite]
+        if not favs:
+            return {
+                "ok": True,
+                "count": 0,
+                "files": [],
+                "export_dir": str(target),
+                "message": "Нет избранных треков (отметь сердечком ❤️).",
+            }
+        exported: list[str] = []
+        try:
+            for t in favs:
+                dest = await asyncio.to_thread(
+                    music_gallery.export_track_to_dir, t.id, target
+                )
+                if dest:
+                    exported.append(dest.name)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Ошибка экспорта избранных: {exc}"
+            ) from exc
+        if payload and payload.export_dir and payload.export_dir.strip():
+            studio_store.save_state({"music_export_dir": str(target)})
+        return {
+            "ok": True,
+            "count": len(exported),
+            "files": exported,
+            "export_dir": str(target),
+        }
 
     @app.post("/api/music/tracks/{track_id}/reveal")
     async def music_reveal_track(track_id: str) -> dict[str, Any]:
@@ -2286,8 +2624,9 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/music/tracks/{track_id}/audio")
     async def music_get_track_audio(track_id: str) -> FileResponse:
+        track = music_gallery.get_track(track_id)
         audio_path = music_gallery.get_audio_path(track_id)
-        if not audio_path:
+        if not track or not audio_path:
             raise HTTPException(status_code=404, detail="Трек не найден.")
         mime_map = {
             ".mp3": "audio/mpeg",
@@ -2296,7 +2635,7 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
             ".m4a": "audio/mp4",
         }
         media = mime_map.get(audio_path.suffix.lower(), "audio/wav")
-        return FileResponse(audio_path, media_type=media, filename=audio_path.name)
+        return FileResponse(audio_path, media_type=media, filename=track.friendly_filename())
 
     @app.delete("/api/music/tracks/{track_id}")
     async def music_delete_track(track_id: str) -> dict[str, str]:

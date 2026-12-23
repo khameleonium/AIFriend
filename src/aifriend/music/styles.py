@@ -9,7 +9,10 @@ and optimal generation parameters (BPM, duration, steps, guidance_scale, thinkin
 
 from __future__ import annotations
 
+import json
+import uuid
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from aifriend.music.sample_lyrics import SAMPLE_LYRICS_BY_STYLE
@@ -1189,3 +1192,225 @@ def list_music_styles(category: str | None = None, query: str | None = None) -> 
 
 def list_style_categories() -> list[dict[str, str]]:
     return [{"id": cid, "label": label} for cid, label in STYLE_CATEGORIES]
+
+
+CATEGORY_LABEL_MAP: dict[str, str] = {cid: label for cid, label in STYLE_CATEGORIES if cid != "all"}
+_BUILTIN_STYLE_MAP: dict[str, MusicStylePreset] = {p.id: p for p in MUSIC_STYLE_LIBRARY}
+
+
+def _normalize_style_fields(
+    raw: dict[str, Any], *, fallback: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    base = fallback or {}
+
+    def _pick_str(key: str, default: str = "") -> str:
+        val = raw.get(key)
+        if val is None:
+            return str(base.get(key, default))
+        return str(val).strip()
+
+    name = _pick_str("name") or str(base.get("name") or "Новый стиль")
+    cat = _pick_str("category", str(base.get("category") or "fusion")).lower()
+    if cat not in CATEGORY_LABEL_MAP:
+        cat = "fusion"
+    prompt = _pick_str("prompt") or str(base.get("prompt") or "")
+
+    raw_bpm = raw.get("bpm", base.get("bpm", 120))
+    try:
+        bpm = max(30, min(300, int(raw_bpm)))
+    except Exception:
+        bpm = 120
+
+    raw_dur = raw.get("duration_sec", base.get("duration_sec", 205))
+    try:
+        duration_sec = max(10, min(240, int(float(raw_dur))))
+    except Exception:
+        duration_sec = 205
+
+    raw_steps = raw.get("inference_steps", base.get("inference_steps", 10))
+    try:
+        inference_steps = max(4, min(50, int(raw_steps)))
+    except Exception:
+        inference_steps = 10
+
+    raw_guid = raw.get("guidance_scale", base.get("guidance_scale", 8.0))
+    try:
+        guidance_scale = round(max(1.0, min(15.0, float(raw_guid))), 2)
+    except Exception:
+        guidance_scale = 8.0
+
+    raw_tags = raw.get("tags", base.get("tags", []))
+    if isinstance(raw_tags, str):
+        tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+    elif isinstance(raw_tags, list):
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+    else:
+        tags = []
+
+    raw_thinking = raw.get("thinking", base.get("thinking", True))
+    rec_lang = _pick_str("recommended_language", str(base.get("recommended_language") or "auto"))
+    if not rec_lang:
+        rec_lang = "auto"
+
+    return {
+        "name": name,
+        "category": cat,
+        "category_label": CATEGORY_LABEL_MAP[cat],
+        "description": _pick_str("description"),
+        "prompt": prompt,
+        "recommended_language": rec_lang.lower(),
+        "bpm": bpm,
+        "duration_sec": duration_sec,
+        "inference_steps": inference_steps,
+        "guidance_scale": guidance_scale,
+        "thinking": bool(raw_thinking),
+        "tags": tags,
+        "sample_idea": _pick_str("sample_idea"),
+        "sample_title": _pick_str("sample_title"),
+        "sample_lyrics": str(
+            raw.get("sample_lyrics") if raw.get("sample_lyrics") is not None
+            else base.get("sample_lyrics", "")
+        ),
+    }
+
+
+class MusicStyleStore:
+    """Stores custom user music styles & edits to built-in templates in `data/`."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.path = self.data_dir / "custom_styles.json"
+
+    def _read(self) -> dict[str, Any]:
+        if not self.path.is_file():
+            return {"overrides": {}, "custom": []}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return {"overrides": {}, "custom": []}
+            overrides = raw.get("overrides")
+            custom = raw.get("custom")
+            return {
+                "overrides": overrides if isinstance(overrides, dict) else {},
+                "custom": [x for x in custom if isinstance(x, dict)]
+                if isinstance(custom, list)
+                else [],
+            }
+        except Exception:
+            return {"overrides": {}, "custom": []}
+
+    def _write(self, data: dict[str, Any]) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def list_styles(
+        self, category: str | None = None, query: str | None = None
+    ) -> list[dict[str, Any]]:
+        store = self._read()
+        overrides: dict[str, Any] = store["overrides"]
+        custom_items: list[dict[str, Any]] = store["custom"]
+
+        merged: list[dict[str, Any]] = []
+        for c in custom_items:
+            cid = str(c.get("id") or "")
+            if not cid:
+                continue
+            item = {"id": cid, **_normalize_style_fields(c)}
+            item["is_custom"] = True
+            item["is_modified"] = False
+            merged.append(item)
+
+        for preset in MUSIC_STYLE_LIBRARY:
+            base = preset.to_dict()
+            if preset.id in overrides and isinstance(overrides[preset.id], dict):
+                item = {
+                    "id": preset.id,
+                    **_normalize_style_fields(overrides[preset.id], fallback=base),
+                }
+                item["is_custom"] = False
+                item["is_modified"] = True
+            else:
+                item = {**base, "is_custom": False, "is_modified": False}
+            merged.append(item)
+
+        cat = (category or "all").strip().lower()
+        q = (query or "").strip().lower()
+        result: list[dict[str, Any]] = []
+        for item in merged:
+            if cat == "custom":
+                if not item["is_custom"] and not item["is_modified"]:
+                    continue
+            elif cat and cat != "all" and item["category"] != cat:
+                continue
+            if q:
+                haystack = " ".join(
+                    [
+                        item["name"],
+                        item["description"],
+                        item["prompt"],
+                        item.get("sample_title", ""),
+                        item.get("sample_idea", ""),
+                        *item.get("tags", []),
+                    ]
+                ).lower()
+                if q not in haystack:
+                    continue
+            result.append(item)
+        return result
+
+    def get_style(self, style_id: str) -> dict[str, Any] | None:
+        return next((s for s in self.list_styles() if s["id"] == style_id), None)
+
+    def create_style(self, data: dict[str, Any]) -> dict[str, Any]:
+        store = self._read()
+        new_id = f"custom_{uuid.uuid4().hex[:8]}"
+        entry = {"id": new_id, **_normalize_style_fields(data)}
+        store["custom"].insert(0, entry)
+        self._write(store)
+        return {**entry, "is_custom": True, "is_modified": False}
+
+    def update_style(self, style_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        store = self._read()
+        for idx, cur in enumerate(store["custom"]):
+            if cur.get("id") == style_id:
+                updated = {"id": style_id, **_normalize_style_fields(data, fallback=cur)}
+                store["custom"][idx] = updated
+                self._write(store)
+                return {**updated, "is_custom": True, "is_modified": False}
+
+        builtin = _BUILTIN_STYLE_MAP.get(style_id)
+        if builtin is not None:
+            base = builtin.to_dict()
+            updated = {"id": style_id, **_normalize_style_fields(data, fallback=base)}
+            store["overrides"][style_id] = updated
+            self._write(store)
+            return {**updated, "is_custom": False, "is_modified": True}
+
+        return None
+
+    def delete_or_reset_style(
+        self, style_id: str
+    ) -> tuple[str, dict[str, Any] | None] | None:
+        store = self._read()
+        kept = [c for c in store["custom"] if c.get("id") != style_id]
+        if len(kept) != len(store["custom"]):
+            store["custom"] = kept
+            self._write(store)
+            return ("deleted", None)
+
+        if style_id in store["overrides"]:
+            store["overrides"].pop(style_id, None)
+            self._write(store)
+            builtin = _BUILTIN_STYLE_MAP.get(style_id)
+            restored = (
+                {**builtin.to_dict(), "is_custom": False, "is_modified": False}
+                if builtin
+                else None
+            )
+            return ("reset", restored)
+
+        return None

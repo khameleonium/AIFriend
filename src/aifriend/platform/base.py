@@ -43,6 +43,16 @@ class PlatformAdapter:
         """Open file manager and highlight/select a specific file when supported."""
         return self.open_folder(path.parent)
 
+    def copy_file_to_clipboard(self, path: Path) -> str:
+        """Copy a file object into the OS clipboard for Ctrl+V pasting into messengers."""
+        raise NotImplementedError("copy_file_to_clipboard is not implemented for this OS")
+
+    def pick_folder_dialog(
+        self, initial_dir: Path | None = None, title: str = "Выберите папку"
+    ) -> str | None:
+        """Open a native folder selection dialog and return the chosen path or None."""
+        return None
+
     def list_open_windows(self) -> list[str]:
         return []
 

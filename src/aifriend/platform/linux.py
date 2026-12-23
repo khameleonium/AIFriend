@@ -65,6 +65,53 @@ class LinuxPlatformAdapter(PlatformAdapter):
                 pass
         return self.open_folder(target.parent)
 
+    def copy_file_to_clipboard(self, path: Path) -> str:
+        target = path.resolve()
+        if not target.is_file():
+            raise FileNotFoundError(f"Файл не найден: {target}")
+        uri_payload = f"{target.as_uri()}\r\n"
+        for cmd in (
+            ["wl-copy", "--type", "text/uri-list"],
+            ["xclip", "-selection", "clipboard", "-t", "text/uri-list"],
+        ):
+            if shutil.which(cmd[0]):
+                res = subprocess.run(
+                    cmd,
+                    input=uri_payload,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=5,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    return f"Файл скопирован в буфер обмена: {target.name}"
+        raise RuntimeError(
+            "Для копирования файла в буфер обмена в Linux установите wl-copy или xclip."
+        )
+
+    def pick_folder_dialog(
+        self, initial_dir: Path | None = None, title: str = "Выберите папку"
+    ) -> str | None:
+        start = str(initial_dir.resolve()) if initial_dir and initial_dir.exists() else ""
+        if shutil.which("zenity"):
+            cmd = ["zenity", "--file-selection", "--directory", f"--title={title}"]
+            if start:
+                cmd.append(f"--filename={start}/")
+            res = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=120, check=False
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+            return None
+        if shutil.which("kdialog"):
+            cmd = ["kdialog", "--getexistingdirectory", start or ".", "--title", title]
+            res = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=120, check=False
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+        return None
+
     def list_open_windows(self) -> list[str]:
         if shutil.which("wmctrl"):
             res = subprocess.run(["wmctrl", "-l"], capture_output=True, text=True, timeout=5)

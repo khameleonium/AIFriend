@@ -106,6 +106,67 @@ class WindowsPlatformAdapter(PlatformAdapter):
             return f"Файл выделен в Проводнике: {target}"
         return self.open_folder(target.parent)
 
+    def copy_file_to_clipboard(self, path: Path) -> str:
+        target = path.resolve()
+        if not target.is_file():
+            raise FileNotFoundError(f"Файл не найден: {target}")
+        ps_script = (
+            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
+            "$p = [Console]::In.ReadToEnd().Trim(); "
+            "if (-not (Test-Path -LiteralPath $p)) { exit 2 }; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$col = New-Object System.Collections.Specialized.StringCollection; "
+            "[void]$col.Add($p); "
+            "[System.Windows.Forms.Clipboard]::SetFileDropList($col)"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+            input=str(target),
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout).strip()[:240]
+            raise RuntimeError(f"Не удалось скопировать файл в буфер обмена: {err}")
+        return f"Файл скопирован в буфер обмена: {target.name}"
+
+    def pick_folder_dialog(
+        self, initial_dir: Path | None = None, title: str = "Выберите папку"
+    ) -> str | None:
+        safe_title = title.replace("'", "''")
+        init_line = ""
+        if initial_dir and initial_dir.exists():
+            safe_init = str(initial_dir.resolve()).replace("'", "''")
+            init_line = f"$d.SelectedPath = '{safe_init}'; "
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            f"$d.Description = '{safe_title}'; "
+            "$d.ShowNewFolderButton = $true; "
+            f"{init_line}"
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($d.ShowDialog($top) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }; "
+            "$top.Dispose(); $d.Dispose()"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+            chosen = (res.stdout or "").strip()
+            return chosen or None
+        except Exception:
+            return None
+
     def list_open_windows(self) -> list[str]:
         titles: list[str] = []
         try:

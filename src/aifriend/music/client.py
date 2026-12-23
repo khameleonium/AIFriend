@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import asdict, dataclass, fields
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -228,6 +229,24 @@ def normalize_audio_for_acestep(raw_bytes: bytes, filename: str) -> tuple[bytes,
     )
 
 
+_INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def build_track_audio_filename(title: str, created_at: float, ext: str) -> str:
+    """Build a human-readable filename: `<SanitizedTitle>_DDMMYYYY-HHMMSS.<ext>`."""
+    raw_ext = (ext or ".mp3").strip().lower()
+    clean_ext = raw_ext if raw_ext.startswith(".") else f".{raw_ext}"
+    if clean_ext == ".":
+        clean_ext = ".mp3"
+    cleaned = _INVALID_FILENAME_RE.sub(" ", title or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    if len(cleaned) > 75:
+        cleaned = cleaned[:75].rstrip(" .")
+    safe_title = cleaned or "Трек"
+    dt_str = datetime.fromtimestamp(created_at).strftime("%d%m%Y-%H%M%S")
+    return f"{safe_title}_{dt_str}{clean_ext}"
+
+
 @dataclass
 class MusicTrack:
     id: str
@@ -257,6 +276,13 @@ class MusicTrack:
     repaint_strength: float | None = None
     audio_cover_strength: float | None = None
     cover_noise_strength: float | None = None
+    favorite: bool = False
+
+    def friendly_filename(self) -> str:
+        ext = Path(self.audio_filename).suffix or f".{self.audio_format or 'mp3'}"
+        if self.audio_filename and not self.audio_filename.startswith("song_"):
+            return self.audio_filename
+        return build_track_audio_filename(self.title, self.created_at, ext)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -372,23 +398,28 @@ class MusicTrackGallery:
         audio_cover_strength: float | None = None,
         cover_noise_strength: float | None = None,
     ) -> MusicTrack:
-        track_id = f"song_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        now = time.time()
+        track_id = f"song_{int(now)}_{uuid.uuid4().hex[:6]}"
         clean_ext = ext if ext.startswith(".") else f".{ext}"
-        audio_filename = f"{track_id}{clean_ext}"
+        clean_title = title.strip() or prompt[:48].strip() or "Без названия"
+        audio_filename = build_track_audio_filename(clean_title, now, clean_ext)
+        if (self.music_dir / audio_filename).exists():
+            stem = audio_filename[: -len(clean_ext)]
+            audio_filename = f"{stem}_{track_id[-6:]}{clean_ext}"
         audio_path = self.music_dir / audio_filename
         audio_path.write_bytes(audio_bytes)
         real_duration = _probe_audio_duration(audio_path, duration_sec)
 
         track = MusicTrack(
             id=track_id,
-            title=title.strip() or prompt[:48].strip() or "Без названия",
+            title=clean_title,
             prompt=prompt,
             lyrics=lyrics,
             language=language,
             duration_sec=real_duration,
             bpm=bpm,
             audio_filename=audio_filename,
-            created_at=time.time(),
+            created_at=now,
             model=model,
             seed=seed,
             inference_steps=inference_steps,
@@ -413,6 +444,69 @@ class MusicTrackGallery:
             encoding="utf-8",
         )
         return track
+
+    def set_favorite(self, track_id: str, favorite: bool | None = None) -> MusicTrack | None:
+        meta_path = self.music_dir / f"{track_id}.json"
+        if not meta_path.is_file():
+            return None
+        try:
+            st = meta_path.stat()
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            track = self._from_raw(raw)
+        except Exception:
+            return None
+        track.favorite = (not track.favorite) if favorite is None else bool(favorite)
+        meta_path.write_text(
+            json.dumps(track.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        # Preserve original mtime so liking a track doesn't reorder the gallery.
+        try:
+            os.utime(meta_path, (st.st_atime, st.st_mtime))
+        except OSError:
+            pass
+        return track
+
+    def export_track_to_dir(self, track_id: str, target_dir: Path) -> Path | None:
+        track = self.get_track(track_id)
+        if not track:
+            return None
+        src = self.music_dir / track.audio_filename
+        if not src.is_file():
+            return None
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest = target_dir / track.friendly_filename()
+        shutil.copy2(src, dest)
+        return dest.resolve()
+
+    def stage_for_clipboard(self, track_id: str, stage_dir: Path) -> Path | None:
+        track = self.get_track(track_id)
+        if not track:
+            return None
+        src = self.music_dir / track.audio_filename
+        if not src.is_file():
+            return None
+        friendly = track.friendly_filename()
+        if src.name == friendly:
+            return src.resolve()
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        dest = stage_dir / friendly
+        if not dest.is_file() or dest.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, dest)
+        else:
+            try:
+                os.utime(dest, None)
+            except OSError:
+                pass
+        # Keep staging folder tidy (max 25 files).
+        files = sorted(
+            (p for p in stage_dir.iterdir() if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+        )
+        while len(files) > 25:
+            old = files.pop(0)
+            old.unlink(missing_ok=True)
+        return dest.resolve()
 
     def delete_track(self, track_id: str) -> bool:
         track = self.get_track(track_id)
