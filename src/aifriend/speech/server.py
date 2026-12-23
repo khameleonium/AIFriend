@@ -2051,8 +2051,22 @@ def create_speech_app(settings: Settings | None = None) -> FastAPI:
         for t in music_gallery.list_tracks():
             d = t.to_dict()
             d["recipe"] = t.recipe_dict()
+            audio_p = music_gallery.get_audio_path(t.id)
+            fallback_p = music_gallery.music_dir / t.audio_filename
+            d["audio_path"] = str((audio_p or fallback_p).resolve())
             items.append(d)
         return {"tracks": items}
+
+    @app.post("/api/music/tracks/{track_id}/reveal")
+    async def music_reveal_track(track_id: str) -> dict[str, Any]:
+        audio_path = music_gallery.get_audio_path(track_id)
+        if not audio_path:
+            raise HTTPException(status_code=404, detail="Аудиофайл трека не найден.")
+        try:
+            msg = await asyncio.to_thread(pc_executor.platform.reveal_file, audio_path)
+            return {"ok": True, "path": str(audio_path.resolve()), "message": msg}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Не удалось открыть папку: {exc}") from exc
 
     @app.get("/api/music/tracks/{track_id}/audio")
     async def music_get_track_audio(track_id: str) -> Response:

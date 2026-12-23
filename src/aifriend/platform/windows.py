@@ -95,6 +95,17 @@ class WindowsPlatformAdapter(PlatformAdapter):
         os.startfile(str(target))  # type: ignore[attr-defined]
         return f"Открыта папка: {target}"
 
+    def reveal_file(self, path: Path) -> str:
+        target = path.resolve()
+        if target.exists():
+            subprocess.Popen(
+                ["explorer", "/select,", str(target)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return f"Файл выделен в Проводнике: {target}"
+        return self.open_folder(target.parent)
+
     def list_open_windows(self) -> list[str]:
         titles: list[str] = []
         try:

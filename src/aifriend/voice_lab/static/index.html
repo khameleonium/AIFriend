@@ -2041,6 +2041,7 @@
           </div>
           <div id="musicGenStatus"></div>
           <audio id="musicPlayer" controls style="display:none;"></audio>
+          <div id="musicPlayerActions" class="chips" style="display:none;margin-top:6px;"></div>
         </div>
         <div class="card-footer">
           <div class="row">
@@ -4174,6 +4175,17 @@
         const player = document.getElementById("musicPlayer");
         player.src = `/api/music/tracks/${finishedMusic.result_ref}/audio`;
         player.style.display = "block";
+        const actRow = document.getElementById("musicPlayerActions");
+        if (actRow) {
+          const finT = cachedTracks.find(x => x.id === finishedMusic.result_ref);
+          const dlName = (finT && finT.audio_filename) ? finT.audio_filename : `${finishedMusic.result_ref}.mp3`;
+          actRow.style.display = "flex";
+          actRow.innerHTML = `
+            <button type="button" class="chip" onclick="revealTrackFile('${finishedMusic.result_ref}')">📂 Показать в папке</button>
+            <button type="button" class="chip" onclick="copyTrackPath('${finishedMusic.result_ref}')">📎 Скопировать путь</button>
+            <a class="chip" style="text-decoration:none;" href="/api/music/tracks/${finishedMusic.result_ref}/audio" download="${dlName.replace(/"/g, '&quot;')}">⬇ Скачать</a>
+          `;
+        }
         document.getElementById("genMusicBtn").disabled = false;
         document.getElementById("musicGenStatus").innerHTML =
           `<div class="ok-msg">✅ ${finishedMusic.detail}</div>`;
@@ -5227,6 +5239,8 @@
                   <button type="button" onclick="loadTrackRecipe('${t.id}', true); this.closest('details').open=false;">🔁 Повторить (seed + текст)</button>
                   <button type="button" onclick="loadTrackRecipe('${t.id}', false); this.closest('details').open=false;">🧬 Те же параметры, другой текст</button>
                   <button type="button" onclick="copyTrackRecipe('${t.id}'); this.closest('details').open=false;">📋 Копировать JSON-рецепт</button>
+                  <button type="button" onclick="revealTrackFile('${t.id}'); this.closest('details').open=false;">📂 Показать в папке</button>
+                  <button type="button" onclick="copyTrackPath('${t.id}'); this.closest('details').open=false;">📎 Скопировать путь до файла</button>
                   <button type="button" class="danger-item" onclick="deleteTrack('${t.id}')">✕ Удалить трек</button>
                 </div>
               </details>
@@ -5245,6 +5259,32 @@
   function randomizeMusicSeed() {
     document.getElementById("musicSeed").value = String(Math.floor(Math.random() * 2147483646) + 1);
     scheduleSaveState();
+  }
+
+  async function revealTrackFile(trackId) {
+    try {
+      const resp = await fetch(`/api/music/tracks/${encodeURIComponent(trackId)}/reveal`, { method: "POST" });
+      const data = await resp.json().catch(() => ({}));
+      const box = document.getElementById("musicGenStatus");
+      if (!resp.ok) {
+        if (box) box.innerHTML = `<div class="err">❌ ${data.detail || "Не удалось открыть папку"}</div>`;
+        return;
+      }
+      if (box) box.innerHTML = `<div class="ok-msg">📂 Файл выделен в папке: <code>${(data.path || "").replace(/</g, "&lt;")}</code></div>`;
+    } catch (e) {
+      const box = document.getElementById("musicGenStatus");
+      if (box) box.innerHTML = `<div class="err">❌ Ошибка: ${e.message}</div>`;
+    }
+  }
+
+  async function copyTrackPath(trackId) {
+    const t = cachedTracks.find(x => x.id === trackId);
+    if (!t) return;
+    const filePath = t.audio_path || t.audio_filename || "";
+    if (!filePath) return;
+    try { await navigator.clipboard.writeText(filePath); } catch (e) { window.prompt("Полный путь к файлу:", filePath); }
+    const box = document.getElementById("musicGenStatus");
+    if (box) box.innerHTML = `<div class="ok-msg">📎 Полный путь скопирован: <code>${filePath.replace(/</g, "&lt;")}</code></div>`;
   }
 
   function clearMusicSeed() {

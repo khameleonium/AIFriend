@@ -37,6 +37,34 @@ class LinuxPlatformAdapter(PlatformAdapter):
         )
         return f"Открыта папка: {target}"
 
+    def reveal_file(self, path: Path) -> str:
+        target = path.resolve()
+        dbus = shutil.which("dbus-send")
+        if target.exists() and dbus:
+            try:
+                uri = target.as_uri()
+                res = subprocess.run(
+                    [
+                        dbus,
+                        "--session",
+                        "--dest=org.freedesktop.FileManager1",
+                        "--type=method_call",
+                        "/org/freedesktop/FileManager1",
+                        "org.freedesktop.FileManager1.ShowItems",
+                        f"array:string:{uri}",
+                        "string:",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    return f"Файл показан в файловом менеджере: {target}"
+            except Exception:
+                pass
+        return self.open_folder(target.parent)
+
     def list_open_windows(self) -> list[str]:
         if shutil.which("wmctrl"):
             res = subprocess.run(["wmctrl", "-l"], capture_output=True, text=True, timeout=5)

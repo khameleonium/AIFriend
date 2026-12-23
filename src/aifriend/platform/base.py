@@ -39,6 +39,10 @@ class PlatformAdapter:
     def open_folder(self, path: Path) -> str:
         raise NotImplementedError("open_folder is not implemented for this OS")
 
+    def reveal_file(self, path: Path) -> str:
+        """Open file manager and highlight/select a specific file when supported."""
+        return self.open_folder(path.parent)
+
     def list_open_windows(self) -> list[str]:
         return []
 
